@@ -141,6 +141,22 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS lead_events_lead ON lead_events(lead_id);
 `);
+// Калькуляция внутри заявки: своя маржа, НДС и позиции. При создании проекта переносится в проект.
+if (!hasColumn('leads', 'margin')) db.exec('ALTER TABLE leads ADD COLUMN margin REAL');
+if (!hasColumn('leads', 'vat_on')) db.exec('ALTER TABLE leads ADD COLUMN vat_on INTEGER NOT NULL DEFAULT 1');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lead_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    material_id INTEGER REFERENCES materials(id) ON DELETE SET NULL,
+    price_id INTEGER REFERENCES price_list(id) ON DELETE SET NULL,
+    source TEXT NOT NULL DEFAULT 'manual',
+    name TEXT NOT NULL,
+    unit TEXT NOT NULL DEFAULT 'шт',
+    qty REAL NOT NULL DEFAULT 1,
+    price REAL NOT NULL DEFAULT 0
+  );
+`);
 if (!hasColumn('projects', 'lead_id')) db.exec('ALTER TABLE projects ADD COLUMN lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL');
 
 const POSITIONS = ['director', 'cfo', 'supply', 'printer', 'sales', 'callcenter', 'worker'];
@@ -227,18 +243,21 @@ function getSettings() {
   const s = Object.fromEntries(rows.map((r) => [r.key, Number(r.value)]));
   return { margin: s.margin ?? 3, vat: s.vat ?? 12 };
 }
-function projectTotals(projectId, settings = getSettings()) {
-  const pr = db.prepare('SELECT margin, vat_on FROM projects WHERE id = ?').get(projectId) || {};
+// Итоги калькуляции проекта или заявки (table: projects | leads)
+function calcTotals(table, id, settings = getSettings()) {
+  const items = table === 'leads' ? 'lead_items' : 'project_items', key = table === 'leads' ? 'lead_id' : 'project_id';
+  const pr = db.prepare(`SELECT margin, vat_on FROM ${table} WHERE id = ?`).get(id) || {};
   const margin = pr.margin ?? settings.margin;
   const vatRate = pr.vat_on === 0 ? 0 : settings.vat;
   const { cost, retail } = db.prepare(`SELECT
       COALESCE(SUM(CASE WHEN source != 'price' THEN qty * price END), 0) AS cost,
       COALESCE(SUM(CASE WHEN source = 'price' THEN qty * price END), 0) AS retail
-    FROM project_items WHERE project_id = ?`).get(projectId);
+    FROM ${items} WHERE ${key} = ?`).get(id);
   const withMargin = cost * margin + retail;
   const vat = withMargin * vatRate / 100;
   return { cost, retail, withMargin, vat, total: withMargin + vat };
 }
+const projectTotals = (id, settings) => calcTotals('projects', id, settings);
 function nextProjectNumber() {
   const rows = db.prepare('SELECT number FROM projects').all();
   const max = rows.reduce((m, r) => Math.max(m, parseInt(r.number, 10) || 0), 0);
@@ -347,15 +366,8 @@ route('GET', '/api/projects', (req) => {
     ORDER BY p.id DESC`).all();
   return rows.map((r) => ({ ...r, total: projectTotals(r.id, settings).total }));
 });
-route('POST', '/api/projects', async (req) => {
-  const u = requireUser(req);
-  const b = await readBody(req);
-  const name = str(b.name), number = str(b.number, 30) || nextProjectNumber();
-  if (!name) throw new HttpError(400, 'required');
-  if (db.prepare('SELECT 1 FROM projects WHERE number = ?').get(number)) throw new HttpError(409, 'number_taken');
-  const { lastInsertRowid } = db.prepare('INSERT INTO projects (number, name, created_by, margin) VALUES (?, ?, ?, ?)').run(number, name, u.id, getSettings().margin);
-  return { id: Number(lastInsertRowid) };
-});
+// Проект создаётся только из одобренной заявки (статус «Ждёт оплаты»): POST /api/leads/:id/convert
+route('POST', '/api/projects', () => { throw new HttpError(403, 'project_from_lead_only'); });
 route('GET', '/api/projects/:id', (req, p) => {
   requireUser(req);
   const project = db.prepare(`SELECT p.*, u.name AS author FROM projects p LEFT JOIN users u ON u.id = p.created_by WHERE p.id = ?`).get(p.id);
@@ -440,11 +452,8 @@ route('DELETE', '/api/photos/:id', (req, p) => {
 });
 
 // Позиции калькуляции
-route('POST', '/api/projects/:id/items', async (req, p) => {
-  requireUser(req);
-  if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(p.id)) throw new HttpError(404, 'not_found');
-  const b = await readBody(req);
-  const qty = num(b.qty ?? 1);
+// Позиция из базы материалов, из прайс-листа или вручную — общая для проекта и заявки
+function itemFrom(b) {
   let item;
   if (b.material_id) {
     const m = db.prepare('SELECT * FROM materials WHERE id = ?').get(Number(b.material_id));
@@ -460,8 +469,15 @@ route('POST', '/api/projects/:id/items', async (req, p) => {
     if (!name) throw new HttpError(400, 'required');
     item = { source: 'manual', material_id: null, price_id: null, name, unit: str(b.unit, 20) || 'шт', price: num(b.price) };
   }
+  item.qty = num(b.qty ?? 1);
+  return item;
+}
+route('POST', '/api/projects/:id/items', async (req, p) => {
+  requireUser(req);
+  if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(p.id)) throw new HttpError(404, 'not_found');
+  const item = itemFrom(await readBody(req));
   const { lastInsertRowid } = db.prepare('INSERT INTO project_items (project_id, material_id, price_id, source, name, unit, qty, price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(p.id, item.material_id, item.price_id, item.source, item.name, item.unit, qty, item.price);
+    .run(p.id, item.material_id, item.price_id, item.source, item.name, item.unit, item.qty, item.price);
   return { id: Number(lastInsertRowid) };
 });
 route('PUT', '/api/items/:id', async (req, p) => {
@@ -512,7 +528,8 @@ const LEAD_LIST_SQL = `
 
 route('GET', '/api/leads', (req) => {
   requireUser(req);
-  return db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all();
+  const settings = getSettings();
+  return db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all().map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total }));
 });
 // Число новых заявок для значка в меню: свои и ещё не назначенные
 route('GET', '/api/leads/counts', (req) => {
@@ -558,6 +575,9 @@ route('GET', '/api/leads/:id', (req, p) => {
   requireUser(req);
   const lead = db.prepare(`${LEAD_LIST_SQL} WHERE l.id = ?`).get(p.id);
   if (!lead) throw new HttpError(404, 'not_found');
+  lead.items = db.prepare('SELECT * FROM lead_items WHERE lead_id = ? ORDER BY id').all(p.id);
+  if (lead.margin == null) lead.margin = getSettings().margin;
+  lead.total = calcTotals('leads', lead.id).total;
   lead.events = db.prepare(`SELECT e.*, u.name AS user_name FROM lead_events e LEFT JOIN users u ON u.id = e.user_id
     WHERE e.lead_id = ? ORDER BY e.id DESC`).all(p.id);
   return lead;
@@ -582,12 +602,14 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
     if (has('next_call_at')) next.next_call_at = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(b.next_call_at)) ? String(b.next_call_at) : '';
     if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id);
+    if (has('margin')) { next.margin = num(b.margin); if (next.margin <= 0 || next.margin > 100) throw new HttpError(400, 'bad_number'); }
+    if (has('vat_on')) next.vat_on = b.vat_on ? 1 : 0;
   } else if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id);
   if (phoneKey(next.phone).length < 7) throw new HttpError(400, 'bad_phone');
   if ((!next.client_name && !next.company) || !next.service) throw new HttpError(400, 'required');
   db.prepare(`UPDATE leads SET client_name = ?, company = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
-    budget = ?, next_call_at = ?, manager_id = ? WHERE id = ?`).run(next.client_name, next.company, next.phone, next.service, next.source,
-    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, p.id);
+    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ? WHERE id = ?`).run(next.client_name, next.company, next.phone, next.service, next.source,
+    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, p.id);
   if (next.manager_id !== cur.manager_id) {
     const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
     leadEvent(p.id, u.id, 'assigned', m ? m.name : '');
@@ -633,17 +655,55 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
   const lead = getLead(p.id);
   if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  // Только одобренная заявка: клиент согласен и готов заказывать
+  if (lead.status !== 'agreed') throw new HttpError(409, 'lead_not_agreed');
   const b = await readBody(req);
   const name = str(b.name) || lead.service || lead.company || lead.client_name;
   const number = nextProjectNumber();
   const client = lead.company && lead.client_name ? `${lead.company} (${lead.client_name})` : (lead.company || lead.client_name);
   const notes = [lead.details, lead.sizes && `Размеры: ${lead.sizes}`].filter(Boolean).join('\n');
-  const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, client_name, client_phone, notes, lead_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(number, name, u.id, getSettings().margin, client, lead.phone, notes.slice(0, 5000), lead.id);
+  const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, vat_on, client_name, client_phone, notes, lead_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(number, name, u.id, lead.margin ?? getSettings().margin, lead.vat_on, client, lead.phone, notes.slice(0, 5000), lead.id);
   const projectId = Number(lastInsertRowid);
+  // Калькуляция заявки переносится в проект
+  db.prepare(`INSERT INTO project_items (project_id, material_id, price_id, source, name, unit, qty, price)
+    SELECT ?, material_id, price_id, source, name, unit, qty, price FROM lead_items WHERE lead_id = ? ORDER BY id`).run(projectId, lead.id);
   db.prepare("UPDATE leads SET status = 'won', project_id = ?, manager_id = COALESCE(manager_id, ?), closed_at = datetime('now') WHERE id = ?").run(projectId, u.id, lead.id);
   leadEvent(lead.id, u.id, 'won', number);
   return { project_id: projectId, number };
+});
+// Калькуляция заявки: менять может менеджер, пока заявка не закрыта
+function editableLead(req, leadId) {
+  const u = requireUser(req);
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const lead = getLead(leadId);
+  if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  return lead;
+}
+const leadOfItem = (id) => {
+  const it = db.prepare('SELECT lead_id FROM lead_items WHERE id = ?').get(id);
+  if (!it) throw new HttpError(404, 'not_found');
+  return it.lead_id;
+};
+route('POST', '/api/leads/:id/items', async (req, p) => {
+  editableLead(req, p.id);
+  const item = itemFrom(await readBody(req));
+  const { lastInsertRowid } = db.prepare('INSERT INTO lead_items (lead_id, material_id, price_id, source, name, unit, qty, price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(p.id, item.material_id, item.price_id, item.source, item.name, item.unit, item.qty, item.price);
+  return { id: Number(lastInsertRowid) };
+});
+route('PUT', '/api/lead-items/:id', async (req, p) => {
+  editableLead(req, leadOfItem(p.id));
+  const b = await readBody(req);
+  const name = str(b.name);
+  if (!name) throw new HttpError(400, 'required');
+  db.prepare('UPDATE lead_items SET name = ?, unit = ?, qty = ?, price = ? WHERE id = ?').run(name, str(b.unit, 20) || 'шт', num(b.qty), num(b.price), p.id);
+  return { ok: true };
+});
+route('DELETE', '/api/lead-items/:id', (req, p) => {
+  editableLead(req, leadOfItem(p.id));
+  db.prepare('DELETE FROM lead_items WHERE id = ?').run(p.id);
+  return { ok: true };
 });
 route('DELETE', '/api/leads/:id', (req, p) => {
   requireAdmin(req);

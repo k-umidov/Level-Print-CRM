@@ -165,14 +165,14 @@
 
   // ---------- Каркас с меню ----------
   function shell(active, content) {
-    const link = (href, key, ic, name) => `<a href="#/${href}" class="${active === key ? 'active' : ''}">${icon(ic)}<span>${t(name)}</span></a>`;
+    const link = (href, key, ic, name) => `<a href="#/${href}" class="${active === key ? 'active' : ''}" title="${esc(t(name))}">${icon(ic)}<span>${t(name)}</span></a>`;
     app.innerHTML = `
       <div class="layout">
         <aside class="sidebar">
           <a class="logo" href="#/projects"><img src="/logo.png" alt="LevelPrint"></a>
           <nav class="nav">
             ${link('callcenter', 'callcenter', 'phone', 'navCallCenter')}
-            <a href="#/leads" class="${active === 'leads' ? 'active' : ''}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>
+            <a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>
             ${link('new', 'new', 'plus', 'navNew')}
             ${link('projects', 'projects', 'folder', 'navProjects')}
             ${link('materials', 'materials', 'box', 'navMaterials')}
@@ -198,27 +198,31 @@
     return document.getElementById('main');
   }
 
-  // ---------- Создать проект ----------
+  // ---------- Создать проект: только из одобренной заявки ----------
+  // Проект появляется, когда клиент согласен и готов заказывать (заявка «Ждёт оплаты»).
   async function viewNew() {
-    const { number } = await api('GET', '/api/projects/next-number');
+    const leads = (await api('GET', '/api/leads')).filter((l) => l.status === 'agreed');
+    const can = canProcessLeads();
     const main = shell('new', `
-      <div class="page-head"><h1>${t('newProjectTitle')}</h1></div>
-      <form class="card" id="new-form" novalidate>
-        <div class="row row-new">
-          <div><label for="p-num">${t('projectNumber')}</label><input id="p-num" name="number" value="${esc(number)}"></div>
-          <div><label for="p-name">${t('projectName')}</label><input id="p-name" name="name" placeholder="${esc(t('projectNamePh'))}"></div>
-          <button class="primary" type="submit">${t('create')}</button>
-        </div>
-        <div class="error" id="new-error"></div>
-      </form>`);
-    const form = main.querySelector('#new-form');
-    form.querySelector('#p-name').focus();
-    form.addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      try {
-        const { id } = await api('POST', '/api/projects', Object.fromEntries(new FormData(form)));
-        location.hash = `#/project/${id}`;
-      } catch (e) { form.querySelector('#new-error').textContent = errText(e); }
+      <div class="page-head"><div><h1>${t('newProjectTitle')}</h1><div class="muted">${t('newFromLeadHint')}</div></div></div>
+      ${leads.length ? `<div class="lead-cards">${leads.map((l) => `
+        <div class="card lead-card" data-lead="${l.id}">
+          <div class="lc-head"><span class="muted small">${t('leadNo', { n: leadNo(l.id) })}</span>${statusTag(l.status)}</div>
+          <h2>${esc(leadClient(l) || l.phone)}</h2>
+          <div class="lc-service">${esc(l.service)}</div>
+          <div class="muted small">${esc(l.phone)}${l.manager_name ? ` · ${esc(l.manager_name)}` : ''}</div>
+          <div class="lc-total"><span class="muted small">${t('colTotal')}</span><b>${l.total ? money(l.total) : '—'}</b></div>
+          <div class="form-actions">
+            ${can ? `<button class="primary" data-convert>${t('act_convert')}</button>` : ''}
+            <a class="btn-link" href="#/lead/${l.id}">${t('openLead')}</a>
+          </div>
+        </div>`).join('')}</div>`
+      : `<div class="card empty-state"><h2>${t('noApprovedLeads')}</h2><p class="muted">${t('noApprovedLeadsText')}</p><a class="btn-link" href="#/leads">${t('navLeads')}</a></div>`}`);
+    main.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-convert]');
+      if (!b) return;
+      const lead = leads.find((l) => l.id === Number(b.closest('[data-lead]').dataset.lead));
+      try { await convertLead(lead); } catch (err) { fail(err); }
     });
   }
 
@@ -232,7 +236,7 @@
       </div>
       <div class="card">
         ${projects.length ? `<input id="search" placeholder="${t('search')}" style="max-width:320px;margin-bottom:12px">` : ''}
-        <div class="table-wrap"><table class="table">
+        <div class="table-wrap"><table class="table m-cards">
           <thead><tr><th style="width:90px">${t('colNumber')}</th><th>${t('colName')}</th><th>${t('client')}</th><th>${t('colAuthor')}</th><th class="num">${t('colItems')}</th><th class="num">${t('colTotal')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
           <tbody id="rows"></tbody>
         </table></div>
@@ -241,7 +245,7 @@
     const draw = (q = '') => {
       const list = searchList(projects, q, (p) => `${p.number} ${p.name} ${p.client_name || ''} ${p.author || ''}`);
       rows.innerHTML = list.length
-        ? list.map((p) => `<tr class="click" data-id="${p.id}"><td><b>${esc(p.number)}</b></td><td>${esc(p.name)}</td><td>${esc(p.client_name || '—')}</td><td class="muted">${esc(p.author || '—')}</td><td class="num">${p.items}</td><td class="num"><b>${money(p.total)}</b></td>${isAdmin() ? `<td class="num"><button class="icon" data-del title="${t('deleteProject')}" aria-label="${t('deleteProject')}">✕</button></td>` : ''}</tr>`).join('')
+        ? list.map((p) => `<tr class="click" data-id="${p.id}"><td class="m-no"><b>${esc(p.number)}</b></td><td class="m-title">${esc(p.name)}</td><td data-label="${esc(t('client'))}">${esc(p.client_name || '—')}</td><td class="muted" data-label="${esc(t('colAuthor'))}">${esc(p.author || '—')}</td><td class="num" data-label="${esc(t('colItems'))}">${p.items}</td><td class="num" data-label="${esc(t('colTotal'))}"><b>${money(p.total)}</b></td>${isAdmin() ? `<td class="num m-del"><button class="icon" data-del title="${t('deleteProject')}" aria-label="${t('deleteProject')}">✕</button></td>` : ''}</tr>`).join('')
         : `<tr><td colspan="7" class="empty">${projects.length ? t('noResults') : t('noProjects')}</td></tr>`;
     };
     draw();
@@ -387,8 +391,16 @@
   }
 
   // ---------- Вкладка «Калькуляция» ----------
-  async function tabCalc(project, body) {
-    const id = project.id;
+  // Один и тот же блок для проекта и для заявки: cfg говорит, куда сохранять
+  const projectCalc = (id) => ({
+    save: (data) => api('PUT', `/api/projects/${id}`, data),
+    itemsUrl: `/api/projects/${id}/items`,
+    itemUrl: (itemId) => `/api/items/${itemId}`,
+    reload: async () => (await api('GET', `/api/projects/${id}`)).items,
+    readOnly: false,
+  });
+  async function tabCalc(project, body, cfg = projectCalc(project.id)) {
+    const ro = !!cfg.readOnly;
     const [materials, prices] = await Promise.all([api('GET', '/api/materials'), api('GET', '/api/pricelist')]);
     const vatRate = state.settings.vat;
     let m = Number(project.margin) || state.settings.margin;
@@ -403,12 +415,12 @@
       <div class="card calc-settings no-print">
         <div class="calc-setting">
           <label for="c-margin">${t('marginLabel')}</label>
-          <div class="margin-box"><span>×</span><input id="c-margin" inputmode="decimal" value="${fmt(m)}" aria-describedby="margin-hint"></div>
+          <div class="margin-box"><span>×</span><input id="c-margin" inputmode="decimal" value="${fmt(m)}" aria-describedby="margin-hint" ${ro ? 'disabled' : ''}></div>
           <div class="muted small" id="margin-hint">${t('marginHint', { d: fmt(state.settings.margin) })}</div>
         </div>
         <div class="calc-setting">
           <span class="label">${t('vatLabelShort', { v: fmt(vatRate) })}</span>
-          <button type="button" class="switch ${vatOn ? 'on' : ''}" id="c-vat" role="switch" aria-checked="${vatOn}">
+          <button type="button" class="switch ${vatOn ? 'on' : ''}" id="c-vat" role="switch" aria-checked="${vatOn}" ${ro ? 'disabled' : ''}>
             <span class="knob"></span><span class="switch-text">${t(vatOn ? 'vatOn' : 'vatOff')}</span>
           </button>
         </div>
@@ -423,7 +435,7 @@
           <tbody></tbody>
         </table></div>
       </div>
-      <div class="card no-print">
+      <div class="card no-print" ${ro ? 'hidden' : ''}>
         <h2>${t('addPosition')}</h2>
         <div class="segment">
           <button data-mode="base">${t('fromBase')}</button>
@@ -447,20 +459,21 @@
         <div><span>${t('totalNoVat')}</span><span>${money(noVat)}</span></div>` : ''}
         ${vatOn ? `<div><span>${t('totalVat', { v: fmt(vatRate) })}</span><span>${money(vat)}</span></div>` : `<div class="muted"><span>${t('vatNotApplied')}</span><span>—</span></div>`}
         <div class="grand"><span>${t(vatOn ? 'totalAll' : 'totalAllNoVat')}</span><span>${money(noVat + vat)}</span></div>`;
+      cfg.onTotal?.(noVat + vat);
     };
     const sourceTag = (it) => (it.source === 'price' ? `<span class="tag red">${t('priceMark')}</span>` : it.source === 'manual' ? `<span class="tag">${t('manualMark')}</span>` : '');
     const drawItems = () => {
       body.querySelector('#margin-head').textContent = t('colMargin', { m: fmt(m) });
       tbody.innerHTML = project.items.length ? project.items.map((it, n) => `
         <tr data-id="${it.id}">
-          <td class="muted">${n + 1}</td>
-          <td><input data-f="name" value="${esc(it.name)}" aria-label="${esc(t('colPosition'))}">${sourceTag(it)}</td>
-          <td>${unitSelect(`data-f="unit" aria-label="${esc(t('colUnit'))}"`, it.unit, true)}</td>
-          <td><input data-f="qty" class="num" inputmode="decimal" value="${fmt(it.qty)}" aria-label="${esc(t('colQty'))}"></td>
-          <td><input data-f="price" class="num" inputmode="decimal" value="${fmt(it.price)}" aria-label="${esc(t('colPrice'))}"></td>
-          <td class="num" data-sum>${fmt(it.qty * it.price)}</td>
-          <td class="num" data-margin><b>${fmt(marginOf(it))}</b>${it.source === 'price' ? `<div class="muted small">${t('noMarginHint')}</div>` : ''}</td>
-          <td class="no-print"><button class="icon" data-del title="${t('delete')}" aria-label="${t('delete')}">✕</button></td>
+          <td class="muted c-n">${n + 1}</td>
+          <td class="c-name"><input data-f="name" value="${esc(it.name)}" aria-label="${esc(t('colPosition'))}" ${ro ? 'disabled' : ''}>${sourceTag(it)}</td>
+          <td class="c-unit" data-label="${esc(t('colUnit'))}">${unitSelect(`data-f="unit" aria-label="${esc(t('colUnit'))}" ${ro ? 'disabled' : ''}`, it.unit, true)}</td>
+          <td class="c-qty" data-label="${esc(t('colQty'))}"><input data-f="qty" class="num" inputmode="decimal" value="${fmt(it.qty)}" aria-label="${esc(t('colQty'))}" ${ro ? 'disabled' : ''}></td>
+          <td class="c-price" data-label="${esc(t('colPrice'))}"><input data-f="price" class="num" inputmode="decimal" value="${fmt(it.price)}" aria-label="${esc(t('colPrice'))}" ${ro ? 'disabled' : ''}></td>
+          <td class="num c-sum" data-label="${esc(t('colSum'))}" data-sum>${fmt(it.qty * it.price)}</td>
+          <td class="num c-margin" data-label="${esc(t('colMargin', { m: fmt(m) }))}" data-margin><b>${fmt(marginOf(it))}</b>${it.source === 'price' ? `<div class="muted small">${t('noMarginHint')}</div>` : ''}</td>
+          <td class="no-print c-del">${ro ? '' : `<button class="icon" data-del title="${t('delete')}" aria-label="${t('delete')}">✕</button>`}</td>
         </tr>`).join('') : `<tr><td colspan="8" class="empty">${t('noItems')}</td></tr>`;
       drawTotals();
     };
@@ -472,7 +485,7 @@
       if (!Number.isFinite(val) || val <= 0 || val > 100) { toast(t('err_bad_number'), true); marginEl.value = fmt(m); return; }
       if (val === m) { marginEl.value = fmt(m); return; }
       try {
-        await api('PUT', `/api/projects/${id}`, { margin: val });
+        await cfg.save({ margin: val });
         m = val; marginEl.value = fmt(m); drawItems(); toast(t('saved'));
       } catch (err) { fail(err); marginEl.value = fmt(m); }
     };
@@ -482,7 +495,7 @@
     vatBtn.addEventListener('click', async () => {
       const next = !vatOn;
       try {
-        await api('PUT', `/api/projects/${id}`, { vat_on: next });
+        await cfg.save({ vat_on: next });
         vatOn = next;
         vatBtn.classList.toggle('on', vatOn);
         vatBtn.setAttribute('aria-checked', vatOn);
@@ -503,7 +516,7 @@
         return drawItems();
       }
       try {
-        await api('PUT', `/api/items/${item.id}`, next);
+        await api('PUT', cfg.itemUrl(item.id), next);
         Object.assign(item, next);
         tr.querySelector('[data-sum]').textContent = fmt(item.qty * item.price);
         tr.querySelector('[data-margin] b').textContent = fmt(marginOf(item));
@@ -520,7 +533,7 @@
       const itemId = Number(btn.closest('tr').dataset.id);
       if (!(await confirmBox(t('confirmDeleteItem')))) return;
       try {
-        await api('DELETE', `/api/items/${itemId}`);
+        await api('DELETE', cfg.itemUrl(itemId));
         project.items = project.items.filter((i) => i.id !== itemId);
         drawItems();
       } catch (err) { fail(err); }
@@ -533,8 +546,8 @@
     const addItem = async (payload) => {
       errEl.textContent = '';
       try {
-        await api('POST', `/api/projects/${id}/items`, payload);
-        project.items = (await api('GET', `/api/projects/${id}`)).items;
+        await api('POST', cfg.itemsUrl, payload);
+        project.items = await cfg.reload();
         drawItems();
         toast(t('added'));
         return true;
@@ -764,19 +777,20 @@
   }
 
   function leadTable(list, emptyText) {
-    return `<div class="table-wrap"><table class="table leads-table">
-      <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th>${t('colStatus')}</th></tr></thead>
+    return `<div class="table-wrap"><table class="table leads-table m-cards">
+      <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th><th>${t('colStatus')}</th></tr></thead>
       <tbody>${list.length ? list.map((l) => `
         <tr class="click" data-lead="${l.id}">
-          <td><b>${leadNo(l.id)}</b></td>
-          <td class="muted small">${when(l.created_at)}</td>
-          <td>${esc(leadClient(l) || '—')}</td>
-          <td class="nowrap"><a href="tel:${esc(telHref(l.phone))}">${esc(l.phone)}</a></td>
-          <td>${esc(l.service)}</td>
-          <td class="${l.manager_name ? '' : 'muted'}">${esc(l.manager_name || t('notAssigned'))}</td>
-          <td>${statusTag(l.status)}${l.next_call_at && ['new', 'in_work', 'agreed'].includes(l.status)
+          <td class="m-no"><b>${leadNo(l.id)}</b></td>
+          <td class="muted small m-date">${when(l.created_at)}</td>
+          <td class="m-title">${esc(leadClient(l) || '—')}</td>
+          <td class="nowrap" data-label="${esc(t('clientPhone'))}"><a href="tel:${esc(telHref(l.phone))}">${esc(l.phone)}</a></td>
+          <td data-label="${esc(t('service'))}">${esc(l.service)}</td>
+          <td class="${l.manager_name ? '' : 'muted'}" data-label="${esc(t('manager'))}">${esc(l.manager_name || t('notAssigned'))}</td>
+          <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? `<b>${money(l.total)}</b>` : '<span class="muted">—</span>'}</td>
+          <td class="m-status">${statusTag(l.status)}${l.next_call_at && ['new', 'in_work', 'agreed'].includes(l.status)
             ? `<div class="small ${isOverdue(l) ? 'overdue' : 'muted'}">${t('nextCall')}: ${whenLocal(l.next_call_at)}</div>` : ''}${l.project_number ? `<div class="small muted">${t('project')} №${esc(l.project_number)}</div>` : ''}</td>
-        </tr>`).join('') : `<tr><td colspan="7" class="empty">${emptyText}</td></tr>`}</tbody>
+        </tr>`).join('') : `<tr><td colspan="8" class="empty">${emptyText}</td></tr>`}</tbody>
     </table></div>`;
   }
   function bindLeadRows(root) {
@@ -929,7 +943,19 @@
     }
   }
 
-  async function viewLead(id) {
+  async function convertLead(lead) {
+    const client = leadClient(lead);
+    const r = await ask({ title: t('convertTitle'), intro: t('convertIntro'), okText: t('convertBtn'), fields: [
+      { name: 'name', label: t('projectName'), value: client ? `${lead.service} — ${client}` : lead.service },
+    ] });
+    if (!r) return;
+    const { project_id, number } = await api('POST', `/api/leads/${lead.id}/convert`, r);
+    toast(t('projectCreated', { n: number }));
+    location.hash = `#/project/${project_id}`;
+  }
+
+  async function viewLead(id, tab = 'main') {
+    if (!['main', 'calc'].includes(tab)) tab = 'main';
     const [lead, managers] = await Promise.all([api('GET', `/api/leads/${id}`), api('GET', '/api/leads/managers')]);
     const can = canProcessLeads();
     const closed = lead.status === 'won' || lead.status === 'lost';
@@ -960,6 +986,11 @@
       ${lead.status === 'lost' ? `<div class="card banner banner-lost"><b>${t('lostReason')}: ${t('lost_' + lead.lost_reason)}</b><p>${esc(lead.lost_comment)}</p><div class="muted small">${when(lead.closed_at)}</div></div>` : ''}
       ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}</div>` : ''}
       ${can && actions ? `<div class="card lead-actions"><div class="muted">${t('hint_' + lead.status)}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
+      <nav class="tabs" role="tablist">
+        <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
+        <a role="tab" href="#/lead/${id}/calc" class="${tab === 'calc' ? 'on' : ''}" aria-selected="${tab === 'calc'}">${t('tabCalc')} <span class="count" id="lead-total">${lead.total ? money(lead.total) : lead.items.length}</span></a>
+      </nav>
+      ${tab === 'calc' ? `<div id="lead-calc"></div>` : `
       <div class="lead-grid">
         <div class="card">
           <h2>${t('clientCard')}</h2>
@@ -981,7 +1012,7 @@
             <div class="wide"><label for="w-manager">${t('manager')}</label><select id="w-manager" name="manager_id" ${dis}><option value="">${t('notAssigned')}</option>${managers.map((m) => `<option value="${m.id}" ${m.id === lead.manager_id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
             <div class="wide"><label for="w-details">${t('details')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
             <div><label for="w-sizes">${t('sizes')}</label><input id="w-sizes" name="sizes" value="${esc(lead.sizes)}" placeholder="${esc(t('sizesPh'))}" ${dis}></div>
-            <div><label for="w-budget">${t('budget')}</label><input id="w-budget" name="budget" inputmode="decimal" value="${lead.budget != null ? fmt(lead.budget) : ''}" ${dis}></div>
+            <div><span class="label">${t('orderSum')}</span><a class="sum-link" href="#/lead/${id}/calc">${lead.total ? money(lead.total) : t('calcOpen')}</a></div>
             <div class="wide"><label for="w-next">${t('nextCallAt')}</label><input id="w-next" name="next_call_at" type="datetime-local" value="${esc(lead.next_call_at)}" ${dis}></div>
           </div>
           ${work ? `<div class="form-actions"><button type="submit">${t('save')}</button></div>` : ''}
@@ -992,23 +1023,35 @@
         <h2>${t('history')}</h2>
         <form id="cm-form" class="cm-form" novalidate><input name="text" placeholder="${esc(t('commentPh'))}" autocomplete="off" aria-label="${esc(t('commentPh'))}"><button type="submit">${t('addComment')}</button></form>
         <ul class="timeline">${lead.events.map(eventHtml).join('')}</ul>
-      </div>`);
+      </div>`}`);
+
+    if (tab === 'calc') {
+      const totalEl = main.querySelector('#lead-total');
+      await tabCalc(lead, main.querySelector('#lead-calc'), {
+        save: (data) => api('PUT', `/api/leads/${id}`, data),
+        itemsUrl: `/api/leads/${id}/items`,
+        itemUrl: (itemId) => `/api/lead-items/${itemId}`,
+        reload: async () => (await api('GET', `/api/leads/${id}`)).items,
+        readOnly: !work,
+        onTotal: (sum) => { totalEl.textContent = money(sum); },
+      });
+    }
 
     const wForm = main.querySelector('#work-form');
     const workData = () => {
+      if (!wForm) return {};
       const d = Object.fromEntries(new FormData(wForm));
-      d.budget = d.budget.trim() === '' ? '' : parseNum(d.budget);
       return d;
     };
     const saveWork = async (silent) => {
-      if (!work) return true;
+      if (!work || !wForm) return true;
       try {
         await api('PUT', `/api/leads/${id}`, workData());
         if (!silent) { toast(t('saved')); route(); }
         return true;
       } catch (err) { main.querySelector('#work-error').textContent = errText(err); return false; }
     };
-    wForm.addEventListener('submit', (ev) => { ev.preventDefault(); saveWork(false); });
+    wForm?.addEventListener('submit', (ev) => { ev.preventDefault(); saveWork(false); });
 
     main.querySelector('.lead-actions')?.addEventListener('click', async (e) => {
       const b = e.target.closest('button');
@@ -1030,14 +1073,7 @@
           route();
         } else if (b.hasAttribute('data-convert')) {
           if (!(await saveWork(true))) return;
-          const client = leadClient(lead);
-          const r = await ask({ title: t('convertTitle'), intro: t('convertIntro'), okText: t('convertBtn'), fields: [
-            { name: 'name', label: t('projectName'), value: client ? `${lead.service} — ${client}` : lead.service },
-          ] });
-          if (!r) return;
-          const { project_id, number } = await api('POST', `/api/leads/${id}/convert`, r);
-          toast(t('projectCreated', { n: number }));
-          location.hash = `#/project/${project_id}`;
+          await convertLead(lead);
         }
       } catch (err) { fail(err); }
     });
@@ -1059,7 +1095,7 @@
       try { await api('DELETE', `/api/leads/${id}`); toast(t('leadDeleted')); location.hash = '#/leads'; } catch (err) { fail(err); }
     });
     const cForm = main.querySelector('#cm-form');
-    cForm.addEventListener('submit', async (ev) => {
+    cForm?.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const text = cForm.text.value.trim();
       if (!text) return;
@@ -1372,9 +1408,9 @@
     const h = location.hash.replace(/^#\/?/, '');
     const pm = h.match(/^project\/(\d+)(?:\/(\w+))?$/);
     try {
-      const lm = h.match(/^lead\/(\d+)$/), ls = h.match(/^leads(?:\/(\w+))?$/);
+      const lm = h.match(/^lead\/(\d+)(?:\/(\w+))?$/), ls = h.match(/^leads(?:\/(\w+))?$/);
       if (pm) await viewProject(Number(pm[1]), pm[2]);
-      else if (lm) await viewLead(Number(lm[1]));
+      else if (lm) await viewLead(Number(lm[1]), lm[2]);
       else if (ls) await viewLeads(ls[1]);
       else if (h === 'callcenter') await viewCallCenter();
       else if (h === 'new') await viewNew();
