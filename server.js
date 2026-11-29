@@ -106,7 +106,44 @@ db.exec(`
 const UPLOADS = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOADS, { recursive: true });
 
-const POSITIONS = ['director', 'cfo', 'supply', 'printer', 'sales', 'worker'];
+// Заявки (лиды): звонок клиента → call-центр → менеджер по продажам → проект или отказ.
+// lead_events — история заявки: кто, что и когда сделал.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_name TEXT NOT NULL DEFAULT '',
+    company TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL,
+    service TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'call',
+    operator_note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    manager_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    details TEXT NOT NULL DEFAULT '',
+    sizes TEXT NOT NULL DEFAULT '',
+    budget REAL,
+    next_call_at TEXT NOT NULL DEFAULT '',
+    lost_reason TEXT NOT NULL DEFAULT '',
+    lost_comment TEXT NOT NULL DEFAULT '',
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    closed_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS lead_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS lead_events_lead ON lead_events(lead_id);
+`);
+if (!hasColumn('projects', 'lead_id')) db.exec('ALTER TABLE projects ADD COLUMN lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL');
+
+const POSITIONS = ['director', 'cfo', 'supply', 'printer', 'sales', 'callcenter', 'worker'];
 const positionOf = (v, fallback = 'worker') => (POSITIONS.includes(v) ? v : fallback);
 
 // ---------- Пароли и сессии ----------
@@ -439,6 +476,178 @@ route('PUT', '/api/items/:id', async (req, p) => {
 route('DELETE', '/api/items/:id', (req, p) => {
   requireUser(req);
   db.prepare('DELETE FROM project_items WHERE id = ?').run(p.id);
+  return { ok: true };
+});
+
+// ---------- Заявки ----------
+// Статусы: new — новая (от call-центра), in_work — менеджер работает, agreed — клиент согласен, ждём оплату,
+// won — оплата получена, создан проект, lost — отказ (с причиной и обязательным комментарием).
+const LEAD_STATUSES = ['new', 'in_work', 'agreed', 'won', 'lost'];
+const LEAD_SOURCES = ['call', 'telegram', 'instagram', 'site', 'office', 'other'];
+const LOST_REASONS = ['expensive', 'competitor', 'timing', 'not_actual', 'no_answer', 'other'];
+// Обрабатывать заявки могут менеджеры по продажам и администраторы
+const canProcessLeads = (u) => u.role === 'admin' || u.position === 'sales';
+const phoneKey = (v) => String(v || '').replace(/\D/g, '').slice(-9);
+const leadEvent = (leadId, userId, kind, text = '') => {
+  db.prepare('INSERT INTO lead_events (lead_id, user_id, kind, text) VALUES (?, ?, ?, ?)').run(leadId, userId, kind, String(text).slice(0, 2000));
+  db.prepare("UPDATE leads SET updated_at = datetime('now') WHERE id = ?").run(leadId);
+};
+const getLead = (id) => {
+  const lead = db.prepare('SELECT * FROM leads WHERE id = ?').get(id);
+  if (!lead) throw new HttpError(404, 'not_found');
+  return lead;
+};
+function managerIdFrom(v) {
+  if (v === undefined || v === null || v === '' || Number(v) === 0) return null;
+  const m = db.prepare('SELECT id FROM users WHERE id = ? AND active = 1').get(Number(v));
+  if (!m) throw new HttpError(400, 'bad_manager');
+  return m.id;
+}
+const LEAD_LIST_SQL = `
+  SELECT l.*, m.name AS manager_name, c.name AS creator_name, p.number AS project_number
+  FROM leads l
+  LEFT JOIN users m ON m.id = l.manager_id
+  LEFT JOIN users c ON c.id = l.created_by
+  LEFT JOIN projects p ON p.id = l.project_id`;
+
+route('GET', '/api/leads', (req) => {
+  requireUser(req);
+  return db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all();
+});
+// Число новых заявок для значка в меню: свои и ещё не назначенные
+route('GET', '/api/leads/counts', (req) => {
+  const u = requireUser(req);
+  const n = canProcessLeads(u)
+    ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE status = 'new' AND (manager_id IS NULL OR manager_id = ?)").get(u.id).c
+    : 0;
+  return { new: n };
+});
+// Менеджеры, которым call-центр может передать заявку
+route('GET', '/api/leads/managers', (req) => {
+  requireUser(req);
+  return db.prepare("SELECT id, name, position FROM users WHERE active = 1 AND (position = 'sales' OR role = 'admin') ORDER BY position != 'sales', name").all();
+});
+// Проверка дублей: этот номер уже звонил? Ищем по последним 9 цифрам в заявках и проектах
+route('GET', '/api/leads/check-phone', (req) => {
+  requireUser(req);
+  const key = phoneKey(new URL(req.url, 'http://x').searchParams.get('phone'));
+  if (key.length < 7) return { leads: [], projects: [] };
+  const leads = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all().filter((l) => phoneKey(l.phone) === key)
+    .map((l) => ({ id: l.id, status: l.status, client_name: l.client_name, company: l.company, service: l.service, manager_name: l.manager_name, created_at: l.created_at }));
+  const projects = db.prepare('SELECT id, number, name, client_name, client_phone FROM projects ORDER BY id DESC').all()
+    .filter((p) => phoneKey(p.client_phone) === key).map(({ client_phone, ...p }) => p);
+  return { leads, projects };
+});
+route('POST', '/api/leads', async (req) => {
+  const u = requireUser(req);
+  const b = await readBody(req);
+  const lead = {
+    client_name: str(b.client_name), company: str(b.company), phone: str(b.phone, 40), service: str(b.service, 200),
+    source: LEAD_SOURCES.includes(b.source) ? b.source : 'call', operator_note: str(b.operator_note, 3000),
+    manager_id: managerIdFrom(b.manager_id),
+  };
+  if (!lead.phone || phoneKey(lead.phone).length < 7) throw new HttpError(400, 'bad_phone');
+  if ((!lead.client_name && !lead.company) || !lead.service) throw new HttpError(400, 'required');
+  const { lastInsertRowid } = db.prepare(`INSERT INTO leads (client_name, company, phone, service, source, operator_note, manager_id, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(lead.client_name, lead.company, lead.phone, lead.service, lead.source, lead.operator_note, lead.manager_id, u.id);
+  const id = Number(lastInsertRowid);
+  leadEvent(id, u.id, 'created', lead.operator_note);
+  return { id };
+});
+route('GET', '/api/leads/:id', (req, p) => {
+  requireUser(req);
+  const lead = db.prepare(`${LEAD_LIST_SQL} WHERE l.id = ?`).get(p.id);
+  if (!lead) throw new HttpError(404, 'not_found');
+  lead.events = db.prepare(`SELECT e.*, u.name AS user_name FROM lead_events e LEFT JOIN users u ON u.id = e.user_id
+    WHERE e.lead_id = ? ORDER BY e.id DESC`).all(p.id);
+  return lead;
+});
+route('PUT', '/api/leads/:id', async (req, p) => {
+  const u = requireUser(req);
+  const cur = getLead(p.id);
+  // Оператор может поправить свою заявку, пока менеджер её не взял
+  const isOwnNew = cur.created_by === u.id && cur.status === 'new';
+  if (!canProcessLeads(u) && !isOwnNew) throw new HttpError(403, 'forbidden');
+  const b = await readBody(req);
+  const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
+  const next = { ...cur };
+  for (const k of ['client_name', 'company']) if (has(k)) next[k] = str(b[k]);
+  if (has('phone')) next.phone = str(b.phone, 40);
+  if (has('service')) next.service = str(b.service, 200);
+  if (has('source')) next.source = LEAD_SOURCES.includes(b.source) ? b.source : cur.source;
+  if (has('operator_note')) next.operator_note = str(b.operator_note, 3000);
+  if (canProcessLeads(u)) {
+    if (has('details')) next.details = str(b.details, 5000);
+    if (has('sizes')) next.sizes = str(b.sizes, 300);
+    if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
+    if (has('next_call_at')) next.next_call_at = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(b.next_call_at)) ? String(b.next_call_at) : '';
+    if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id);
+  } else if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id);
+  if (phoneKey(next.phone).length < 7) throw new HttpError(400, 'bad_phone');
+  if ((!next.client_name && !next.company) || !next.service) throw new HttpError(400, 'required');
+  db.prepare(`UPDATE leads SET client_name = ?, company = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
+    budget = ?, next_call_at = ?, manager_id = ? WHERE id = ?`).run(next.client_name, next.company, next.phone, next.service, next.source,
+    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, p.id);
+  if (next.manager_id !== cur.manager_id) {
+    const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
+    leadEvent(p.id, u.id, 'assigned', m ? m.name : '');
+  } else if (['client_name', 'company', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at'].some((k) => next[k] !== cur[k])) {
+    leadEvent(p.id, u.id, 'edited');
+  }
+  return { ok: true };
+});
+// Смена статуса. В «Принят» заявка переходит только через создание проекта (POST /convert).
+route('POST', '/api/leads/:id/status', async (req, p) => {
+  const u = requireUser(req);
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const cur = getLead(p.id);
+  const b = await readBody(req);
+  const status = String(b.status || '');
+  if (!['new', 'in_work', 'agreed', 'lost'].includes(status)) throw new HttpError(400, 'bad_status');
+  if (cur.status === 'won') throw new HttpError(409, 'lead_closed');
+  if (status === 'lost') {
+    const reason = LOST_REASONS.includes(b.lost_reason) ? b.lost_reason : '';
+    const comment = str(b.lost_comment, 2000);
+    if (!reason || comment.length < 3) throw new HttpError(400, 'lost_comment_required');
+    db.prepare("UPDATE leads SET status = 'lost', lost_reason = ?, lost_comment = ?, closed_at = datetime('now') WHERE id = ?").run(reason, comment, p.id);
+    leadEvent(p.id, u.id, 'lost', `${reason}|${comment}`);
+    return { ok: true };
+  }
+  // Взял в работу и менеджер не назначен — заявка становится его
+  const manager = cur.manager_id ?? (status !== 'new' ? u.id : null);
+  db.prepare("UPDATE leads SET status = ?, manager_id = ?, lost_reason = '', lost_comment = '', closed_at = NULL WHERE id = ?").run(status, manager, p.id);
+  leadEvent(p.id, u.id, 'status', status);
+  return { ok: true };
+});
+route('POST', '/api/leads/:id/comment', async (req, p) => {
+  const u = requireUser(req);
+  getLead(p.id);
+  const text = str((await readBody(req)).text, 2000);
+  if (!text) throw new HttpError(400, 'required');
+  leadEvent(p.id, u.id, 'comment', text);
+  return { ok: true };
+});
+// Оплата получена: создаём проект с данными клиента и закрываем заявку
+route('POST', '/api/leads/:id/convert', async (req, p) => {
+  const u = requireUser(req);
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const lead = getLead(p.id);
+  if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  const b = await readBody(req);
+  const name = str(b.name) || lead.service || lead.company || lead.client_name;
+  const number = nextProjectNumber();
+  const client = lead.company && lead.client_name ? `${lead.company} (${lead.client_name})` : (lead.company || lead.client_name);
+  const notes = [lead.details, lead.sizes && `Размеры: ${lead.sizes}`].filter(Boolean).join('\n');
+  const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, client_name, client_phone, notes, lead_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(number, name, u.id, getSettings().margin, client, lead.phone, notes.slice(0, 5000), lead.id);
+  const projectId = Number(lastInsertRowid);
+  db.prepare("UPDATE leads SET status = 'won', project_id = ?, manager_id = COALESCE(manager_id, ?), closed_at = datetime('now') WHERE id = ?").run(projectId, u.id, lead.id);
+  leadEvent(lead.id, u.id, 'won', number);
+  return { project_id: projectId, number };
+});
+route('DELETE', '/api/leads/:id', (req, p) => {
+  requireAdmin(req);
+  db.prepare('DELETE FROM leads WHERE id = ?').run(p.id);
   return { ok: true };
 });
 

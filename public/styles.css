@@ -296,3 +296,69 @@ textarea:focus { outline: none; border-color: var(--red); box-shadow: 0 0 0 3px 
   .page-head { flex-wrap: wrap; }
 }
 .tabs { overflow-y: hidden; scrollbar-width: thin; }
+
+/* ---------- Call-центр и заявки ---------- */
+.nav a .nav-badge { margin-left: auto; min-width: 20px; padding: 0 6px; line-height: 20px; border-radius: 10px; background: var(--red); color: #fff; font-size: 11px; font-weight: 600; text-align: center; }
+.nowrap { white-space: nowrap; }
+.tag.lead-new { background: #e6effc; color: #1f5fbf; }
+.tag.lead-in_work { background: #fff3d6; color: #8a5a00; }
+.tag.lead-agreed { background: #efe6fb; color: #6b3fb5; }
+.tag.lead-won { background: var(--ok-bg); color: var(--ok); }
+.tag.lead-lost { background: var(--red-soft); color: var(--red-hover); }
+[data-theme="dark"] .tag.lead-new { background: #1b2b45; color: #8db6f5; }
+[data-theme="dark"] .tag.lead-in_work { background: #3a2d10; color: #f0c25e; }
+[data-theme="dark"] .tag.lead-agreed { background: #2d2142; color: #c4a5f2; }
+[data-theme="dark"] .tag.lead-lost { color: #f08a82; }
+.overdue { color: var(--red); font-weight: 500; }
+.leads-table td { vertical-align: top; }
+.leads-table a { color: inherit; }
+.check { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: 14px; color: var(--text); cursor: pointer; }
+.check input { width: 16px; height: 16px; }
+.dup { margin-top: 14px; padding: 12px 14px; border-radius: var(--radius); background: #fff6dc; border: 1px solid #f1dc9c; color: #5c4500; }
+.dup ul { margin: 6px 0; padding-left: 18px; }
+.dup a { color: inherit; font-weight: 500; }
+[data-theme="dark"] .dup { background: #2e2610; border-color: #5a4a1c; color: #f0d792; }
+
+/* Этапы заявки */
+.steps { display: flex; gap: 6px; list-style: none; padding: 0; margin: 0 0 16px; overflow-x: auto; }
+.steps li { flex: 1 1 0; min-width: 130px; padding: 10px 12px; border-radius: var(--radius); background: var(--white); border: 1px solid var(--line); color: var(--text-3); font-size: 13px; position: relative; }
+.steps li.done { color: var(--ok); border-color: var(--ok-bg); background: var(--ok-bg); }
+.steps li.done::before { content: '✓ '; }
+.steps li.on { color: var(--text); border-color: var(--red); box-shadow: inset 0 -3px 0 var(--red); font-weight: 500; }
+.steps.is-lost li:not(.lost) { opacity: .55; }
+.steps li.lost { color: var(--red-hover); background: var(--red-soft); border-color: var(--red); font-weight: 500; }
+.banner p { margin: 6px 0; white-space: pre-wrap; }
+.banner-lost { border-color: var(--red); background: var(--red-soft); }
+.banner-won { border-color: var(--ok); background: var(--ok-bg); display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.lead-actions .form-actions { margin-top: 10px; }
+.lead-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr); gap: 16px; align-items: start; }
+.lead-grid .card { margin-bottom: 0; }
+.lead-grid + .card { margin-top: 16px; }
+.kv { display: grid; grid-template-columns: 130px minmax(0, 1fr); gap: 8px 12px; margin: 0; }
+.kv dt { color: var(--text-3); font-size: 13px; }
+.kv dd { margin: 0; overflow-wrap: anywhere; }
+.kv a { color: var(--text); font-weight: 500; }
+.note { margin-top: 14px; padding: 10px 12px; background: var(--bg); border-radius: var(--radius); white-space: pre-wrap; }
+.btn-link.call { background: var(--ok); border-color: var(--ok); color: #fff; font-weight: 500; }
+input:disabled, select:disabled, textarea:disabled { opacity: .75; cursor: default; }
+
+/* История заявки */
+.cm-form { display: flex; gap: 8px; margin-bottom: 14px; }
+.cm-form input { flex: 1 1 auto; }
+.timeline { list-style: none; margin: 0; padding: 0 0 0 14px; border-left: 2px solid var(--line); }
+.ev { position: relative; padding: 0 0 14px 12px; }
+.ev::before { content: ''; position: absolute; left: -21px; top: 4px; width: 10px; height: 10px; border-radius: 50%; background: var(--line); border: 2px solid var(--white); }
+.ev-won::before { background: var(--ok); }
+.ev-lost::before { background: var(--red); }
+.ev-created::before { background: #1f5fbf; }
+.ev-head { margin-bottom: 2px; }
+.ev-note { margin-top: 4px; white-space: pre-wrap; color: var(--text-2); }
+dialog textarea { min-height: 90px; }
+
+@media (max-width: 800px) {
+  .lead-grid { grid-template-columns: minmax(0, 1fr); }
+  .kv { grid-template-columns: 110px minmax(0, 1fr); }
+  .steps li { min-width: 110px; font-size: 12px; }
+}
+.toolbar .check { flex: none; white-space: nowrap; }
+.page-head .muted a { color: inherit; }
