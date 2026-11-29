@@ -12,7 +12,11 @@
   const fmt = (n) => (Math.round(Number(n || 0) * 100) / 100).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
   const money = (n) => `${fmt(n)} ${t('currency')}`;
   const parseNum = (v) => Number(String(v ?? '').replace(/\s/g, '').replace(',', '.'));
-  const isAdmin = () => state.user && state.user.role === 'admin';
+  // Полный доступ — администратор, директор, финансовый директор (решает сервер, здесь только показ)
+  const isAdmin = () => !!state.user && !!state.user.full;
+  const has = (sec) => !!state.user && (state.user.sections || []).includes(sec);
+  const homeHash = () => (state.user.position === 'callcenter' && has('callcenter') ? '#/callcenter'
+    : has('leads') && (state.user.position === 'sales' || !has('projects')) ? '#/leads' : has('projects') ? '#/projects' : '#/profile');
 
   // Единицы измерения: значение хранится коротко, в списке показывается с расшифровкой
   const UNITS = [
@@ -115,6 +119,7 @@
     folder: '<path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2"/>',
     box: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
     phone: '<path d="M4 13a8 8 0 0 1 16 0"/><rect x="2.5" y="13" width="4" height="6" rx="1.5"/><rect x="17.5" y="13" width="4" height="6" rx="1.5"/><path d="M19.5 19v.5a2.5 2.5 0 0 1-2.5 2.5h-4"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/>',
     settings: '<path d="M10.3 4.3c.4-1.8 3-1.8 3.4 0a1.7 1.7 0 0 0 2.6 1.1c1.5-.9 3.3.8 2.4 2.4a1.7 1.7 0 0 0 1 2.5c1.8.5 1.8 3 0 3.5a1.7 1.7 0 0 0-1 2.5c.9 1.6-.9 3.4-2.4 2.4a1.7 1.7 0 0 0-2.6 1.1c-.4 1.8-3 1.8-3.4 0a1.7 1.7 0 0 0-2.6-1.1c-1.5.9-3.3-.8-2.4-2.4a1.7 1.7 0 0 0-1-2.5c-1.8-.5-1.8-3 0-3.5a1.7 1.7 0 0 0 1-2.5c-.9-1.6.9-3.4 2.4-2.4a1.7 1.7 0 0 0 2.6-1.1"/><circle cx="12" cy="12" r="3"/>',
   };
@@ -138,7 +143,8 @@
         <form class="card" id="auth-form" novalidate>
           <h2>${setup ? t('setupTitle') : t('loginTitle')}</h2>
           ${setup ? `<p class="muted small" style="margin:-6px 0 14px">${t('setupText')}</p>
-          <div class="field"><label for="f-name">${t('fullName')}</label><input id="f-name" name="name" autocomplete="name"></div>` : ''}
+          <div class="field"><label for="f-first">${t('firstName')}</label><input id="f-first" name="first_name" autocomplete="given-name"></div>
+          <div class="field"><label for="f-last">${t('lastName')}</label><input id="f-last" name="last_name" autocomplete="family-name"></div>` : ''}
           <div class="field"><label for="f-login">${t('login')}</label><input id="f-login" name="login" autocomplete="username" autocapitalize="off"></div>
           <div class="field"><label for="f-pass">${t('password')}</label><input id="f-pass" name="password" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}"></div>
           <button class="primary" type="submit">${setup ? t('setupBtn') : t('signIn')}</button>
@@ -169,18 +175,19 @@
     app.innerHTML = `
       <div class="layout">
         <aside class="sidebar">
-          <a class="logo" href="#/projects"><img src="/logo.png" alt="LevelPrint"></a>
+          <a class="logo" href="${homeHash()}"><img src="/logo.png" alt="LevelPrint"></a>
           <nav class="nav">
-            ${link('callcenter', 'callcenter', 'phone', 'navCallCenter')}
-            <a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>
-            ${link('new', 'new', 'plus', 'navNew')}
-            ${link('projects', 'projects', 'folder', 'navProjects')}
-            ${link('materials', 'materials', 'box', 'navMaterials')}
-            ${link('pricelist', 'pricelist', 'tag', 'navPrice')}
+            ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
+            ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
+            ${has('projects') && canProcessLeads() ? link('new', 'new', 'plus', 'navNew') : ''}
+            ${has('projects') ? link('projects', 'projects', 'folder', 'navProjects') : ''}
+            ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
+            ${has('pricelist') ? link('pricelist', 'pricelist', 'tag', 'navPrice') : ''}
             ${isAdmin() ? link('admin', 'admin', 'settings', 'navAdmin') : ''}
+            ${link('profile', 'profile', 'user', 'navProfile')}
           </nav>
           <div class="bottom">
-            <div class="user">${esc(state.user.name)}<div class="muted">${t('pos_' + (state.user.position || 'worker'))}</div></div>
+            <a class="user" href="#/profile">${esc(state.user.name)}<div class="muted">${t('pos_' + (state.user.position || 'worker'))}</div></a>
             <div class="prefs">${langSwitch()}${themeButton()}</div>
             <div><button class="link" id="logout">${t('logout')}</button></div>
           </div>
@@ -232,7 +239,7 @@
     const main = shell('projects', `
       <div class="page-head">
         <h1>${t('projectsTitle')}</h1>
-        <div class="actions"><button class="primary" onclick="location.hash='#/new'">+ ${t('navNew')}</button></div>
+        <div class="actions">${canProcessLeads() ? `<button class="primary" onclick="location.hash='#/new'">+ ${t('navNew')}</button>` : ''}</div>
       </div>
       <div class="card">
         ${projects.length ? `<input id="search" placeholder="${t('search')}" style="max-width:320px;margin-bottom:12px">` : ''}
@@ -756,7 +763,7 @@
   const LEAD_SOURCES = ['call', 'telegram', 'instagram', 'site', 'office', 'other'];
   const LOST_REASONS = ['expensive', 'competitor', 'timing', 'not_actual', 'no_answer', 'other'];
   const leadNo = (id) => String(id).padStart(4, '0');
-  const canProcessLeads = () => !!state.user && (state.user.role === 'admin' || state.user.position === 'sales');
+  const canProcessLeads = () => !!state.user && (isAdmin() || state.user.position === 'sales');
   const telHref = (v) => String(v || '').replace(/[^\d+]/g, '');
   const DT = { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' };
   // Время из базы — в UTC, показываем по местному времени
@@ -888,7 +895,7 @@
     const main = shell('leads', `
       <div class="page-head">
         <div><h1>${t('leadsTitle')}</h1>${won + lost ? `<div class="muted">${t('conversion', { p: Math.round(won * 100 / (won + lost)), won, total: won + lost })}</div>` : ''}</div>
-        <div class="actions"><button class="primary" onclick="location.hash='#/callcenter'">+ ${t('newLeadTitle')}</button></div>
+        <div class="actions">${has('callcenter') ? `<button class="primary" onclick="location.hash='#/callcenter'">+ ${t('newLeadTitle')}</button>` : ''}</div>
       </div>
       <nav class="tabs" role="tablist">
         ${LEAD_FILTERS.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`; }).join('')}
@@ -984,7 +991,7 @@
       </div>
       <ol class="steps ${lead.status === 'lost' ? 'is-lost' : ''}">${steps.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'on' : ''}">${t('step_' + s)}</li>`).join('')}${lead.status === 'lost' ? `<li class="lost">${t('lead_lost')}</li>` : ''}</ol>
       ${lead.status === 'lost' ? `<div class="card banner banner-lost"><b>${t('lostReason')}: ${t('lost_' + lead.lost_reason)}</b><p>${esc(lead.lost_comment)}</p><div class="muted small">${when(lead.closed_at)}</div></div>` : ''}
-      ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}</div>` : ''}
+      ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id && has('projects') ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}</div>` : ''}
       ${can && actions ? `<div class="card lead-actions"><div class="muted">${t('hint_' + lead.status)}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
       <nav class="tabs" role="tablist">
         <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
@@ -1300,6 +1307,51 @@
     });
   }
 
+  // ---------- Профиль ----------
+  async function viewProfile() {
+    const u = state.user;
+    const first = !u.profile_done;
+    const main = shell('profile', `
+      <div class="page-head"><div><h1>${t(first ? 'profileWelcome' : 'profileTitle')}</h1><div class="muted">${t(first ? 'profileWelcomeText' : 'profileText')}</div></div></div>
+      <form class="card profile-card" id="profile-form" novalidate>
+        <div class="profile-head">
+          <div class="avatar" aria-hidden="true">${esc([(u.first_name || u.name || '?')[0], (u.last_name || '')[0]].filter(Boolean).join('').toUpperCase())}</div>
+          <div><div class="profile-name">${esc(u.name)}</div><span class="tag">${t('pos_' + (u.position || 'worker'))}</span>
+            <span class="tag ${u.full ? 'ok' : ''}">${t(u.full ? 'accessFull' : 'accessLimited')}</span></div>
+        </div>
+        <div class="form-grid">
+          <div><label for="pr-first">${t('firstName')} *</label><input id="pr-first" name="first_name" value="${esc(u.first_name)}" autocomplete="given-name"></div>
+          <div><label for="pr-last">${t('lastName')} *</label><input id="pr-last" name="last_name" value="${esc(u.last_name)}" autocomplete="family-name"></div>
+          <div><label for="pr-phone">${t('clientPhone')} *</label><input id="pr-phone" name="phone" type="tel" inputmode="tel" value="${esc(u.phone)}" placeholder="+998 90 123 45 67" autocomplete="tel"></div>
+          <div><span class="label">${t('position')}</span><div class="static">${t('pos_' + (u.position || 'worker'))}</div><div class="muted small">${t('positionByAdmin')}</div></div>
+          <div><span class="label">${t('login')}</span><div class="static">${esc(u.login)}</div></div>
+          <div><span class="label">${t('mySections')}</span><div class="static">${(u.sections || []).map((x) => t('sec_' + x)).join(', ')}</div></div>
+        </div>
+        ${first ? '' : `<details class="pass-box"><summary>${t('changePassword')}</summary>
+          <div class="form-grid">
+            <div><label for="pr-cur">${t('currentPassword')}</label><input id="pr-cur" name="current_password" type="password" autocomplete="current-password"></div>
+            <div><label for="pr-new">${t('newPassword')}</label><input id="pr-new" name="new_password" type="password" autocomplete="new-password"></div>
+          </div></details>`}
+        <div class="form-actions"><button class="primary" type="submit">${t(first ? 'profileSaveFirst' : 'save')}</button></div>
+        <div class="error" id="profile-error"></div>
+      </form>`);
+    const form = main.querySelector('#profile-form');
+    if (first) form.querySelector(u.first_name ? (u.last_name ? '#pr-phone' : '#pr-last') : '#pr-first').focus();
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const data = Object.fromEntries(new FormData(form));
+      const errEl = main.querySelector('#profile-error');
+      if (!data.first_name.trim() || !data.last_name.trim() || !data.phone.trim()) { errEl.textContent = t('err_profile_required'); return; }
+      if (!data.new_password) { delete data.new_password; delete data.current_password; }
+      try {
+        const { user } = await api('PUT', '/api/profile', data);
+        state.user = user;
+        toast(t('saved'));
+        if (first) location.hash = homeHash(); else viewProfile();
+      } catch (err) { errEl.textContent = errText(err); }
+    });
+  }
+
   // ---------- Админ-панель ----------
   async function viewAdmin() {
     if (!isAdmin()) { location.hash = '#/projects'; return; }
@@ -1325,26 +1377,30 @@
         <h2>${t('usersTitle')}</h2>
         <form id="user-form" novalidate>
           <div class="row row-user">
-            <div><label for="u-name">${t('fullName')}</label><input id="u-name" name="name" autocomplete="off"></div>
+            <div><label for="u-first">${t('firstName')}</label><input id="u-first" name="first_name" autocomplete="off"></div>
+            <div><label for="u-last">${t('lastName')}</label><input id="u-last" name="last_name" autocomplete="off"></div>
+            <div><label for="u-phone">${t('clientPhone')}</label><input id="u-phone" name="phone" type="tel" inputmode="tel" autocomplete="off"></div>
             <div><label for="u-login">${t('login')}</label><input id="u-login" name="login" autocomplete="off" autocapitalize="off"></div>
             <div><label for="u-pass">${t('password')}</label><input id="u-pass" name="password" type="password" autocomplete="new-password"></div>
             <div><label for="u-pos">${t('position')}</label><select id="u-pos" name="position">${positionOptions().map((o) => `<option value="${o.value}" ${o.value === 'worker' ? 'selected' : ''}>${o.label}</option>`).join('')}</select></div>
             <div><label for="u-role">${t('access')}</label><select id="u-role" name="role">${roleOptions.map((o) => `<option value="${o.value}">${o.label}</option>`).join('')}</select></div>
             <button class="primary" type="submit">${t('addUser')}</button>
           </div>
+          <div class="muted small" id="u-secs">${t('secs_worker')}</div>
           <div class="error" id="user-error"></div>
         </form>
-        <div class="table-wrap"><table class="table" style="margin-top:8px">
-          <thead><tr><th>${t('fullName')}</th><th>${t('login')}</th><th>${t('position')}</th><th>${t('access')}</th><th>${t('status')}</th><th style="width:250px"></th></tr></thead>
+        <div class="table-wrap"><table class="table m-cards users-table" style="margin-top:8px">
+          <thead><tr><th>${t('fullName')}</th><th>${t('clientPhone')}</th><th>${t('login')}</th><th>${t('position')}</th><th>${t('access')}</th><th>${t('status')}</th><th style="width:250px"></th></tr></thead>
           <tbody id="users">${users.map((u) => {
             const me = u.id === state.user.id;
             return `<tr data-id="${u.id}">
-              <td>${esc(u.name)} ${me ? `<span class="muted small">(${t('you')})</span>` : ''}</td>
-              <td>${esc(u.login)}</td>
-              <td>${t('pos_' + (u.position || 'worker'))}</td>
-              <td>${t(u.role === 'admin' ? 'roleAdmin' : 'roleEmployee')}</td>
-              <td><span class="tag ${u.active ? 'ok' : 'red'}">${t(u.active ? 'active' : 'blocked')}</span></td>
-              <td class="num">
+              <td class="m-title">${esc(u.name)} ${me ? `<span class="muted small">(${t('you')})</span>` : ''}${u.profile_done ? '' : `<div class="muted small">${t('profileNotFilled')}</div>`}</td>
+              <td data-label="${esc(t('clientPhone'))}">${u.phone ? `<a href="tel:${esc(telHref(u.phone))}">${esc(u.phone)}</a>` : '<span class="muted">—</span>'}</td>
+              <td data-label="${esc(t('login'))}">${esc(u.login)}</td>
+              <td data-label="${esc(t('position'))}">${t('pos_' + (u.position || 'worker'))}</td>
+              <td data-label="${esc(t('access'))}">${t(u.role === 'admin' || ['director', 'cfo'].includes(u.position) ? 'roleAdmin' : 'roleEmployee')}<div class="muted small">${t('secs_' + (u.role === 'admin' || ['director', 'cfo'].includes(u.position) ? 'full' : (u.position || 'worker')))}</div></td>
+              <td data-label="${esc(t('status'))}"><span class="tag ${u.active ? 'ok' : 'red'}">${t(u.active ? 'active' : 'blocked')}</span></td>
+              <td class="num m-actions">
                 <button data-act="edit">${t('edit')}</button>
                 ${me ? '' : `<button data-act="toggle">${t(u.active ? 'block' : 'unblock')}</button>
                 <button class="icon" data-act="delete" title="${t('delete')}" aria-label="${t('delete')}">✕</button>`}
@@ -1366,6 +1422,7 @@
     // Директору и финансовому директору по умолчанию предлагаем доступ администратора
     uForm.querySelector('#u-pos').addEventListener('change', (e) => {
       uForm.querySelector('#u-role').value = ['director', 'cfo'].includes(e.target.value) ? 'admin' : 'employee';
+      uForm.querySelector('#u-secs').textContent = t('secs_' + (['director', 'cfo'].includes(e.target.value) ? 'full' : e.target.value));
     });
     uForm.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -1381,7 +1438,11 @@
       const u = users.find((x) => x.id === Number(btn.closest('tr').dataset.id));
       try {
         if (btn.dataset.act === 'edit') {
-          const fields = [{ name: 'name', label: t('fullName'), value: u.name }];
+          const fields = [
+            { name: 'first_name', label: t('firstName'), value: u.first_name },
+            { name: 'last_name', label: t('lastName'), value: u.last_name },
+            { name: 'phone', label: t('clientPhone'), value: u.phone, type: 'tel' },
+          ];
           fields.push({ name: 'position', label: t('position'), value: u.position || 'worker', options: positionOptions() });
           if (u.id !== state.user.id) fields.push({ name: 'role', label: t('access'), value: u.role, options: roleOptions });
           fields.push({ name: 'password', label: `${t('newPassword')}`, type: 'password' });
@@ -1389,7 +1450,7 @@
           if (!r) return;
           if (!r.password) delete r.password;
           await api('PUT', `/api/users/${u.id}`, r);
-          if (u.id === state.user.id) { state.user.name = r.name || state.user.name; state.user.position = r.position || state.user.position; }
+          if (u.id === state.user.id) state.user = (await api('GET', '/api/me')).user;
         } else if (btn.dataset.act === 'toggle') {
           await api('PUT', `/api/users/${u.id}`, { active: !u.active });
         } else if (btn.dataset.act === 'delete') {
@@ -1403,9 +1464,19 @@
   }
 
   // ---------- Маршрутизация ----------
+  // Какой раздел нужен для страницы
+  const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^(project\/|projects$|new$)/.test(h) ? 'projects'
+    : h === 'callcenter' ? 'callcenter' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
+    // Первый вход: сначала профиль
+    if (!state.user.profile_done && h !== 'profile') { location.hash = '#/profile'; return; }
+    const sec = sectionOf(h);
+    if ((sec && !has(sec)) || (h === 'new' && !canProcessLeads()) || (!sec && h !== 'profile')) {
+      if (sec) toast(t('err_forbidden'), true);
+      if (location.hash !== homeHash()) { location.hash = homeHash(); return; }
+    }
     const pm = h.match(/^project\/(\d+)(?:\/(\w+))?$/);
     try {
       const lm = h.match(/^lead\/(\d+)(?:\/(\w+))?$/), ls = h.match(/^leads(?:\/(\w+))?$/);
@@ -1417,9 +1488,12 @@
       else if (h === 'materials') await viewMaterials();
       else if (h === 'pricelist') await viewPriceList();
       else if (h === 'admin') await viewAdmin();
-      else await viewProjects();
+      else if (h === 'profile') await viewProfile();
+      else if (has('projects')) await viewProjects();
+      else await viewProfile();
     } catch (err) {
-      if (err.code === 'not_found') { toast(t('err_not_found'), true); location.hash = '#/projects'; }
+      if (err.code === 'not_found') { toast(t('err_not_found'), true); location.hash = homeHash(); }
+      else if (err.code === 'forbidden') { toast(t('err_forbidden'), true); if (location.hash !== homeHash()) location.hash = homeHash(); }
       else fail(err);
     }
   }
@@ -1432,7 +1506,8 @@
       const me = await api('GET', '/api/me');
       state.user = me.user;
       state.settings = me.settings;
-      if (!location.hash || location.hash === '#/') location.hash = '#/projects';
+      if (!state.user.profile_done) { if (location.hash === '#/profile') route(); else location.hash = '#/profile'; }
+      else if (!location.hash || location.hash === '#/') location.hash = homeHash();
       else route();
     } catch (err) {
       if (err.message !== 'unauthorized') renderLogin();

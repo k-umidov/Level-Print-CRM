@@ -18,6 +18,9 @@ Call-центр и заявки (лиды, со своей калькуляци�
 Блок калькуляции `tabCalc(obj, body, cfg)` общий для проекта и заявки. Адаптив: брейкпоинты 1100 / 800 / 640 px,
 таблицы с классом `m-cards` на телефоне становятся карточками (подписи из `data-label`).
 Права: `role` (admin/employee) и `position` (director, cfo, supply, printer, sales, callcenter, worker).
+Доступ к разделам: `SECTIONS` и `isFull()` в server.js (полный — admin, director, cfo), на клиенте `has(section)`
+и `sectionOf()` в `route()`. Новый раздел — добавить в оба места. Профиль: `PUT /api/profile`, при `profile_done = 0`
+пользователь сначала попадает на `#/profile`.
 
 ## Проверка
 `LP_DATA_DIR=/tmp/lp-test PORT=3123 node server.js` — запуск на пустой тестовой базе. `node --check` для синтаксиса.
