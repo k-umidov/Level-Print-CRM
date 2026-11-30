@@ -639,9 +639,11 @@ const getLead = (id) => {
   if (!lead) throw new HttpError(404, 'not_found');
   return lead;
 };
-function managerIdFrom(v) {
+// Назначить заявку можно только менеджеру по продажам (уже назначенный ранее — остаётся как был)
+function managerIdFrom(v, current = null) {
   if (v === undefined || v === null || v === '' || Number(v) === 0) return null;
-  const m = db.prepare('SELECT id FROM users WHERE id = ? AND active = 1').get(Number(v));
+  if (current != null && Number(v) === current) return current;
+  const m = db.prepare("SELECT id FROM users WHERE id = ? AND active = 1 AND position = 'sales'").get(Number(v));
   if (!m) throw new HttpError(400, 'bad_manager');
   return m.id;
 }
@@ -668,7 +670,7 @@ route('GET', '/api/leads/counts', (req) => {
 // Менеджеры, которым call-центр может передать заявку
 route('GET', '/api/leads/managers', (req) => {
   requireSection(req, 'leads');
-  return db.prepare("SELECT id, name, position FROM users WHERE active = 1 AND (position IN ('sales', 'director', 'cfo') OR role = 'admin') ORDER BY position != 'sales', name").all();
+  return db.prepare("SELECT id, name, position FROM users WHERE active = 1 AND position = 'sales' ORDER BY name").all();
 });
 // Проверка дублей: этот номер уже звонил? Ищем по последним 9 цифрам в заявках и проектах
 route('GET', '/api/leads/check-phone', (req) => {
@@ -727,10 +729,10 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     if (has('sizes')) next.sizes = str(b.sizes, 300);
     if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
     if (has('next_call_at')) next.next_call_at = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(b.next_call_at)) ? String(b.next_call_at) : '';
-    if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id);
+    if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
     if (has('margin')) { next.margin = num(b.margin); if (next.margin <= 0 || next.margin > 100) throw new HttpError(400, 'bad_number'); }
     if (has('vat_on')) next.vat_on = b.vat_on ? 1 : 0;
-  } else if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id);
+  } else if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
   if (phoneKey(next.phone).length < 7) throw new HttpError(400, 'bad_phone');
   if ((!next.client_name && !next.company) || !next.service) throw new HttpError(400, 'required');
   db.prepare(`UPDATE leads SET client_name = ?, company = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,

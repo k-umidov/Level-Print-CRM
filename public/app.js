@@ -1460,7 +1460,21 @@
   }
 
   // ---------- Список заявок ----------
-  const leadsView = { q: '', mine: false };
+  const leadsView = { q: '', mine: false, period: 'all', from: '', to: '', order: 'new' };
+  const PERIODS = ['all', 'today', 'yesterday', 'week', 'month', 'range'];
+  const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const leadDay = (l) => isoDay(new Date(String(l.created_at).replace(' ', 'T') + 'Z'));   // день по местному времени
+  // Границы периода [from, to] в виде 'ГГГГ-ММ-ДД'
+  function periodRange(v) {
+    const now = new Date(), day = (k) => isoDay(new Date(now.getFullYear(), now.getMonth(), now.getDate() + k));
+    if (v.period === 'today') return [day(0), day(0)];
+    if (v.period === 'yesterday') return [day(-1), day(-1)];
+    if (v.period === 'week') return [day(-6), day(0)];
+    if (v.period === 'month') return [isoDay(new Date(now.getFullYear(), now.getMonth(), 1)), day(0)];
+    if (v.period === 'range') return [v.from || '0000-00-00', v.to || '9999-99-99'];
+    return null;
+  }
+  const inPeriod = (v) => { const r = periodRange(v); return r ? (l) => { const d = leadDay(l); return d >= r[0] && d <= r[1]; } : () => true; };
   const LEAD_FILTERS = ['active', 'new', 'in_work', 'agreed', 'won', 'lost', 'all'];
   async function viewLeads(filter = 'active') {
     if (!LEAD_FILTERS.includes(filter)) filter = 'active';
@@ -1468,7 +1482,7 @@
     const can = canProcessLeads();
     const mineOf = (list) => (leadsView.mine ? list.filter((l) => l.manager_id === state.user.id || (l.status === 'new' && !l.manager_id)) : list);
     const fits = (f) => (l) => (f === 'all' ? true : f === 'active' ? ['new', 'in_work', 'agreed'].includes(l.status) : l.status === f);
-    const base = mineOf(leads);
+    const base = mineOf(leads).filter(inPeriod(leadsView));
     const won = base.filter((l) => l.status === 'won').length, lost = base.filter((l) => l.status === 'lost').length;
     const main = shell('leads', `
       <div class="page-head">
@@ -1483,6 +1497,17 @@
           <input id="search" type="search" placeholder="${esc(t('searchLeads'))}" value="${esc(leadsView.q)}" aria-label="${esc(t('search'))}">
           ${can ? `<label class="check"><input type="checkbox" id="mine" ${leadsView.mine ? 'checked' : ''}> ${t('onlyMine')}</label>` : ''}
         </div>
+        <div class="toolbar period-bar">
+          <select id="period" aria-label="${esc(t('period'))}">${PERIODS.map((p) => `<option value="${p}" ${p === leadsView.period ? 'selected' : ''}>${t('per_' + p)}</option>`).join('')}</select>
+          <span class="period-dates" ${leadsView.period === 'range' ? '' : 'hidden'}>
+            <label>${t('dateFrom')} <input type="date" id="d-from" value="${esc(leadsView.from)}"></label>
+            <label>${t('dateTo')} <input type="date" id="d-to" value="${esc(leadsView.to)}"></label>
+          </span>
+          <select id="order" aria-label="${esc(t('sortLabel'))}">
+            <option value="new" ${leadsView.order === 'new' ? 'selected' : ''}>${t('sortNewest')}</option>
+            <option value="old" ${leadsView.order === 'old' ? 'selected' : ''}>${t('sortOldest')}</option>
+          </select>
+        </div>
         <div id="list"></div>
       </div>`);
     const listEl = main.querySelector('#list');
@@ -1490,13 +1515,27 @@
       let list = base.filter(fits(filter));
       list = searchList(list, leadsView.q, (l) => `${leadNo(l.id)} ${l.client_name} ${l.company} ${l.phone} ${telHref(l.phone)} ${l.service} ${l.manager_name || ''}`);
       // В активных заявках сначала просроченные перезвоны, затем новые
-      if (filter === 'active' && !leadsView.q) list = [...list].sort((a, b) => (isOverdue(b) - isOverdue(a)) || ((b.status === 'new') - (a.status === 'new')) || b.id - a.id);
-      listEl.innerHTML = leadTable(list, leads.length ? t('noResults') : t('noLeads'));
+      // По дате создания заявки (при равной дате — по номеру)
+      const byDate = (x, y) => String(x.created_at).localeCompare(String(y.created_at)) || x.id - y.id;
+      if (leadsView.order === 'old') list = [...list].sort(byDate);
+      else if (filter === 'active' && !leadsView.q) list = [...list].sort((a, b) => (isOverdue(b) - isOverdue(a)) || ((b.status === 'new') - (a.status === 'new')) || byDate(b, a));
+      else list = [...list].sort((a, b) => byDate(b, a));
+      listEl.innerHTML = leadTable(list, leads.length ? (leadsView.period !== 'all' ? t('noLeadsPeriod') : t('noResults')) : t('noLeads'));
     };
     draw();
     bindLeadRows(listEl);
     main.querySelector('#search').addEventListener('input', (e) => { leadsView.q = e.target.value; draw(); });
     main.querySelector('#mine')?.addEventListener('change', (e) => { leadsView.mine = e.target.checked; viewLeads(filter); });
+    // Период меняет и счётчики на вкладках — перерисовываем страницу
+    main.querySelector('#period').addEventListener('change', (e) => {
+      leadsView.period = e.target.value;
+      if (leadsView.period === 'range' && !leadsView.from && !leadsView.to) leadsView.from = leadsView.to = isoDay(new Date());
+      viewLeads(filter);
+    });
+    for (const [sel, key] of [['#d-from', 'from'], ['#d-to', 'to']]) {
+      main.querySelector(sel).addEventListener('change', (e) => { leadsView[key] = e.target.value; viewLeads(filter); });
+    }
+    main.querySelector('#order').addEventListener('change', (e) => { leadsView.order = e.target.value; draw(); });
   }
 
   // ---------- Карточка заявки ----------
@@ -1594,7 +1633,7 @@
           <h2>${t('managerWork')}</h2>
           ${!can ? `<p class="muted small">${t('managerOnly')}</p>` : ''}
           <div class="form-grid">
-            <div class="wide"><label for="w-manager">${t('manager')}</label><select id="w-manager" name="manager_id" ${dis}><option value="">${t('notAssigned')}</option>${managers.map((m) => `<option value="${m.id}" ${m.id === lead.manager_id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+            <div class="wide"><label for="w-manager">${t('manager')}</label><select id="w-manager" name="manager_id" ${dis}><option value="">${t('notAssigned')}</option>${lead.manager_id && !managers.some((m) => m.id === lead.manager_id) ? `<option value="${lead.manager_id}" selected>${esc(lead.manager_name || '—')}</option>` : ''}${managers.map((m) => `<option value="${m.id}" ${m.id === lead.manager_id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
             <div class="wide"><label for="w-details">${t('details')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
             <div><label for="w-sizes">${t('sizes')}</label><input id="w-sizes" name="sizes" value="${esc(lead.sizes)}" placeholder="${esc(t('sizesPh'))}" ${dis}></div>
             <div><span class="label">${t('orderSum')}</span><a class="sum-link" href="#/lead/${id}/calc">${lead.total ? money(lead.total) : t('calcOpen')}</a></div>
