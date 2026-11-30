@@ -203,6 +203,7 @@ db.exec(`
 `);
 // КП и способ оплаты хранятся в заявке
 if (!hasColumn('leads', 'offer')) db.exec("ALTER TABLE leads ADD COLUMN offer TEXT NOT NULL DEFAULT ''");
+if (!hasColumn('leads', 'offer_sent_at')) db.exec("ALTER TABLE leads ADD COLUMN offer_sent_at TEXT NOT NULL DEFAULT ''");
 if (!hasColumn('leads', 'pay_method')) db.exec("ALTER TABLE leads ADD COLUMN pay_method TEXT NOT NULL DEFAULT ''");
 const PAY_METHODS = ['transfer', 'click', 'payme'];
 // Калькуляция внутри заявки: своя маржа, НДС и позиции. При создании проекта переносится в проект.
@@ -723,9 +724,15 @@ const LEAD_LIST_SQL = `
   LEFT JOIN projects p ON p.id = l.project_id`;
 
 route('GET', '/api/leads', (req) => {
-  requireSection(req, 'leads');
+  const u = requireSection(req, 'leads');
   const settings = getSettings();
-  return db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all().map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total }));
+  const list = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all();
+  if (!canProcessLeads(u)) {
+    // Оператор видит только общие данные заявки: без суммы, деталей, КП и оплаты
+    return list.map((l) => ({ id: l.id, created_at: l.created_at, client_name: l.client_name, company: l.company, phone: l.phone, service: l.service,
+      source: l.source, status: l.status, manager_id: l.manager_id, manager_name: l.manager_name, created_by: l.created_by, limited: true }));
+  }
+  return list.map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total }));
 });
 // Число новых заявок для значка в меню: свои и ещё не назначенные
 route('GET', '/api/leads/counts', (req) => {
@@ -768,7 +775,8 @@ route('POST', '/api/leads', async (req) => {
   return { id };
 });
 route('GET', '/api/leads/:id', (req, p) => {
-  requireSection(req, 'leads');
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
   const lead = db.prepare(`${LEAD_LIST_SQL} WHERE l.id = ?`).get(p.id);
   if (!lead) throw new HttpError(404, 'not_found');
   lead.items = db.prepare('SELECT * FROM lead_items WHERE lead_id = ? ORDER BY id').all(p.id);
@@ -832,6 +840,7 @@ route('POST', '/api/leads/:id/status', async (req, p) => {
     leadEvent(p.id, u.id, 'lost', `${reason}|${comment}`);
     return { ok: true };
   }
+  if (status === 'agreed' && !cur.offer_sent_at) throw new HttpError(409, 'offer_required');
   // Взял в работу и менеджер не назначен — заявка становится его
   const manager = cur.manager_id ?? (status !== 'new' ? u.id : null);
   db.prepare("UPDATE leads SET status = ?, manager_id = ?, lost_reason = '', lost_comment = '', closed_at = NULL WHERE id = ?").run(status, manager, p.id);
@@ -922,7 +931,7 @@ function receiptLead(req, leadId) {
   const u = requireSection(req, 'leads');
   if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
   const lead = getLead(leadId);
-  if (!['in_work', 'agreed'].includes(lead.status)) throw new HttpError(409, 'lead_closed');
+  if (lead.status !== 'agreed') throw new HttpError(409, 'pay_after_offer');
   return u;
 }
 route('POST', '/api/leads/:id/receipts', async (req, p) => {
@@ -968,6 +977,15 @@ function offerLead(req, leadId) {
   if (lead.status === 'lost') throw new HttpError(409, 'lead_closed');
   return u;
 }
+route('POST', '/api/leads/:id/offer-sent', (req, p) => {
+  const u = offerLead(req, p.id);
+  const lead = getLead(p.id);
+  if (!['in_work', 'agreed'].includes(lead.status)) throw new HttpError(409, 'lead_closed');
+  if (!lead.offer || lead.offer === '{}') throw new HttpError(409, 'offer_required');
+  db.prepare("UPDATE leads SET offer_sent_at = datetime('now') WHERE id = ?").run(p.id);
+  leadEvent(p.id, u.id, 'offer_sent');
+  return { ok: true };
+});
 route('PUT', '/api/leads/:id/offer', async (req, p) => {
   offerLead(req, p.id);
   const b = await readBody(req);

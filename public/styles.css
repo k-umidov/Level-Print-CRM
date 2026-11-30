@@ -824,3 +824,11 @@ a.user:hover { background: var(--brand-2); }
   .drawer, .drawer .nav a, .burger-box i, .nav-backdrop { transition: none !important; }
 }
 @media print { .burger, .nav-backdrop { display: none !important; } }
+
+/* КП в заявке: отметка «отправлено» и порядок работы */
+.offer-sent-btn { border-color: var(--red); color: var(--red); font-weight: 600; }
+.offer-sent-btn:hover { background: var(--red-soft); }
+.offer-sent-tag { padding: 6px 10px; font-size: 13px; }
+.offer-steps-hint { background: var(--red-soft); border-color: transparent; }
+.offer-steps-hint ol { margin: 8px 0 0; padding-left: 20px; display: grid; gap: 4px; }
+.leads-table tr:not(.click) { cursor: default; }

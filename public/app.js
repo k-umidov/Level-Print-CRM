@@ -1183,6 +1183,7 @@
           <button data-lang-doc="uz">Oʻzb</button>
         </div>
         <span class="muted small" id="of-status"></span>
+        ${cfg.sentHtml ? cfg.sentHtml : ''}
         <div class="of-actions">
           <label class="check" title="${esc(t('ofFitHint'))}"><input type="checkbox" id="of-fit"> ${t('ofFitOne')}</label>
           <button id="of-pdf">${t('ofSavePdf')}</button>
@@ -1191,6 +1192,12 @@
       </div>
       <div id="of-body"></div>`;
     const status = body.querySelector('#of-status'), area = body.querySelector('#of-body');
+    // Отметить КП отправленным: сначала сохраняем текущий вариант
+    body.querySelector('#of-sent')?.addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      try { await save(); await cfg.markSent(); toast(t('offerSentSaved')); route(); }
+      catch (err) { e.currentTarget.disabled = false; fail(err); }
+    });
 
     const save = async () => {
       clearTimeout(saveTimer); saveTimer = null;
@@ -1478,7 +1485,7 @@
     return `<div class="table-wrap"><table class="table leads-table m-cards">
       <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th><th>${t('colStatus')}</th></tr></thead>
       <tbody>${list.length ? list.map((l) => `
-        <tr class="click" data-lead="${l.id}">
+        <tr ${canProcessLeads() ? `class="click" data-lead="${l.id}"` : ''}>
           <td class="m-no"><b>${leadNo(l.id)}</b></td>
           <td class="muted small m-date">${when(l.created_at)}</td>
           <td class="m-title">${esc(leadClient(l) || '—')}</td>
@@ -1492,6 +1499,7 @@
     </table></div>`;
   }
   function bindLeadRows(root) {
+    if (!canProcessLeads()) return;
     root.addEventListener('click', (e) => {
       if (e.target.closest('a')) return;
       const tr = e.target.closest('tr[data-lead]');
@@ -1551,7 +1559,7 @@
         if (!r.leads.length && !r.projects.length) { dup.hidden = true; return; }
         dup.hidden = false;
         dup.innerHTML = `<b>${t('dupTitle')}</b><ul>
-          ${r.leads.slice(0, 5).map((l) => `<li><a href="#/lead/${l.id}">${t('leadNo', { n: leadNo(l.id) })}</a> — ${esc(l.service)} · ${t('lead_' + l.status)}${l.manager_name ? ` · ${esc(l.manager_name)}` : ''} <span class="muted small">${when(l.created_at)}</span></li>`).join('')}
+          ${r.leads.slice(0, 5).map((l) => `<li>${canProcessLeads() ? `<a href="#/lead/${l.id}">${t('leadNo', { n: leadNo(l.id) })}</a>` : `<b>${t('leadNo', { n: leadNo(l.id) })}</b>`} — ${esc(l.service)} · ${t('lead_' + l.status)}${l.manager_name ? ` · ${esc(l.manager_name)}` : ''} <span class="muted small">${when(l.created_at)}</span></li>`).join('')}
           ${r.projects.slice(0, 5).map((p) => `<li><a href="#/project/${p.id}">${t('project')} №${esc(p.number)}</a> — ${esc(p.name)}</li>`).join('')}
         </ul>${r.leads.some((l) => ['new', 'in_work', 'agreed'].includes(l.status)) ? `<div class="small">${t('dupActiveHint')}</div>` : ''}`;
         const prev = r.leads[0];
@@ -1663,6 +1671,7 @@
     else if (e.kind === 'status') text = t('ev_status', { s: `<b>${t('lead_' + e.text)}</b>` });
     else if (e.kind === 'assigned') text = e.text ? t('ev_assigned', { name: `<b>${esc(e.text)}</b>` }) : t('ev_unassigned');
     else if (e.kind === 'edited') text = t('ev_edited');
+    else if (e.kind === 'offer_sent') text = t('ev_offer_sent');
     else if (e.kind === 'pay_method') text = t('ev_pay_method', { m: `<b>${esc(payName(e.text))}</b>` });
     else if (e.kind === 'receipt') text = t('ev_receipt') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'receipt_del') text = t('ev_receipt_del') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
@@ -1725,18 +1734,22 @@
   }
 
   async function viewLead(id, tab = 'main') {
+    if (!canProcessLeads()) { toast(t('leadNoAccess'), true); location.hash = '#/leads'; return; }
     if (!['main', 'calc', 'offer'].includes(tab)) tab = 'main';
     const [lead, managers] = await Promise.all([api('GET', `/api/leads/${id}`), api('GET', '/api/leads/managers')]);
     const can = canProcessLeads();
     const closed = lead.status === 'won' || lead.status === 'lost';
     const canEdit = !closed && (can || (lead.created_by === state.user.id && lead.status === 'new'));
     const work = can && !closed;
-    const steps = ['new', 'in_work', 'agreed', 'won'];
-    const at = steps.indexOf(lead.status);
+    const offerSent = !!lead.offer_sent_at;
+    const steps = ['new', 'in_work', 'offer', 'agreed', 'won'];
+    const at = { new: 0, in_work: offerSent ? 3 : 2, agreed: 3, won: 5, lost: -1 }[lead.status] ?? 0;
     const btn = (attrs, key, cls = '') => `<button type="button" ${attrs} class="${cls}">${t(key)}</button>`;
     const actions = {
       new: [btn('data-st="in_work"', 'act_take', 'primary'), btn('data-lost', 'act_lost', 'danger')],
-      in_work: [btn('data-st="agreed"', 'act_agreed', 'primary'), btn('data-lost', 'act_lost', 'danger')],
+      in_work: offerSent
+        ? [btn('data-st="agreed"', 'act_agreed', 'primary'), btn(`data-go="#/lead/${id}/offer"`, 'act_open_offer'), btn('data-lost', 'act_lost', 'danger')]
+        : [btn(`data-go="#/lead/${id}/offer"`, 'act_make_offer', 'primary'), btn('data-lost', 'act_lost', 'danger')],
       agreed: [btn('data-convert', 'act_convert', 'primary'), btn('data-st="in_work"', 'act_back'), btn('data-lost', 'act_lost', 'danger')],
       lost: [btn('data-st="in_work"', 'act_reopen')],
     }[lead.status];
@@ -1758,7 +1771,7 @@
       <ol class="steps ${lead.status === 'lost' ? 'is-lost' : ''}">${steps.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'on' : ''}">${t('step_' + s)}</li>`).join('')}${lead.status === 'lost' ? `<li class="lost">${t('lead_lost')}</li>` : ''}</ol>
       ${lead.status === 'lost' ? `<div class="card banner banner-lost"><b>${t('lostReason')}: ${t('lost_' + lead.lost_reason)}</b><p>${esc(lead.lost_comment)}</p><div class="muted small">${when(lead.closed_at)}</div></div>` : ''}
       ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id && has('projects') ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}</div>` : ''}
-      ${can && actions ? `<div class="card lead-actions"><div class="muted">${t('hint_' + lead.status)}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
+      ${can && actions ? `<div class="card lead-actions"><div class="muted">${t('hint_' + (lead.status === 'in_work' && offerSent ? 'offer_sent' : lead.status))}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
       <nav class="tabs" role="tablist">
         <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
         <a role="tab" href="#/lead/${id}/calc" class="${tab === 'calc' ? 'on' : ''}" aria-selected="${tab === 'calc'}">${t('tabCalc')} <span class="count" id="lead-total">${lead.total ? money(lead.total) : lead.items.length}</span></a>
@@ -1793,24 +1806,24 @@
           <div class="error" id="work-error"></div>
         </form>
       </div>
-      ${['in_work', 'agreed', 'won'].includes(lead.status) || lead.receipts.length ? `
+      ${['agreed', 'won'].includes(lead.status) || lead.receipts.length ? `
       <div class="card receipt-card ${lead.status === 'agreed' && !lead.receipts.length ? 'need' : ''}" id="receipt-card">
         <h2>${t('paymentTitle')} ${lead.pay_method && lead.receipts.length ? '<span class="tag ok">✓</span>' : ''}</h2>
         ${lead.status !== 'won' ? `<p class="muted small" style="margin:-4px 0 12px">${t('receiptHint')}</p>` : ''}
         <div class="pay-step">
           <div class="pay-step-title"><span class="step-no">1</span>${t('payMethod')}</div>
           <div class="pay-methods" role="radiogroup" aria-label="${esc(t('payMethod'))}">
-            ${PAY_METHODS.map((m) => `<button type="button" class="pay-method ${lead.pay_method === m ? 'on' : ''}" data-pm="${m}" role="radio" aria-checked="${lead.pay_method === m}" aria-label="${esc(t('pay_' + m))}" ${work && ['in_work', 'agreed'].includes(lead.status) ? '' : 'disabled'}>${payLabel(m)}</button>`).join('')}
+            ${PAY_METHODS.map((m) => `<button type="button" class="pay-method ${lead.pay_method === m ? 'on' : ''}" data-pm="${m}" role="radio" aria-checked="${lead.pay_method === m}" aria-label="${esc(t('pay_' + m))}" ${work && lead.status === 'agreed' ? '' : 'disabled'}>${payLabel(m)}</button>`).join('')}
           </div>
         </div>
         <div class="pay-step ${lead.pay_method ? '' : 'locked'}">
           <div class="photos-head">
             <div class="pay-step-title"><span class="step-no">2</span>${t('receiptTitle')}</div>
-            ${work && ['in_work', 'agreed'].includes(lead.status) && lead.pay_method ? `<label class="upload-btn"><input type="file" id="rc-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptUpload')}</label>` : ''}
+            ${work && lead.status === 'agreed' && lead.pay_method ? `<label class="upload-btn"><input type="file" id="rc-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptUpload')}</label>` : ''}
           </div>
           ${lead.pay_method ? '' : `<div class="muted small" style="margin-bottom:8px">${t('payMethodFirst')}</div>`}
         <div class="muted small" id="rc-status"></div>
-        ${receiptsHtml(lead.receipts, work && ['in_work', 'agreed'].includes(lead.status))}
+        ${receiptsHtml(lead.receipts, work && lead.status === 'agreed')}
         </div>
       </div>` : ''}
       <div class="card">
@@ -1827,7 +1840,16 @@
         photoUrl: (pid) => `/api/lead-photos/${pid}`,
         deletePhoto: (pid) => api('DELETE', `/api/lead-photos/${pid}`),
         reload: () => api('GET', `/api/leads/${id}`),
+        markSent: () => api('POST', `/api/leads/${id}/offer-sent`),
+        sentHtml: ['in_work', 'agreed'].includes(lead.status)
+          ? (offerSent
+            ? `<span class="tag ok offer-sent-tag">✓ ${t('offerSentAt', { d: when(lead.offer_sent_at) })}</span>`
+            : `<button type="button" class="offer-sent-btn" id="of-sent">${t('offerMarkSent')}</button>`)
+          : '',
       });
+      if (lead.status === 'in_work' && !offerSent) {
+        main.querySelector('#lead-offer').insertAdjacentHTML('afterbegin', `<div class="card offer-steps-hint"><b>${t('offerFlowTitle')}</b><ol><li>${t('offerFlow1')}</li><li>${t('offerFlow2')}</li><li>${t('offerFlow3')}</li></ol></div>`);
+      }
     }
 
     if (tab === 'calc') {
@@ -1862,6 +1884,7 @@
     main.querySelector('.lead-actions')?.addEventListener('click', async (e) => {
       const b = e.target.closest('button');
       if (!b) return;
+      if (b.dataset.go) { location.hash = b.dataset.go; return; }
       try {
         if (b.dataset.st) {
           if (!(await saveWork(true))) return;
