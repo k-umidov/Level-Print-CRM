@@ -733,3 +733,16 @@ a.user:hover { background: var(--brand-2); }
 .combo-item mark { background: none; color: var(--red); font-weight: 600; }
 .combo-empty { padding: 12px 10px; font-size: 13px; color: var(--text-2); }
 @media (max-width: 640px) { .combo-panel { max-height: 50vh; } .combo-item { padding: 11px 10px; } }
+
+/* Чек об оплате */
+.receipt-card.need { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+.receipts { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.receipt { position: relative; margin: 0; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--white); display: flex; flex-direction: column; }
+.receipt-view { display: block; aspect-ratio: 4 / 3; background: var(--bg); }
+.receipt-view img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.receipt-pdf { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; font-weight: 700; font-size: 20px; letter-spacing: .08em; color: var(--red); }
+.receipt figcaption { padding: 8px 10px; display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.receipt-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.receipt-del { position: absolute; top: 6px; right: 6px; background: rgba(0, 0, 0, .55); color: #fff; border: none; }
+.receipt-del:hover { background: var(--red); color: #fff; }
+.receipt-empty { padding: 18px; border: 2px dashed var(--line); border-radius: 10px; text-align: center; color: var(--text-2); font-size: 14px; }

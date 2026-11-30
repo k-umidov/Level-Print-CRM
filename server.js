@@ -179,6 +179,19 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS lead_events_lead ON lead_events(lead_id);
 `);
+// Чеки об оплате по заявке (фото или PDF)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lead_receipts (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    file TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    original_name TEXT NOT NULL DEFAULT '',
+    uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS lead_receipts_lead ON lead_receipts(lead_id);
+`);
 // Калькуляция внутри заявки: своя маржа, НДС и позиции. При создании проекта переносится в проект.
 if (!hasColumn('leads', 'margin')) db.exec('ALTER TABLE leads ADD COLUMN margin REAL');
 if (!hasColumn('leads', 'vat_on')) db.exec('ALTER TABLE leads ADD COLUMN vat_on INTEGER NOT NULL DEFAULT 1');
@@ -483,6 +496,7 @@ route('GET', '/api/projects/:id', (req, p) => {
   if (!project) throw new HttpError(404, 'not_found');
   project.items = db.prepare('SELECT * FROM project_items WHERE project_id = ? ORDER BY id').all(p.id);
   project.photos = db.prepare('SELECT id, original_name, created_at, purpose FROM project_photos WHERE project_id = ? ORDER BY id').all(p.id);
+  project.receipts = project.lead_id ? receiptsOf(project.lead_id) : [];
   if (project.margin == null) project.margin = getSettings().margin;
   return project;
 });
@@ -746,6 +760,7 @@ route('GET', '/api/leads/:id', (req, p) => {
   lead.items = db.prepare('SELECT * FROM lead_items WHERE lead_id = ? ORDER BY id').all(p.id);
   if (lead.margin == null) lead.margin = getSettings().margin;
   lead.total = calcTotals('leads', lead.id).total;
+  lead.receipts = receiptsOf(lead.id);
   lead.events = db.prepare(`SELECT e.*, u.name AS user_name FROM lead_events e LEFT JOIN users u ON u.id = e.user_id
     WHERE e.lead_id = ? ORDER BY e.id DESC`).all(p.id);
   return lead;
@@ -825,6 +840,7 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
   // Только одобренная заявка: клиент согласен и готов заказывать
   if (lead.status !== 'agreed') throw new HttpError(409, 'lead_not_agreed');
+  if (!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(lead.id)) throw new HttpError(409, 'receipt_required');
   const b = await readBody(req);
   const name = str(b.name) || lead.service || lead.company || lead.client_name;
   const number = nextProjectNumber();
@@ -880,8 +896,68 @@ route('DELETE', '/api/lead-items/:id', (req, p) => {
   db.prepare('DELETE FROM lead_items WHERE id = ?').run(p.id);
   return { ok: true };
 });
+// ---------- Чеки об оплате ----------
+const RECEIPT_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'application/pdf': '.pdf' };
+function receiptsOf(leadId) {
+  return db.prepare(`SELECT r.id, r.mime, r.original_name, r.created_at, u.name AS user_name
+    FROM lead_receipts r LEFT JOIN users u ON u.id = r.uploaded_by WHERE r.lead_id = ? ORDER BY r.id`).all(leadId);
+}
+// Чек добавляет менеджер, пока заявка в работе или ждёт оплаты
+function receiptLead(req, leadId) {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const lead = getLead(leadId);
+  if (!['in_work', 'agreed'].includes(lead.status)) throw new HttpError(409, 'lead_closed');
+  return u;
+}
+route('POST', '/api/leads/:id/receipts', async (req, p) => {
+  const u = receiptLead(req, p.id);
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const ext = RECEIPT_TYPES[mime];
+  if (!ext) throw new HttpError(415, 'bad_receipt');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 15 * 1024 * 1024) throw new HttpError(413, 'too_large');
+    chunks.push(chunk);
+  }
+  if (!size) throw new HttpError(400, 'bad_receipt');
+  const data = Buffer.concat(chunks);
+  if (mime === 'application/pdf' && data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(415, 'bad_receipt');
+  const file = `r${p.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOADS, file), data);
+  let original = '';
+  try { original = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch {}
+  const { lastInsertRowid } = db.prepare('INSERT INTO lead_receipts (lead_id, file, mime, original_name, uploaded_by) VALUES (?, ?, ?, ?, ?)')
+    .run(p.id, file, mime, original.slice(0, 200), u.id);
+  leadEvent(p.id, u.id, 'receipt', original.slice(0, 200));
+  return { id: Number(lastInsertRowid) };
+});
+route('GET', '/api/receipts/:id', (req, p, res) => {
+  const u = requireUser(req);
+  if (!canSection(u, 'leads') && !canSection(u, 'projects')) throw new HttpError(403, 'forbidden');
+  const r = db.prepare('SELECT * FROM lead_receipts WHERE id = ?').get(p.id);
+  if (!r) throw new HttpError(404, 'not_found');
+  const full = path.join(UPLOADS, r.file);
+  if (!fs.existsSync(full)) throw new HttpError(404, 'not_found');
+  res.writeHead(200, { 'Content-Type': r.mime, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=86400',
+    'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" });
+  fs.createReadStream(full).pipe(res);
+});
+route('DELETE', '/api/receipts/:id', (req, p) => {
+  const r = db.prepare('SELECT * FROM lead_receipts WHERE id = ?').get(p.id);
+  if (!r) throw new HttpError(404, 'not_found');
+  const u = receiptLead(req, r.lead_id);
+  db.prepare('DELETE FROM lead_receipts WHERE id = ?').run(p.id);
+  fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
+  leadEvent(r.lead_id, u.id, 'receipt_del', r.original_name);
+  return { ok: true };
+});
+
 route('DELETE', '/api/leads/:id', (req, p) => {
   requireAdmin(req);
+  for (const r of db.prepare('SELECT file FROM lead_receipts WHERE lead_id = ?').all(p.id)) fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
   db.prepare('DELETE FROM leads WHERE id = ?').run(p.id);
   return { ok: true };
 });
@@ -1033,7 +1109,7 @@ const server = http.createServer(async (req, res) => {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (!pathname.startsWith('/api/')) return serveStatic(req, res);
   // Запросы, меняющие данные, принимаем только как JSON — это защищает от подделки форм с чужих сайтов
-  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/photos$/.test(pathname) || pathname === '/api/profile/avatar');
+  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/photos$/.test(pathname) || /^\/api\/leads\/\d+\/receipts$/.test(pathname) || pathname === '/api/profile/avatar');
   if (req.method !== 'GET' && !isPhotoUpload && !(req.headers['content-type'] || '').includes('application/json')) {
     return send(res, 415, { error: 'json_only' });
   }

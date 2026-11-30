@@ -771,6 +771,11 @@
         </div>
         <div class="error" id="info-error"></div>
       </form>
+      ${project.receipts && project.receipts.length ? `
+      <div class="card">
+        <div class="photos-head"><h2>${t('receiptTitle')}</h2>${project.lead_id && has('leads') ? `<a class="btn-link" href="#/lead/${project.lead_id}">${t('receiptFromLead', { n: leadNo(project.lead_id) })}</a>` : ''}</div>
+        ${receiptsHtml(project.receipts, false)}
+      </div>` : ''}
       <div class="card">
         <div class="photos-head">
           <h2>${t('photosTitle')}</h2>
@@ -1632,6 +1637,8 @@
     else if (e.kind === 'status') text = t('ev_status', { s: `<b>${t('lead_' + e.text)}</b>` });
     else if (e.kind === 'assigned') text = e.text ? t('ev_assigned', { name: `<b>${esc(e.text)}</b>` }) : t('ev_unassigned');
     else if (e.kind === 'edited') text = t('ev_edited');
+    else if (e.kind === 'receipt') text = t('ev_receipt') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
+    else if (e.kind === 'receipt_del') text = t('ev_receipt_del') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'won') text = t('ev_won', { n: `<b>${esc(e.text)}</b>` });
     else if (e.kind === 'lost') {
       const i = e.text.indexOf('|');
@@ -1654,7 +1661,27 @@
     }
   }
 
+  // ---------- Чек об оплате ----------
+  function receiptsHtml(list, canDel) {
+    if (!list.length) return `<div class="receipt-empty">${t('receiptNone')}</div>`;
+    return `<div class="receipts">${list.map((r) => {
+      const isPdf = r.mime === 'application/pdf';
+      return `<figure class="receipt" data-id="${r.id}">
+        <a href="/api/receipts/${r.id}" target="_blank" rel="noopener" class="receipt-view" title="${esc(t('receiptOpen'))}">
+          ${isPdf ? '<span class="receipt-pdf">PDF</span>' : `<img src="/api/receipts/${r.id}" alt="${esc(r.original_name || t('receiptTitle'))}" loading="lazy">`}
+        </a>
+        <figcaption><span class="receipt-name">${esc(r.original_name || t('receiptTitle'))}</span><span class="muted small">${when(r.created_at)}${r.user_name ? ' · ' + esc(r.user_name) : ''}</span></figcaption>
+        ${canDel ? `<button type="button" class="icon receipt-del" data-del-receipt="${r.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
+      </figure>`;
+    }).join('')}</div>`;
+  }
+
   async function convertLead(lead) {
+    if (!lead.receipts || !lead.receipts.length) {
+      toast(t('err_receipt_required'), true);
+      document.getElementById('receipt-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return;
+    }
     const client = leadClient(lead);
     const r = await ask({ title: t('convertTitle'), intro: t('convertIntro'), okText: t('convertBtn'), fields: [
       { name: 'name', label: t('projectName'), value: client ? `${lead.service} — ${client}` : lead.service },
@@ -1730,6 +1757,16 @@
           <div class="error" id="work-error"></div>
         </form>
       </div>
+      ${['in_work', 'agreed', 'won'].includes(lead.status) || lead.receipts.length ? `
+      <div class="card receipt-card ${lead.status === 'agreed' && !lead.receipts.length ? 'need' : ''}" id="receipt-card">
+        <div class="photos-head">
+          <h2>${t('receiptTitle')} ${lead.receipts.length ? '<span class="tag ok">✓</span>' : ''}</h2>
+          ${work && ['in_work', 'agreed'].includes(lead.status) ? `<label class="upload-btn"><input type="file" id="rc-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptUpload')}</label>` : ''}
+        </div>
+        ${lead.status !== 'won' ? `<p class="muted small" style="margin:-4px 0 10px">${t('receiptHint')}</p>` : ''}
+        <div class="muted small" id="rc-status"></div>
+        ${receiptsHtml(lead.receipts, work && ['in_work', 'agreed'].includes(lead.status))}
+      </div>` : ''}
       <div class="card">
         <h2>${t('history')}</h2>
         <form id="cm-form" class="cm-form" novalidate><input name="text" placeholder="${esc(t('commentPh'))}" autocomplete="off" aria-label="${esc(t('commentPh'))}"><button type="submit">${t('addComment')}</button></form>
@@ -1805,6 +1842,27 @@
     main.querySelector('#ld-del')?.addEventListener('click', async () => {
       if (!(await confirmBox(t('confirmDeleteLead', { n: leadNo(id) })))) return;
       try { await api('DELETE', `/api/leads/${id}`); toast(t('leadDeleted')); location.hash = '#/leads'; } catch (err) { fail(err); }
+    });
+    main.querySelector('#rc-input')?.addEventListener('change', async (e) => {
+      const files = [...e.target.files];
+      const st = main.querySelector('#rc-status');
+      let failed = 0;
+      for (const [i, f] of files.entries()) {
+        st.textContent = t('receiptUploading', { i: i + 1, n: files.length });
+        try {
+          const file = f.type === 'application/pdf' ? f : await shrinkImage(f);
+          const res = await fetch(`/api/leads/${id}/receipts`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name) }, body: file });
+          if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
+        } catch (err) { failed++; toast(errText(err), true); }
+      }
+      if (files.length > failed) toast(t('receiptUploaded'));
+      route();
+    });
+    main.querySelector('#receipt-card')?.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-del-receipt]');
+      if (!b) return;
+      if (!(await confirmBox(t('confirmDeleteReceipt')))) return;
+      try { await api('DELETE', `/api/receipts/${b.dataset.delReceipt}`); toast(t('saved')); route(); } catch (err) { fail(err); }
     });
     const cForm = main.querySelector('#cm-form');
     cForm?.addEventListener('submit', async (ev) => {
