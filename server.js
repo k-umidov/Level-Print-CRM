@@ -1194,12 +1194,35 @@ route('GET', '/api/stats', (req) => {
 
 // ---------- Статические файлы ----------
 const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.png': 'image/png', '.svg': 'image/svg+xml', '.ico': 'image/x-icon' };
+// Обновления без «старой версии» в браузере (особенно Safari на телефоне):
+// index.html никогда не кешируется, а app.js, styles.css, i18n.js подключаются с отпечатком содержимого (?v=...).
+// Изменился файл — изменился адрес, и браузер сразу берёт новый. Ничего вручную менять не нужно.
+const INDEX = path.join(PUBLIC, 'index.html');
+const fileHash = (file) => crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex').slice(0, 10);
 function serveStatic(req, res) {
-  const urlPath = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+  const url = new URL(req.url, 'http://x');
+  const urlPath = decodeURIComponent(url.pathname);
   let file = path.normalize(path.join(PUBLIC, urlPath === '/' ? 'index.html' : urlPath));
   if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
-  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = path.join(PUBLIC, 'index.html');
-  res.writeHead(200, { 'Content-Type': MIME[path.extname(file)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
+  if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = INDEX;
+  const type = MIME[path.extname(file)] || 'application/octet-stream';
+  if (file === INDEX) {
+    const html = fs.readFileSync(INDEX, 'utf8').replace(/(src|href)="\/([\w.-]+\.(?:js|css))"/g, (m, attr, name) => {
+      const asset = path.join(PUBLIC, name);
+      return fs.existsSync(asset) ? `${attr}="/${name}?v=${fileHash(asset)}"` : m;
+    });
+    res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'no-store, max-age=0' });
+    return res.end(html);
+  }
+  const st = fs.statSync(file);
+  const etag = `"${st.size.toString(36)}-${Math.floor(st.mtimeMs).toString(36)}"`;
+  const headers = {
+    'Content-Type': type, ETag: etag, 'Last-Modified': st.mtime.toUTCString(),
+    // С отпечатком (?v=) файл не меняется никогда — можно хранить долго; без него — каждый раз проверять
+    'Cache-Control': url.searchParams.has('v') ? 'public, max-age=31536000, immutable' : 'no-cache',
+  };
+  if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
+  res.writeHead(200, headers);
   fs.createReadStream(file).pipe(res);
 }
 
