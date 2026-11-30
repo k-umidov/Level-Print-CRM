@@ -12,7 +12,11 @@
   const fmt = (n) => (Math.round(Number(n || 0) * 100) / 100).toLocaleString('ru-RU', { maximumFractionDigits: 2 });
   const money = (n) => `${fmt(n)} ${t('currency')}`;
   const parseNum = (v) => Number(String(v ?? '').replace(/\s/g, '').replace(',', '.'));
-  const isAdmin = () => state.user && state.user.role === 'admin';
+  // Полный доступ — администратор, директор, финансовый директор (решает сервер, здесь только показ)
+  const isAdmin = () => !!state.user && !!state.user.full;
+  const has = (sec) => !!state.user && (state.user.sections || []).includes(sec);
+  const homeHash = () => (state.user.position === 'callcenter' && has('callcenter') ? '#/callcenter'
+    : has('leads') && (state.user.position === 'sales' || !has('projects')) ? '#/leads' : has('projects') ? '#/projects' : '#/profile');
 
   // Единицы измерения: значение хранится коротко, в списке показывается с расшифровкой
   const UNITS = [
@@ -27,7 +31,7 @@
   const unitSelect = (attrs, current, short = false) => `<select ${attrs}>${unitOptions(current).map((o) => `<option value="${esc(o.value)}" ${o.value === current ? 'selected' : ''}>${esc(short ? o.value : o.label)}</option>`).join('')}</select>`;
 
   // Должности сотрудников
-  const POSITIONS = ['director', 'cfo', 'supply', 'printer', 'sales', 'worker'];
+  const POSITIONS = ['director', 'cfo', 'supply', 'printer', 'sales', 'callcenter', 'worker'];
   const positionOptions = () => POSITIONS.map((p) => ({ value: p, label: t('pos_' + p) }));
 
   // Тема оформления
@@ -74,15 +78,18 @@
   const fail = (e) => { if (e.message !== 'unauthorized') toast(errText(e), true); };
 
   // Диалог с полями: возвращает введённые значения или null
-  function ask({ title, fields, okText = t('save'), danger = false }) {
+  function ask({ title, intro = '', fields, okText = t('save'), danger = false }) {
     const dlg = document.getElementById('dialog');
     dlg.innerHTML = `
       <form method="dialog">
         <h2>${esc(title)}</h2>
+        ${intro ? `<p class="muted" style="margin:-6px 0 14px">${esc(intro)}</p>` : ''}
         ${fields.map((f) => `
           <div class="field">
             <label for="dlg-${f.name}">${esc(f.label)}</label>
-            ${f.options
+            ${f.type === 'textarea'
+              ? `<textarea id="dlg-${f.name}" name="${f.name}" rows="${f.rows || 4}" ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''}>${esc(f.value ?? '')}</textarea>`
+              : f.options
               ? `<select id="dlg-${f.name}" name="${f.name}">${f.options.map((o) => `<option value="${esc(o.value)}" ${o.value === f.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`
               : `<input id="dlg-${f.name}" name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" ${f.list ? `list="${f.list}"` : ''} ${f.inputmode ? `inputmode="${f.inputmode}"` : ''} autocomplete="off">`}
           </div>`).join('')}
@@ -92,7 +99,7 @@
         </div>
       </form>`;
     dlg.showModal();
-    const first = dlg.querySelector('input, select');
+    const first = dlg.querySelector('input, select, textarea');
     if (first) first.focus();
     return new Promise((resolve) => {
       dlg.addEventListener('close', () => {
@@ -111,6 +118,9 @@
     tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     folder: '<path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2"/>',
     box: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
+    phone: '<path d="M4 13a8 8 0 0 1 16 0"/><rect x="2.5" y="13" width="4" height="6" rx="1.5"/><rect x="17.5" y="13" width="4" height="6" rx="1.5"/><path d="M19.5 19v.5a2.5 2.5 0 0 1-2.5 2.5h-4"/>',
+    user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
+    inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/>',
     settings: '<path d="M10.3 4.3c.4-1.8 3-1.8 3.4 0a1.7 1.7 0 0 0 2.6 1.1c1.5-.9 3.3.8 2.4 2.4a1.7 1.7 0 0 0 1 2.5c1.8.5 1.8 3 0 3.5a1.7 1.7 0 0 0-1 2.5c.9 1.6-.9 3.4-2.4 2.4a1.7 1.7 0 0 0-2.6 1.1c-.4 1.8-3 1.8-3.4 0a1.7 1.7 0 0 0-2.6-1.1c-1.5.9-3.3-.8-2.4-2.4a1.7 1.7 0 0 0-1-2.5c-1.8-.5-1.8-3 0-3.5a1.7 1.7 0 0 0 1-2.5c-.9-1.6.9-3.4 2.4-2.4a1.7 1.7 0 0 0 2.6-1.1"/><circle cx="12" cy="12" r="3"/>',
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -133,7 +143,8 @@
         <form class="card" id="auth-form" novalidate>
           <h2>${setup ? t('setupTitle') : t('loginTitle')}</h2>
           ${setup ? `<p class="muted small" style="margin:-6px 0 14px">${t('setupText')}</p>
-          <div class="field"><label for="f-name">${t('fullName')}</label><input id="f-name" name="name" autocomplete="name"></div>` : ''}
+          <div class="field"><label for="f-first">${t('firstName')}</label><input id="f-first" name="first_name" autocomplete="given-name"></div>
+          <div class="field"><label for="f-last">${t('lastName')}</label><input id="f-last" name="last_name" autocomplete="family-name"></div>` : ''}
           <div class="field"><label for="f-login">${t('login')}</label><input id="f-login" name="login" autocomplete="username" autocapitalize="off"></div>
           <div class="field"><label for="f-pass">${t('password')}</label><input id="f-pass" name="password" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}"></div>
           <button class="primary" type="submit">${setup ? t('setupBtn') : t('signIn')}</button>
@@ -160,20 +171,23 @@
 
   // ---------- Каркас с меню ----------
   function shell(active, content) {
-    const link = (href, key, ic, name) => `<a href="#/${href}" class="${active === key ? 'active' : ''}">${icon(ic)}<span>${t(name)}</span></a>`;
+    const link = (href, key, ic, name) => `<a href="#/${href}" class="${active === key ? 'active' : ''}" title="${esc(t(name))}">${icon(ic)}<span>${t(name)}</span></a>`;
     app.innerHTML = `
       <div class="layout">
         <aside class="sidebar">
-          <a class="logo" href="#/projects"><img src="/logo.png" alt="LevelPrint"></a>
+          <a class="logo" href="${homeHash()}"><img src="/logo.png" alt="LevelPrint"></a>
           <nav class="nav">
-            ${link('new', 'new', 'plus', 'navNew')}
-            ${link('projects', 'projects', 'folder', 'navProjects')}
-            ${link('materials', 'materials', 'box', 'navMaterials')}
-            ${link('pricelist', 'pricelist', 'tag', 'navPrice')}
+            ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
+            ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
+            ${has('projects') && canProcessLeads() ? link('new', 'new', 'plus', 'navNew') : ''}
+            ${has('projects') ? link('projects', 'projects', 'folder', 'navProjects') : ''}
+            ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
+            ${has('pricelist') ? link('pricelist', 'pricelist', 'tag', 'navPrice') : ''}
             ${isAdmin() ? link('admin', 'admin', 'settings', 'navAdmin') : ''}
+            ${link('profile', 'profile', 'user', 'navProfile')}
           </nav>
           <div class="bottom">
-            <div class="user">${esc(state.user.name)}<div class="muted">${t('pos_' + (state.user.position || 'worker'))}</div></div>
+            <a class="user" href="#/profile">${esc(state.user.name)}<div class="muted">${t('pos_' + (state.user.position || 'worker'))}</div></a>
             <div class="prefs">${langSwitch()}${themeButton()}</div>
             <div><button class="link" id="logout">${t('logout')}</button></div>
           </div>
@@ -182,6 +196,7 @@
       </div>`;
     bindLang(app, route);
     bindTheme(app);
+    refreshBadge();
     document.getElementById('logout').addEventListener('click', async () => {
       await api('POST', '/api/logout').catch(() => {});
       state.user = null;
@@ -190,27 +205,31 @@
     return document.getElementById('main');
   }
 
-  // ---------- Создать проект ----------
+  // ---------- Создать проект: только из одобренной заявки ----------
+  // Проект появляется, когда клиент согласен и готов заказывать (заявка «Ждёт оплаты»).
   async function viewNew() {
-    const { number } = await api('GET', '/api/projects/next-number');
+    const leads = (await api('GET', '/api/leads')).filter((l) => l.status === 'agreed');
+    const can = canProcessLeads();
     const main = shell('new', `
-      <div class="page-head"><h1>${t('newProjectTitle')}</h1></div>
-      <form class="card" id="new-form" novalidate>
-        <div class="row row-new">
-          <div><label for="p-num">${t('projectNumber')}</label><input id="p-num" name="number" value="${esc(number)}"></div>
-          <div><label for="p-name">${t('projectName')}</label><input id="p-name" name="name" placeholder="${esc(t('projectNamePh'))}"></div>
-          <button class="primary" type="submit">${t('create')}</button>
-        </div>
-        <div class="error" id="new-error"></div>
-      </form>`);
-    const form = main.querySelector('#new-form');
-    form.querySelector('#p-name').focus();
-    form.addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      try {
-        const { id } = await api('POST', '/api/projects', Object.fromEntries(new FormData(form)));
-        location.hash = `#/project/${id}`;
-      } catch (e) { form.querySelector('#new-error').textContent = errText(e); }
+      <div class="page-head"><div><h1>${t('newProjectTitle')}</h1><div class="muted">${t('newFromLeadHint')}</div></div></div>
+      ${leads.length ? `<div class="lead-cards">${leads.map((l) => `
+        <div class="card lead-card" data-lead="${l.id}">
+          <div class="lc-head"><span class="muted small">${t('leadNo', { n: leadNo(l.id) })}</span>${statusTag(l.status)}</div>
+          <h2>${esc(leadClient(l) || l.phone)}</h2>
+          <div class="lc-service">${esc(l.service)}</div>
+          <div class="muted small">${esc(l.phone)}${l.manager_name ? ` · ${esc(l.manager_name)}` : ''}</div>
+          <div class="lc-total"><span class="muted small">${t('colTotal')}</span><b>${l.total ? money(l.total) : '—'}</b></div>
+          <div class="form-actions">
+            ${can ? `<button class="primary" data-convert>${t('act_convert')}</button>` : ''}
+            <a class="btn-link" href="#/lead/${l.id}">${t('openLead')}</a>
+          </div>
+        </div>`).join('')}</div>`
+      : `<div class="card empty-state"><h2>${t('noApprovedLeads')}</h2><p class="muted">${t('noApprovedLeadsText')}</p><a class="btn-link" href="#/leads">${t('navLeads')}</a></div>`}`);
+    main.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-convert]');
+      if (!b) return;
+      const lead = leads.find((l) => l.id === Number(b.closest('[data-lead]').dataset.lead));
+      try { await convertLead(lead); } catch (err) { fail(err); }
     });
   }
 
@@ -220,11 +239,11 @@
     const main = shell('projects', `
       <div class="page-head">
         <h1>${t('projectsTitle')}</h1>
-        <div class="actions"><button class="primary" onclick="location.hash='#/new'">+ ${t('navNew')}</button></div>
+        <div class="actions">${canProcessLeads() ? `<button class="primary" onclick="location.hash='#/new'">+ ${t('navNew')}</button>` : ''}</div>
       </div>
       <div class="card">
         ${projects.length ? `<input id="search" placeholder="${t('search')}" style="max-width:320px;margin-bottom:12px">` : ''}
-        <div class="table-wrap"><table class="table">
+        <div class="table-wrap"><table class="table m-cards">
           <thead><tr><th style="width:90px">${t('colNumber')}</th><th>${t('colName')}</th><th>${t('client')}</th><th>${t('colAuthor')}</th><th class="num">${t('colItems')}</th><th class="num">${t('colTotal')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
           <tbody id="rows"></tbody>
         </table></div>
@@ -233,7 +252,7 @@
     const draw = (q = '') => {
       const list = searchList(projects, q, (p) => `${p.number} ${p.name} ${p.client_name || ''} ${p.author || ''}`);
       rows.innerHTML = list.length
-        ? list.map((p) => `<tr class="click" data-id="${p.id}"><td><b>${esc(p.number)}</b></td><td>${esc(p.name)}</td><td>${esc(p.client_name || '—')}</td><td class="muted">${esc(p.author || '—')}</td><td class="num">${p.items}</td><td class="num"><b>${money(p.total)}</b></td>${isAdmin() ? `<td class="num"><button class="icon" data-del title="${t('deleteProject')}" aria-label="${t('deleteProject')}">✕</button></td>` : ''}</tr>`).join('')
+        ? list.map((p) => `<tr class="click" data-id="${p.id}"><td class="m-no"><b>${esc(p.number)}</b></td><td class="m-title">${esc(p.name)}</td><td data-label="${esc(t('client'))}">${esc(p.client_name || '—')}</td><td class="muted" data-label="${esc(t('colAuthor'))}">${esc(p.author || '—')}</td><td class="num" data-label="${esc(t('colItems'))}">${p.items}</td><td class="num" data-label="${esc(t('colTotal'))}"><b>${money(p.total)}</b></td>${isAdmin() ? `<td class="num m-del"><button class="icon" data-del title="${t('deleteProject')}" aria-label="${t('deleteProject')}">✕</button></td>` : ''}</tr>`).join('')
         : `<tr><td colspan="7" class="empty">${projects.length ? t('noResults') : t('noProjects')}</td></tr>`;
     };
     draw();
@@ -337,7 +356,7 @@
       <div class="print-head"><img src="/logo.png" alt="LevelPrint"></div>
       <div class="page-head">
         <div>
-          <div class="muted">${t('project')} №${esc(project.number)}${project.client_name ? ` · ${esc(project.client_name)}` : ''}</div>
+          <div class="muted">${t('project')} №${esc(project.number)}${project.client_name ? ` · ${esc(project.client_name)}` : ''}${project.lead_id ? ` · <a href="#/lead/${project.lead_id}" class="no-print">${t('fromLead', { n: leadNo(project.lead_id) })}</a>` : ''}</div>
           <h1>${esc(project.name)}</h1>
         </div>
         <div class="actions">
@@ -380,8 +399,17 @@
   }
 
   // ---------- Вкладка «Калькуляция» ----------
-  async function tabCalc(project, body) {
-    const id = project.id;
+  // Один и тот же блок для проекта и для заявки: cfg говорит, куда сохранять
+  const projectCalc = (id) => ({
+    save: (data) => api('PUT', `/api/projects/${id}`, data),
+    itemsUrl: `/api/projects/${id}/items`,
+    itemUrl: (itemId) => `/api/items/${itemId}`,
+    reload: async () => (await api('GET', `/api/projects/${id}`)).items,
+    resetMargins: () => api('POST', `/api/projects/${id}/reset-margins`),
+    readOnly: false,
+  });
+  async function tabCalc(project, body, cfg = projectCalc(project.id)) {
+    const ro = !!cfg.readOnly;
     const [materials, prices] = await Promise.all([api('GET', '/api/materials'), api('GET', '/api/pricelist')]);
     const vatRate = state.settings.vat;
     let m = Number(project.margin) || state.settings.margin;
@@ -397,13 +425,13 @@
       <div class="card calc-settings no-print">
         <div class="calc-setting">
           <label for="c-margin">${t('marginLabel')}</label>
-          <div class="margin-box"><span>×</span><input id="c-margin" inputmode="decimal" value="${fmt(m)}" aria-describedby="margin-hint"></div>
+          <div class="margin-box"><span>×</span><input id="c-margin" inputmode="decimal" value="${fmt(m)}" aria-describedby="margin-hint" ${ro ? 'disabled' : ''}></div>
           <div class="muted small" id="margin-hint">${t('marginHintItems')}</div>
-          <button type="button" class="link small" id="reset-margins">${t('applyMarginAll')}</button>
+          ${ro ? '' : `<button type="button" class="link small" id="reset-margins">${t('applyMarginAll')}</button>`}
         </div>
         <div class="calc-setting">
           <span class="label">${t('vatLabelShort', { v: fmt(vatRate) })}</span>
-          <button type="button" class="switch ${vatOn ? 'on' : ''}" id="c-vat" role="switch" aria-checked="${vatOn}">
+          <button type="button" class="switch ${vatOn ? 'on' : ''}" id="c-vat" role="switch" aria-checked="${vatOn}" ${ro ? 'disabled' : ''}>
             <span class="knob"></span><span class="switch-text">${t(vatOn ? 'vatOn' : 'vatOff')}</span>
           </button>
         </div>
@@ -418,7 +446,7 @@
           <tbody></tbody>
         </table></div>
       </div>
-      <div class="card no-print">
+      <div class="card no-print" ${ro ? 'hidden' : ''}>
         <h2>${t('addPosition')}</h2>
         <div class="segment">
           <button data-mode="base">${t('fromBase')}</button>
@@ -443,20 +471,21 @@
         <div><span>${t('totalNoVat')}</span><span>${money(noVat)}</span></div>` : ''}
         ${vatOn ? `<div><span>${t('totalVat', { v: fmt(vatRate) })}</span><span>${money(vat)}</span></div>` : `<div class="muted"><span>${t('vatNotApplied')}</span><span>—</span></div>`}
         <div class="grand"><span>${t(vatOn ? 'totalAll' : 'totalAllNoVat')}</span><span>${money(noVat + vat)}</span></div>`;
+      cfg.onTotal?.(noVat + vat);
     };
     const sourceTag = (it) => (it.source === 'price' ? `<span class="tag red">${t('priceMark')}</span>` : it.source === 'manual' ? `<span class="tag">${t('manualMark')}</span>` : '');
     const drawItems = () => {
       tbody.innerHTML = project.items.length ? project.items.map((it, n) => `
         <tr data-id="${it.id}">
-          <td class="muted">${n + 1}</td>
-          <td><input data-f="name" value="${esc(it.name)}" aria-label="${esc(t('colPosition'))}">${sourceTag(it)}</td>
-          <td>${unitSelect(`data-f="unit" aria-label="${esc(t('colUnit'))}"`, it.unit, true)}</td>
-          <td><input data-f="qty" class="num" inputmode="decimal" value="${fmt(it.qty)}" aria-label="${esc(t('colQty'))}"></td>
-          <td><input data-f="price" class="num" inputmode="decimal" value="${fmt(it.price)}" aria-label="${esc(t('colPrice'))}"></td>
-          <td class="num" data-sum>${fmt(it.qty * it.price)}</td>
-          <td class="num">${it.source === 'price' ? '<span class="muted">—</span>' : `<div class="item-margin ${it.margin != null ? 'own' : ''}"><span>×</span><input data-f="margin" class="num" inputmode="decimal" value="${fmt(itemM(it))}" aria-label="${esc(t('colItemMargin'))}" title="${esc(t(it.margin != null ? 'itemMarginOwn' : 'itemMarginDefault'))}"></div>`}</td>
-          <td class="num" data-margin><b>${fmt(marginOf(it))}</b>${it.source === 'price' ? `<div class="muted small">${t('noMarginHint')}</div>` : ''}</td>
-          <td class="no-print"><button class="icon" data-del title="${t('delete')}" aria-label="${t('delete')}">✕</button></td>
+          <td class="muted c-n">${n + 1}</td>
+          <td class="c-name"><input data-f="name" value="${esc(it.name)}" aria-label="${esc(t('colPosition'))}" ${ro ? 'disabled' : ''}>${sourceTag(it)}</td>
+          <td class="c-unit" data-label="${esc(t('colUnit'))}">${unitSelect(`data-f="unit" aria-label="${esc(t('colUnit'))}" ${ro ? 'disabled' : ''}`, it.unit, true)}</td>
+          <td class="c-qty" data-label="${esc(t('colQty'))}"><input data-f="qty" class="num" inputmode="decimal" value="${fmt(it.qty)}" aria-label="${esc(t('colQty'))}" ${ro ? 'disabled' : ''}></td>
+          <td class="c-price" data-label="${esc(t('colPrice'))}"><input data-f="price" class="num" inputmode="decimal" value="${fmt(it.price)}" aria-label="${esc(t('colPrice'))}" ${ro ? 'disabled' : ''}></td>
+          <td class="num c-sum" data-label="${esc(t('colSum'))}" data-sum>${fmt(it.qty * it.price)}</td>
+          <td class="num c-imargin" data-label="${esc(t('colItemMargin'))}">${it.source === 'price' ? '<span class="muted">—</span>' : `<div class="item-margin ${it.margin != null ? 'own' : ''}"><span>×</span><input data-f="margin" class="num" inputmode="decimal" value="${fmt(itemM(it))}" aria-label="${esc(t('colItemMargin'))}" title="${esc(t(it.margin != null ? 'itemMarginOwn' : 'itemMarginDefault'))}" ${ro ? 'disabled' : ''}></div>`}</td>
+          <td class="num c-margin" data-label="${esc(t('colWithMargin'))}" data-margin><b>${fmt(marginOf(it))}</b>${it.source === 'price' ? `<div class="muted small">${t('noMarginHint')}</div>` : ''}</td>
+          <td class="no-print c-del">${ro ? '' : `<button class="icon" data-del title="${t('delete')}" aria-label="${t('delete')}">✕</button>`}</td>
         </tr>`).join('') : `<tr><td colspan="9" class="empty">${t('noItems')}</td></tr>`;
       drawTotals();
     };
@@ -468,15 +497,15 @@
       if (!Number.isFinite(val) || val <= 0 || val > 100) { toast(t('err_bad_number'), true); marginEl.value = fmt(m); return; }
       if (val === m) { marginEl.value = fmt(m); return; }
       try {
-        await api('PUT', `/api/projects/${id}`, { margin: val });
+        await cfg.save({ margin: val });
         m = val; marginEl.value = fmt(m); drawItems(); toast(t('saved'));
       } catch (err) { fail(err); marginEl.value = fmt(m); }
     };
     marginEl.addEventListener('change', saveMargin);
-    body.querySelector('#reset-margins').addEventListener('click', async () => {
+    body.querySelector('#reset-margins')?.addEventListener('click', async () => {
       if (!project.items.some((i) => i.margin != null)) { toast(t('allMarginsSame')); return; }
       try {
-        await api('POST', `/api/projects/${id}/reset-margins`);
+        await cfg.resetMargins();
         project.items.forEach((i) => { i.margin = null; });
         drawItems(); toast(t('saved'));
       } catch (err) { fail(err); }
@@ -486,7 +515,7 @@
     vatBtn.addEventListener('click', async () => {
       const next = !vatOn;
       try {
-        await api('PUT', `/api/projects/${id}`, { vat_on: next });
+        await cfg.save({ vat_on: next });
         vatOn = next;
         vatBtn.classList.toggle('on', vatOn);
         vatBtn.setAttribute('aria-checked', vatOn);
@@ -513,7 +542,7 @@
         return drawItems();
       }
       try {
-        await api('PUT', `/api/items/${item.id}`, next);
+        await api('PUT', cfg.itemUrl(item.id), next);
         Object.assign(item, next);
         if ('margin' in next) return drawItems(), toast(t('saved'));
         tr.querySelector('[data-sum]').textContent = fmt(item.qty * item.price);
@@ -531,7 +560,7 @@
       const itemId = Number(btn.closest('tr').dataset.id);
       if (!(await confirmBox(t('confirmDeleteItem')))) return;
       try {
-        await api('DELETE', `/api/items/${itemId}`);
+        await api('DELETE', cfg.itemUrl(itemId));
         project.items = project.items.filter((i) => i.id !== itemId);
         drawItems();
       } catch (err) { fail(err); }
@@ -544,8 +573,8 @@
     const addItem = async (payload) => {
       errEl.textContent = '';
       try {
-        await api('POST', `/api/projects/${id}/items`, payload);
-        project.items = (await api('GET', `/api/projects/${id}`)).items;
+        await api('POST', cfg.itemsUrl, payload);
+        project.items = await cfg.reload();
         drawItems();
         toast(t('added'));
         return true;
@@ -1306,6 +1335,360 @@
     draw();
   }
 
+  // ---------- Заявки и call-центр ----------
+  // Путь заявки: звонок → call-центр заполняет форму → менеджер по продажам перезванивает,
+  // уточняет детали → клиент согласен (ждём оплату) → оплата получена → проект. Или отказ с причиной.
+  const LEAD_SOURCES = ['call', 'telegram', 'instagram', 'site', 'office', 'other'];
+  const LOST_REASONS = ['expensive', 'competitor', 'timing', 'not_actual', 'no_answer', 'other'];
+  const leadNo = (id) => String(id).padStart(4, '0');
+  const canProcessLeads = () => !!state.user && (isAdmin() || state.user.position === 'sales');
+  const telHref = (v) => String(v || '').replace(/[^\d+]/g, '');
+  const DT = { day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit' };
+  // Время из базы — в UTC, показываем по местному времени
+  const when = (s) => (s ? new Date(String(s).replace(' ', 'T') + 'Z').toLocaleString('ru-RU', DT) : '');
+  const whenLocal = (s) => (s ? new Date(s.length === 10 ? s + 'T00:00' : s).toLocaleString('ru-RU', s.length === 10 ? { day: '2-digit', month: '2-digit', year: '2-digit' } : DT) : '');
+  const isOverdue = (l) => l.next_call_at && ['new', 'in_work', 'agreed'].includes(l.status) && new Date(l.next_call_at) < new Date();
+  const statusTag = (s) => `<span class="tag lead-${s}">${t('lead_' + s)}</span>`;
+  const leadClient = (l) => [l.company, l.client_name].filter(Boolean).join(' · ');
+
+  async function refreshBadge() {
+    const el = document.getElementById('lead-badge');
+    if (!el || !canProcessLeads()) return;
+    try {
+      const { new: n } = await api('GET', '/api/leads/counts');
+      el.textContent = n;
+      el.hidden = !n;
+    } catch {}
+  }
+
+  function leadTable(list, emptyText) {
+    return `<div class="table-wrap"><table class="table leads-table m-cards">
+      <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th><th>${t('colStatus')}</th></tr></thead>
+      <tbody>${list.length ? list.map((l) => `
+        <tr class="click" data-lead="${l.id}">
+          <td class="m-no"><b>${leadNo(l.id)}</b></td>
+          <td class="muted small m-date">${when(l.created_at)}</td>
+          <td class="m-title">${esc(leadClient(l) || '—')}</td>
+          <td class="nowrap" data-label="${esc(t('clientPhone'))}"><a href="tel:${esc(telHref(l.phone))}">${esc(l.phone)}</a></td>
+          <td data-label="${esc(t('service'))}">${esc(l.service)}</td>
+          <td class="${l.manager_name ? '' : 'muted'}" data-label="${esc(t('manager'))}">${esc(l.manager_name || t('notAssigned'))}</td>
+          <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? `<b>${money(l.total)}</b>` : '<span class="muted">—</span>'}</td>
+          <td class="m-status">${statusTag(l.status)}${l.next_call_at && ['new', 'in_work', 'agreed'].includes(l.status)
+            ? `<div class="small ${isOverdue(l) ? 'overdue' : 'muted'}">${t('nextCall')}: ${whenLocal(l.next_call_at)}</div>` : ''}${l.project_number ? `<div class="small muted">${t('project')} №${esc(l.project_number)}</div>` : ''}</td>
+        </tr>`).join('') : `<tr><td colspan="8" class="empty">${emptyText}</td></tr>`}</tbody>
+    </table></div>`;
+  }
+  function bindLeadRows(root) {
+    root.addEventListener('click', (e) => {
+      if (e.target.closest('a')) return;
+      const tr = e.target.closest('tr[data-lead]');
+      if (tr) location.hash = `#/lead/${tr.dataset.lead}`;
+    });
+  }
+
+  // ---------- Call-центр: приём звонка ----------
+  async function viewCallCenter() {
+    const [managers, prices, leads] = await Promise.all([api('GET', '/api/leads/managers'), api('GET', '/api/pricelist'), api('GET', '/api/leads')]);
+    const services = [...new Set([...t('servicesList').split('|'), ...prices.map((x) => x.category).filter(Boolean)])];
+    const seeAll = canProcessLeads();
+    const recent = (seeAll ? leads : leads.filter((l) => l.created_by === state.user.id)).slice(0, 15);
+    const main = shell('callcenter', `
+      <datalist id="svc-list">${services.map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist>
+      <div class="page-head"><div><h1>${t('callCenterTitle')}</h1><div class="muted">${t('callCenterHint')}</div></div></div>
+      <form class="card" id="lead-form" novalidate>
+        <h2>${t('newLeadTitle')}</h2>
+        <div class="form-grid">
+          <div><label for="ld-phone">${t('clientPhone')} *</label><input id="ld-phone" name="phone" type="tel" inputmode="tel" placeholder="+998 90 123 45 67" autocomplete="off"></div>
+          <div><label for="ld-name">${t('clientName')}</label><input id="ld-name" name="client_name" autocomplete="off"></div>
+          <div><label for="ld-company">${t('company')}</label><input id="ld-company" name="company" autocomplete="off"></div>
+          <div><label for="ld-service">${t('service')} *</label><input id="ld-service" name="service" list="svc-list" placeholder="${esc(t('servicePh'))}" autocomplete="off"></div>
+          <div><label for="ld-source">${t('source')}</label><select id="ld-source" name="source">${LEAD_SOURCES.map((s) => `<option value="${s}">${t('src_' + s)}</option>`).join('')}</select></div>
+          <div><label for="ld-manager">${t('manager')}</label><select id="ld-manager" name="manager_id"><option value="">${t('anyManager')}</option>${managers.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div>
+          <div class="wide"><label for="ld-note">${t('operatorNote')}</label><textarea id="ld-note" name="operator_note" rows="3" placeholder="${esc(t('operatorNotePh'))}"></textarea></div>
+        </div>
+        <div id="dup" class="dup" hidden></div>
+        <div class="form-actions"><button class="primary" type="submit">${t('sendToManager')}</button><span class="muted small">${t('requiredHint')}</span></div>
+        <div class="error" id="lead-error"></div>
+      </form>
+      <div class="card" id="recent">
+        <h2>${t(seeAll ? 'recentLeads' : 'myRecentLeads')}</h2>
+        ${leadTable(recent, t('noLeads'))}
+      </div>`);
+    bindLeadRows(main.querySelector('#recent'));
+    const form = main.querySelector('#lead-form'), dup = main.querySelector('#dup');
+    form.phone.focus();
+
+    // Проверка: этот номер уже обращался? Показываем прошлые заявки и проекты, подставляем имя
+    let timer, lastKey = '', filled = null;
+    const checkPhone = async () => {
+      const key = telHref(form.phone.value).replace(/\D/g, '').slice(-9);
+      if (key === lastKey) return;
+      lastKey = key;
+      // Номер поменяли — убираем имя, которое сами подставили по прошлому номеру
+      if (filled && form.client_name.value === filled.client_name && form.company.value === filled.company) { form.client_name.value = ''; form.company.value = ''; }
+      filled = null;
+      if (key.length < 7) { dup.hidden = true; return; }
+      try {
+        const r = await api('GET', `/api/leads/check-phone?phone=${encodeURIComponent(form.phone.value)}`);
+        if (!r.leads.length && !r.projects.length) { dup.hidden = true; return; }
+        dup.hidden = false;
+        dup.innerHTML = `<b>${t('dupTitle')}</b><ul>
+          ${r.leads.slice(0, 5).map((l) => `<li><a href="#/lead/${l.id}">${t('leadNo', { n: leadNo(l.id) })}</a> — ${esc(l.service)} · ${t('lead_' + l.status)}${l.manager_name ? ` · ${esc(l.manager_name)}` : ''} <span class="muted small">${when(l.created_at)}</span></li>`).join('')}
+          ${r.projects.slice(0, 5).map((p) => `<li><a href="#/project/${p.id}">${t('project')} №${esc(p.number)}</a> — ${esc(p.name)}</li>`).join('')}
+        </ul>${r.leads.some((l) => ['new', 'in_work', 'agreed'].includes(l.status)) ? `<div class="small">${t('dupActiveHint')}</div>` : ''}`;
+        const prev = r.leads[0];
+        if (prev && !form.client_name.value && !form.company.value) {
+          form.client_name.value = prev.client_name; form.company.value = prev.company;
+          filled = { client_name: prev.client_name, company: prev.company };
+        }
+      } catch {}
+    };
+    form.phone.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(checkPhone, 400); });
+    form.phone.addEventListener('blur', checkPhone);
+
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const errEl = main.querySelector('#lead-error');
+      const data = Object.fromEntries(new FormData(form));
+      if (!data.phone.trim() || !data.service.trim() || (!data.client_name.trim() && !data.company.trim())) { errEl.textContent = t('err_lead_required'); return; }
+      try {
+        const { id } = await api('POST', '/api/leads', data);
+        toast(t('leadSent', { n: leadNo(id) }));
+        await viewCallCenter();
+      } catch (err) { errEl.textContent = errText(err); }
+    });
+  }
+
+  // ---------- Список заявок ----------
+  const leadsView = { q: '', mine: false };
+  const LEAD_FILTERS = ['active', 'new', 'in_work', 'agreed', 'won', 'lost', 'all'];
+  async function viewLeads(filter = 'active') {
+    if (!LEAD_FILTERS.includes(filter)) filter = 'active';
+    const leads = await api('GET', '/api/leads');
+    const can = canProcessLeads();
+    const mineOf = (list) => (leadsView.mine ? list.filter((l) => l.manager_id === state.user.id || (l.status === 'new' && !l.manager_id)) : list);
+    const fits = (f) => (l) => (f === 'all' ? true : f === 'active' ? ['new', 'in_work', 'agreed'].includes(l.status) : l.status === f);
+    const base = mineOf(leads);
+    const won = base.filter((l) => l.status === 'won').length, lost = base.filter((l) => l.status === 'lost').length;
+    const main = shell('leads', `
+      <div class="page-head">
+        <div><h1>${t('leadsTitle')}</h1>${won + lost ? `<div class="muted">${t('conversion', { p: Math.round(won * 100 / (won + lost)), won, total: won + lost })}</div>` : ''}</div>
+        <div class="actions">${has('callcenter') ? `<button class="primary" onclick="location.hash='#/callcenter'">+ ${t('newLeadTitle')}</button>` : ''}</div>
+      </div>
+      <nav class="tabs" role="tablist">
+        ${LEAD_FILTERS.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`; }).join('')}
+      </nav>
+      <div class="card">
+        <div class="toolbar">
+          <input id="search" type="search" placeholder="${esc(t('searchLeads'))}" value="${esc(leadsView.q)}" aria-label="${esc(t('search'))}">
+          ${can ? `<label class="check"><input type="checkbox" id="mine" ${leadsView.mine ? 'checked' : ''}> ${t('onlyMine')}</label>` : ''}
+        </div>
+        <div id="list"></div>
+      </div>`);
+    const listEl = main.querySelector('#list');
+    const draw = () => {
+      let list = base.filter(fits(filter));
+      list = searchList(list, leadsView.q, (l) => `${leadNo(l.id)} ${l.client_name} ${l.company} ${l.phone} ${telHref(l.phone)} ${l.service} ${l.manager_name || ''}`);
+      // В активных заявках сначала просроченные перезвоны, затем новые
+      if (filter === 'active' && !leadsView.q) list = [...list].sort((a, b) => (isOverdue(b) - isOverdue(a)) || ((b.status === 'new') - (a.status === 'new')) || b.id - a.id);
+      listEl.innerHTML = leadTable(list, leads.length ? t('noResults') : t('noLeads'));
+    };
+    draw();
+    bindLeadRows(listEl);
+    main.querySelector('#search').addEventListener('input', (e) => { leadsView.q = e.target.value; draw(); });
+    main.querySelector('#mine')?.addEventListener('change', (e) => { leadsView.mine = e.target.checked; viewLeads(filter); });
+  }
+
+  // ---------- Карточка заявки ----------
+  function eventHtml(e) {
+    let text;
+    if (e.kind === 'created') text = t('ev_created') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
+    else if (e.kind === 'status') text = t('ev_status', { s: `<b>${t('lead_' + e.text)}</b>` });
+    else if (e.kind === 'assigned') text = e.text ? t('ev_assigned', { name: `<b>${esc(e.text)}</b>` }) : t('ev_unassigned');
+    else if (e.kind === 'edited') text = t('ev_edited');
+    else if (e.kind === 'won') text = t('ev_won', { n: `<b>${esc(e.text)}</b>` });
+    else if (e.kind === 'lost') {
+      const i = e.text.indexOf('|');
+      text = t('ev_lost', { r: `<b>${t('lost_' + e.text.slice(0, i))}</b>` }) + `<div class="ev-note">${esc(e.text.slice(i + 1))}</div>`;
+    } else text = `<div class="ev-note">${esc(e.text)}</div>`;
+    return `<li class="ev ev-${e.kind}"><div class="ev-head"><b>${esc(e.user_name || '—')}</b> <span class="muted small">${when(e.created_at)}</span></div><div>${text}</div></li>`;
+  }
+
+  async function askLost() {
+    let values = { lost_reason: 'expensive', lost_comment: '' };
+    for (;;) {
+      const r = await ask({ title: t('lostTitle'), intro: t('lostIntro'), okText: t('lostConfirm'), danger: true, fields: [
+        { name: 'lost_reason', label: t('lostReason'), value: values.lost_reason, options: LOST_REASONS.map((x) => ({ value: x, label: t('lost_' + x) })) },
+        { name: 'lost_comment', label: `${t('lostComment')} *`, type: 'textarea', value: values.lost_comment, placeholder: t('lostCommentPh') },
+      ] });
+      if (!r) return null;
+      values = r;
+      if (r.lost_comment.trim().length >= 3) return r;
+      toast(t('err_lost_comment_required'), true);
+    }
+  }
+
+  async function convertLead(lead) {
+    const client = leadClient(lead);
+    const r = await ask({ title: t('convertTitle'), intro: t('convertIntro'), okText: t('convertBtn'), fields: [
+      { name: 'name', label: t('projectName'), value: client ? `${lead.service} — ${client}` : lead.service },
+    ] });
+    if (!r) return;
+    const { project_id, number } = await api('POST', `/api/leads/${lead.id}/convert`, r);
+    toast(t('projectCreated', { n: number }));
+    location.hash = `#/project/${project_id}`;
+  }
+
+  async function viewLead(id, tab = 'main') {
+    if (!['main', 'calc'].includes(tab)) tab = 'main';
+    const [lead, managers] = await Promise.all([api('GET', `/api/leads/${id}`), api('GET', '/api/leads/managers')]);
+    const can = canProcessLeads();
+    const closed = lead.status === 'won' || lead.status === 'lost';
+    const canEdit = !closed && (can || (lead.created_by === state.user.id && lead.status === 'new'));
+    const work = can && !closed;
+    const steps = ['new', 'in_work', 'agreed', 'won'];
+    const at = steps.indexOf(lead.status);
+    const btn = (attrs, key, cls = '') => `<button type="button" ${attrs} class="${cls}">${t(key)}</button>`;
+    const actions = {
+      new: [btn('data-st="in_work"', 'act_take', 'primary'), btn('data-lost', 'act_lost', 'danger')],
+      in_work: [btn('data-st="agreed"', 'act_agreed', 'primary'), btn('data-lost', 'act_lost', 'danger')],
+      agreed: [btn('data-convert', 'act_convert', 'primary'), btn('data-st="in_work"', 'act_back'), btn('data-lost', 'act_lost', 'danger')],
+      lost: [btn('data-st="in_work"', 'act_reopen')],
+    }[lead.status];
+    const dis = work ? '' : 'disabled';
+    const main = shell('leads', `
+      <div class="page-head">
+        <div>
+          <div class="muted"><a href="#/leads">${t('navLeads')}</a> · ${t('leadNo', { n: leadNo(lead.id) })} · ${when(lead.created_at)}${lead.creator_name ? ` · ${t('acceptedBy', { name: esc(lead.creator_name) })}` : ''}</div>
+          <h1>${esc(leadClient(lead) || lead.phone)}</h1>
+        </div>
+        <div class="actions">
+          ${canEdit ? `<button id="ld-edit">${t('edit')}</button>` : ''}
+          ${isAdmin() ? `<button id="ld-del" class="danger">${t('delete')}</button>` : ''}
+        </div>
+      </div>
+      <ol class="steps ${lead.status === 'lost' ? 'is-lost' : ''}">${steps.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'on' : ''}">${t('step_' + s)}</li>`).join('')}${lead.status === 'lost' ? `<li class="lost">${t('lead_lost')}</li>` : ''}</ol>
+      ${lead.status === 'lost' ? `<div class="card banner banner-lost"><b>${t('lostReason')}: ${t('lost_' + lead.lost_reason)}</b><p>${esc(lead.lost_comment)}</p><div class="muted small">${when(lead.closed_at)}</div></div>` : ''}
+      ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id && has('projects') ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}</div>` : ''}
+      ${can && actions ? `<div class="card lead-actions"><div class="muted">${t('hint_' + lead.status)}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
+      <nav class="tabs" role="tablist">
+        <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
+        <a role="tab" href="#/lead/${id}/calc" class="${tab === 'calc' ? 'on' : ''}" aria-selected="${tab === 'calc'}">${t('tabCalc')} <span class="count" id="lead-total">${lead.total ? money(lead.total) : lead.items.length}</span></a>
+      </nav>
+      ${tab === 'calc' ? `<div id="lead-calc"></div>` : `
+      <div class="lead-grid">
+        <div class="card">
+          <h2>${t('clientCard')}</h2>
+          <dl class="kv">
+            <dt>${t('clientName')}</dt><dd>${esc(lead.client_name || '—')}</dd>
+            <dt>${t('company')}</dt><dd>${esc(lead.company || '—')}</dd>
+            <dt>${t('clientPhone')}</dt><dd><a href="tel:${esc(telHref(lead.phone))}">${esc(lead.phone)}</a></dd>
+            <dt>${t('service')}</dt><dd><b>${esc(lead.service)}</b></dd>
+            <dt>${t('source')}</dt><dd>${t('src_' + lead.source)}</dd>
+            <dt>${t('manager')}</dt><dd class="${lead.manager_name ? '' : 'muted'}">${esc(lead.manager_name || t('notAssigned'))}</dd>
+          </dl>
+          ${lead.operator_note ? `<div class="note"><div class="muted small">${t('operatorNote')}</div>${esc(lead.operator_note)}</div>` : ''}
+          <div class="form-actions"><a class="btn-link call" href="tel:${esc(telHref(lead.phone))}">${t('callClient')}</a></div>
+        </div>
+        <form class="card" id="work-form" novalidate>
+          <h2>${t('managerWork')}</h2>
+          ${!can ? `<p class="muted small">${t('managerOnly')}</p>` : ''}
+          <div class="form-grid">
+            <div class="wide"><label for="w-manager">${t('manager')}</label><select id="w-manager" name="manager_id" ${dis}><option value="">${t('notAssigned')}</option>${managers.map((m) => `<option value="${m.id}" ${m.id === lead.manager_id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+            <div class="wide"><label for="w-details">${t('details')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
+            <div><label for="w-sizes">${t('sizes')}</label><input id="w-sizes" name="sizes" value="${esc(lead.sizes)}" placeholder="${esc(t('sizesPh'))}" ${dis}></div>
+            <div><span class="label">${t('orderSum')}</span><a class="sum-link" href="#/lead/${id}/calc">${lead.total ? money(lead.total) : t('calcOpen')}</a></div>
+            <div class="wide"><label for="w-next">${t('nextCallAt')}</label><input id="w-next" name="next_call_at" type="datetime-local" value="${esc(lead.next_call_at)}" ${dis}></div>
+          </div>
+          ${work ? `<div class="form-actions"><button type="submit">${t('save')}</button></div>` : ''}
+          <div class="error" id="work-error"></div>
+        </form>
+      </div>
+      <div class="card">
+        <h2>${t('history')}</h2>
+        <form id="cm-form" class="cm-form" novalidate><input name="text" placeholder="${esc(t('commentPh'))}" autocomplete="off" aria-label="${esc(t('commentPh'))}"><button type="submit">${t('addComment')}</button></form>
+        <ul class="timeline">${lead.events.map(eventHtml).join('')}</ul>
+      </div>`}`);
+
+    if (tab === 'calc') {
+      const totalEl = main.querySelector('#lead-total');
+      await tabCalc(lead, main.querySelector('#lead-calc'), {
+        save: (data) => api('PUT', `/api/leads/${id}`, data),
+        itemsUrl: `/api/leads/${id}/items`,
+        itemUrl: (itemId) => `/api/lead-items/${itemId}`,
+        reload: async () => (await api('GET', `/api/leads/${id}`)).items,
+        resetMargins: () => api('POST', `/api/leads/${id}/reset-margins`),
+        readOnly: !work,
+        onTotal: (sum) => { totalEl.textContent = money(sum); },
+      });
+    }
+
+    const wForm = main.querySelector('#work-form');
+    const workData = () => {
+      if (!wForm) return {};
+      const d = Object.fromEntries(new FormData(wForm));
+      return d;
+    };
+    const saveWork = async (silent) => {
+      if (!work || !wForm) return true;
+      try {
+        await api('PUT', `/api/leads/${id}`, workData());
+        if (!silent) { toast(t('saved')); route(); }
+        return true;
+      } catch (err) { main.querySelector('#work-error').textContent = errText(err); return false; }
+    };
+    wForm?.addEventListener('submit', (ev) => { ev.preventDefault(); saveWork(false); });
+
+    main.querySelector('.lead-actions')?.addEventListener('click', async (e) => {
+      const b = e.target.closest('button');
+      if (!b) return;
+      try {
+        if (b.dataset.st) {
+          if (!(await saveWork(true))) return;
+          await api('POST', `/api/leads/${id}/status`, { status: b.dataset.st });
+          toast(t('saved'));
+          refreshBadge();
+          route();
+        } else if (b.hasAttribute('data-lost')) {
+          const r = await askLost();
+          if (!r) return;
+          if (!(await saveWork(true))) return;
+          await api('POST', `/api/leads/${id}/status`, { status: 'lost', ...r });
+          toast(t('leadLostSaved'));
+          refreshBadge();
+          route();
+        } else if (b.hasAttribute('data-convert')) {
+          if (!(await saveWork(true))) return;
+          await convertLead(lead);
+        }
+      } catch (err) { fail(err); }
+    });
+
+    main.querySelector('#ld-edit')?.addEventListener('click', async () => {
+      const r = await ask({ title: t('editLead'), fields: [
+        { name: 'phone', label: `${t('clientPhone')} *`, value: lead.phone, type: 'tel' },
+        { name: 'client_name', label: t('clientName'), value: lead.client_name },
+        { name: 'company', label: t('company'), value: lead.company },
+        { name: 'service', label: `${t('service')} *`, value: lead.service },
+        { name: 'source', label: t('source'), value: lead.source, options: LEAD_SOURCES.map((s) => ({ value: s, label: t('src_' + s) })) },
+        { name: 'operator_note', label: t('operatorNote'), value: lead.operator_note, type: 'textarea', rows: 3 },
+      ] });
+      if (!r) return;
+      try { await api('PUT', `/api/leads/${id}`, r); toast(t('saved')); route(); } catch (err) { fail(err); }
+    });
+    main.querySelector('#ld-del')?.addEventListener('click', async () => {
+      if (!(await confirmBox(t('confirmDeleteLead', { n: leadNo(id) })))) return;
+      try { await api('DELETE', `/api/leads/${id}`); toast(t('leadDeleted')); location.hash = '#/leads'; } catch (err) { fail(err); }
+    });
+    const cForm = main.querySelector('#cm-form');
+    cForm?.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const text = cForm.text.value.trim();
+      if (!text) return;
+      try { await api('POST', `/api/leads/${id}/comment`, { text }); route(); } catch (err) { fail(err); }
+    });
+  }
+
   // ---------- Материалы ----------
   const matView = { q: '', cat: '', sort: 'category' };
   async function viewMaterials() {
@@ -1511,6 +1894,51 @@
     ['executor', 'coExecutor'], ['executorPhone', 'coExecutorPhone'],
   ];
 
+  // ---------- Профиль ----------
+  async function viewProfile() {
+    const u = state.user;
+    const first = !u.profile_done;
+    const main = shell('profile', `
+      <div class="page-head"><div><h1>${t(first ? 'profileWelcome' : 'profileTitle')}</h1><div class="muted">${t(first ? 'profileWelcomeText' : 'profileText')}</div></div></div>
+      <form class="card profile-card" id="profile-form" novalidate>
+        <div class="profile-head">
+          <div class="avatar" aria-hidden="true">${esc([(u.first_name || u.name || '?')[0], (u.last_name || '')[0]].filter(Boolean).join('').toUpperCase())}</div>
+          <div><div class="profile-name">${esc(u.name)}</div><span class="tag">${t('pos_' + (u.position || 'worker'))}</span>
+            <span class="tag ${u.full ? 'ok' : ''}">${t(u.full ? 'accessFull' : 'accessLimited')}</span></div>
+        </div>
+        <div class="form-grid">
+          <div><label for="pr-first">${t('firstName')} *</label><input id="pr-first" name="first_name" value="${esc(u.first_name)}" autocomplete="given-name"></div>
+          <div><label for="pr-last">${t('lastName')} *</label><input id="pr-last" name="last_name" value="${esc(u.last_name)}" autocomplete="family-name"></div>
+          <div><label for="pr-phone">${t('clientPhone')} *</label><input id="pr-phone" name="phone" type="tel" inputmode="tel" value="${esc(u.phone)}" placeholder="+998 90 123 45 67" autocomplete="tel"></div>
+          <div><span class="label">${t('position')}</span><div class="static">${t('pos_' + (u.position || 'worker'))}</div><div class="muted small">${t('positionByAdmin')}</div></div>
+          <div><span class="label">${t('login')}</span><div class="static">${esc(u.login)}</div></div>
+          <div><span class="label">${t('mySections')}</span><div class="static">${(u.sections || []).map((x) => t('sec_' + x)).join(', ')}</div></div>
+        </div>
+        ${first ? '' : `<details class="pass-box"><summary>${t('changePassword')}</summary>
+          <div class="form-grid">
+            <div><label for="pr-cur">${t('currentPassword')}</label><input id="pr-cur" name="current_password" type="password" autocomplete="current-password"></div>
+            <div><label for="pr-new">${t('newPassword')}</label><input id="pr-new" name="new_password" type="password" autocomplete="new-password"></div>
+          </div></details>`}
+        <div class="form-actions"><button class="primary" type="submit">${t(first ? 'profileSaveFirst' : 'save')}</button></div>
+        <div class="error" id="profile-error"></div>
+      </form>`);
+    const form = main.querySelector('#profile-form');
+    if (first) form.querySelector(u.first_name ? (u.last_name ? '#pr-phone' : '#pr-last') : '#pr-first').focus();
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const data = Object.fromEntries(new FormData(form));
+      const errEl = main.querySelector('#profile-error');
+      if (!data.first_name.trim() || !data.last_name.trim() || !data.phone.trim()) { errEl.textContent = t('err_profile_required'); return; }
+      if (!data.new_password) { delete data.new_password; delete data.current_password; }
+      try {
+        const { user } = await api('PUT', '/api/profile', data);
+        state.user = user;
+        toast(t('saved'));
+        if (first) location.hash = homeHash(); else viewProfile();
+      } catch (err) { errEl.textContent = errText(err); }
+    });
+  }
+
   // ---------- Админ-панель ----------
   async function viewAdmin() {
     if (!isAdmin()) { location.hash = '#/projects'; return; }
@@ -1545,26 +1973,30 @@
         <h2>${t('usersTitle')}</h2>
         <form id="user-form" novalidate>
           <div class="row row-user">
-            <div><label for="u-name">${t('fullName')}</label><input id="u-name" name="name" autocomplete="off"></div>
+            <div><label for="u-first">${t('firstName')}</label><input id="u-first" name="first_name" autocomplete="off"></div>
+            <div><label for="u-last">${t('lastName')}</label><input id="u-last" name="last_name" autocomplete="off"></div>
+            <div><label for="u-phone">${t('clientPhone')}</label><input id="u-phone" name="phone" type="tel" inputmode="tel" autocomplete="off"></div>
             <div><label for="u-login">${t('login')}</label><input id="u-login" name="login" autocomplete="off" autocapitalize="off"></div>
             <div><label for="u-pass">${t('password')}</label><input id="u-pass" name="password" type="password" autocomplete="new-password"></div>
             <div><label for="u-pos">${t('position')}</label><select id="u-pos" name="position">${positionOptions().map((o) => `<option value="${o.value}" ${o.value === 'worker' ? 'selected' : ''}>${o.label}</option>`).join('')}</select></div>
             <div><label for="u-role">${t('access')}</label><select id="u-role" name="role">${roleOptions.map((o) => `<option value="${o.value}">${o.label}</option>`).join('')}</select></div>
             <button class="primary" type="submit">${t('addUser')}</button>
           </div>
+          <div class="muted small" id="u-secs">${t('secs_worker')}</div>
           <div class="error" id="user-error"></div>
         </form>
-        <div class="table-wrap"><table class="table" style="margin-top:8px">
-          <thead><tr><th>${t('fullName')}</th><th>${t('login')}</th><th>${t('position')}</th><th>${t('access')}</th><th>${t('status')}</th><th style="width:250px"></th></tr></thead>
+        <div class="table-wrap"><table class="table m-cards users-table" style="margin-top:8px">
+          <thead><tr><th>${t('fullName')}</th><th>${t('clientPhone')}</th><th>${t('login')}</th><th>${t('position')}</th><th>${t('access')}</th><th>${t('status')}</th><th style="width:250px"></th></tr></thead>
           <tbody id="users">${users.map((u) => {
             const me = u.id === state.user.id;
             return `<tr data-id="${u.id}">
-              <td>${esc(u.name)} ${me ? `<span class="muted small">(${t('you')})</span>` : ''}</td>
-              <td>${esc(u.login)}</td>
-              <td>${t('pos_' + (u.position || 'worker'))}</td>
-              <td>${t(u.role === 'admin' ? 'roleAdmin' : 'roleEmployee')}</td>
-              <td><span class="tag ${u.active ? 'ok' : 'red'}">${t(u.active ? 'active' : 'blocked')}</span></td>
-              <td class="num">
+              <td class="m-title">${esc(u.name)} ${me ? `<span class="muted small">(${t('you')})</span>` : ''}${u.profile_done ? '' : `<div class="muted small">${t('profileNotFilled')}</div>`}</td>
+              <td data-label="${esc(t('clientPhone'))}">${u.phone ? `<a href="tel:${esc(telHref(u.phone))}">${esc(u.phone)}</a>` : '<span class="muted">—</span>'}</td>
+              <td data-label="${esc(t('login'))}">${esc(u.login)}</td>
+              <td data-label="${esc(t('position'))}">${t('pos_' + (u.position || 'worker'))}</td>
+              <td data-label="${esc(t('access'))}">${t(u.role === 'admin' || ['director', 'cfo'].includes(u.position) ? 'roleAdmin' : 'roleEmployee')}<div class="muted small">${t('secs_' + (u.role === 'admin' || ['director', 'cfo'].includes(u.position) ? 'full' : (u.position || 'worker')))}</div></td>
+              <td data-label="${esc(t('status'))}"><span class="tag ${u.active ? 'ok' : 'red'}">${t(u.active ? 'active' : 'blocked')}</span></td>
+              <td class="num m-actions">
                 <button data-act="edit">${t('edit')}</button>
                 ${me ? '' : `<button data-act="toggle">${t(u.active ? 'block' : 'unblock')}</button>
                 <button class="icon" data-act="delete" title="${t('delete')}" aria-label="${t('delete')}">✕</button>`}
@@ -1595,6 +2027,7 @@
     // Директору и финансовому директору по умолчанию предлагаем доступ администратора
     uForm.querySelector('#u-pos').addEventListener('change', (e) => {
       uForm.querySelector('#u-role').value = ['director', 'cfo'].includes(e.target.value) ? 'admin' : 'employee';
+      uForm.querySelector('#u-secs').textContent = t('secs_' + (['director', 'cfo'].includes(e.target.value) ? 'full' : e.target.value));
     });
     uForm.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -1610,7 +2043,11 @@
       const u = users.find((x) => x.id === Number(btn.closest('tr').dataset.id));
       try {
         if (btn.dataset.act === 'edit') {
-          const fields = [{ name: 'name', label: t('fullName'), value: u.name }];
+          const fields = [
+            { name: 'first_name', label: t('firstName'), value: u.first_name },
+            { name: 'last_name', label: t('lastName'), value: u.last_name },
+            { name: 'phone', label: t('clientPhone'), value: u.phone, type: 'tel' },
+          ];
           fields.push({ name: 'position', label: t('position'), value: u.position || 'worker', options: positionOptions() });
           if (u.id !== state.user.id) fields.push({ name: 'role', label: t('access'), value: u.role, options: roleOptions });
           fields.push({ name: 'password', label: `${t('newPassword')}`, type: 'password' });
@@ -1618,7 +2055,7 @@
           if (!r) return;
           if (!r.password) delete r.password;
           await api('PUT', `/api/users/${u.id}`, r);
-          if (u.id === state.user.id) { state.user.name = r.name || state.user.name; state.user.position = r.position || state.user.position; }
+          if (u.id === state.user.id) state.user = (await api('GET', '/api/me')).user;
         } else if (btn.dataset.act === 'toggle') {
           await api('PUT', `/api/users/${u.id}`, { active: !u.active });
         } else if (btn.dataset.act === 'delete') {
@@ -1632,19 +2069,36 @@
   }
 
   // ---------- Маршрутизация ----------
+  // Какой раздел нужен для страницы
+  const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^(project\/|projects$|new$)/.test(h) ? 'projects'
+    : h === 'callcenter' ? 'callcenter' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
+    // Первый вход: сначала профиль
+    if (!state.user.profile_done && h !== 'profile') { location.hash = '#/profile'; return; }
+    const sec = sectionOf(h);
+    if ((sec && !has(sec)) || (h === 'new' && !canProcessLeads()) || (!sec && h !== 'profile')) {
+      if (sec) toast(t('err_forbidden'), true);
+      if (location.hash !== homeHash()) { location.hash = homeHash(); return; }
+    }
     const pm = h.match(/^project\/(\d+)(?:\/(\w+))?$/);
     try {
+      const lm = h.match(/^lead\/(\d+)(?:\/(\w+))?$/), ls = h.match(/^leads(?:\/(\w+))?$/);
       if (pm) await viewProject(Number(pm[1]), pm[2]);
+      else if (lm) await viewLead(Number(lm[1]), lm[2]);
+      else if (ls) await viewLeads(ls[1]);
+      else if (h === 'callcenter') await viewCallCenter();
       else if (h === 'new') await viewNew();
       else if (h === 'materials') await viewMaterials();
       else if (h === 'pricelist') await viewPriceList();
       else if (h === 'admin') await viewAdmin();
-      else await viewProjects();
+      else if (h === 'profile') await viewProfile();
+      else if (has('projects')) await viewProjects();
+      else await viewProfile();
     } catch (err) {
-      if (err.code === 'not_found') { toast(t('err_not_found'), true); location.hash = '#/projects'; }
+      if (err.code === 'not_found') { toast(t('err_not_found'), true); location.hash = homeHash(); }
+      else if (err.code === 'forbidden') { toast(t('err_forbidden'), true); if (location.hash !== homeHash()) location.hash = homeHash(); }
       else fail(err);
     }
   }
@@ -1658,7 +2112,8 @@
       state.user = me.user;
       state.settings = me.settings;
       state.company = me.company || {};
-      if (!location.hash || location.hash === '#/') location.hash = '#/projects';
+      if (!state.user.profile_done) { if (location.hash === '#/profile') route(); else location.hash = '#/profile'; }
+      else if (!location.hash || location.hash === '#/') location.hash = homeHash();
       else route();
     } catch (err) {
       if (err.message !== 'unauthorized') renderLogin();
@@ -1666,5 +2121,7 @@
   }
 
   window.addEventListener('hashchange', route);
+  // Значок новых заявок обновляется раз в минуту, чтобы менеджер видел звонки без перезагрузки
+  setInterval(() => { if (state.user && !document.hidden) refreshBadge(); }, 60e3);
   boot();
 })();

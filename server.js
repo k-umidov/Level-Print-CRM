@@ -144,7 +144,72 @@ function getCompany() {
 const UPLOADS = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOADS, { recursive: true });
 
-const POSITIONS = ['director', 'cfo', 'supply', 'printer', 'sales', 'worker'];
+// Заявки (лиды): звонок клиента → call-центр → менеджер по продажам → проект или отказ.
+// lead_events — история заявки: кто, что и когда сделал.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS leads (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client_name TEXT NOT NULL DEFAULT '',
+    company TEXT NOT NULL DEFAULT '',
+    phone TEXT NOT NULL,
+    service TEXT NOT NULL DEFAULT '',
+    source TEXT NOT NULL DEFAULT 'call',
+    operator_note TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'new',
+    manager_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+    details TEXT NOT NULL DEFAULT '',
+    sizes TEXT NOT NULL DEFAULT '',
+    budget REAL,
+    next_call_at TEXT NOT NULL DEFAULT '',
+    lost_reason TEXT NOT NULL DEFAULT '',
+    lost_comment TEXT NOT NULL DEFAULT '',
+    project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
+    closed_at TEXT
+  );
+  CREATE TABLE IF NOT EXISTS lead_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS lead_events_lead ON lead_events(lead_id);
+`);
+// Калькуляция внутри заявки: своя маржа, НДС и позиции. При создании проекта переносится в проект.
+if (!hasColumn('leads', 'margin')) db.exec('ALTER TABLE leads ADD COLUMN margin REAL');
+if (!hasColumn('leads', 'vat_on')) db.exec('ALTER TABLE leads ADD COLUMN vat_on INTEGER NOT NULL DEFAULT 1');
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lead_items (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    material_id INTEGER REFERENCES materials(id) ON DELETE SET NULL,
+    price_id INTEGER REFERENCES price_list(id) ON DELETE SET NULL,
+    source TEXT NOT NULL DEFAULT 'manual',
+    name TEXT NOT NULL,
+    unit TEXT NOT NULL DEFAULT 'шт',
+    qty REAL NOT NULL DEFAULT 1,
+    price REAL NOT NULL DEFAULT 0
+  );
+`);
+if (!hasColumn('lead_items', 'margin')) db.exec('ALTER TABLE lead_items ADD COLUMN margin REAL');
+if (!hasColumn('projects', 'lead_id')) db.exec('ALTER TABLE projects ADD COLUMN lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL');
+
+// Профиль сотрудника: имя, фамилия, телефон. profile_done = 0 — при входе сначала откроется профиль.
+if (!hasColumn('users', 'first_name')) {
+  for (const col of ['first_name', 'last_name', 'phone']) db.exec(`ALTER TABLE users ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
+  db.exec('ALTER TABLE users ADD COLUMN profile_done INTEGER NOT NULL DEFAULT 0');
+  for (const u of db.prepare('SELECT id, name FROM users').all()) {
+    const [first, ...rest] = String(u.name).trim().split(/\s+/);
+    db.prepare('UPDATE users SET first_name = ?, last_name = ? WHERE id = ?').run(first || '', rest.join(' '), u.id);
+  }
+}
+const fullName = (first, last) => [first, last].filter(Boolean).join(' ');
+
+const POSITIONS = ['director', 'cfo', 'supply', 'printer', 'sales', 'callcenter', 'worker'];
 const positionOf = (v, fallback = 'worker') => (POSITIONS.includes(v) ? v : fallback);
 
 // ---------- Пароли и сессии ----------
@@ -179,10 +244,11 @@ function currentUser(req) {
   const token = parseCookies(req).lp_session;
   if (!token) return null;
   const row = db.prepare(`
-    SELECT u.id, u.name, u.login, u.role, u.position, u.active, s.expires_at
+    SELECT u.id, u.name, u.login, u.role, u.position, u.active, u.first_name, u.last_name, u.phone, u.profile_done, s.expires_at
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).get(token);
   if (!row || row.expires_at < Date.now() || !row.active) return null;
-  return { id: row.id, name: row.name, login: row.login, role: row.role, position: row.position, token };
+  const { expires_at, active, ...user } = row;
+  return { ...user, token };
 }
 // На хостинге сайт работает за веб-сервером (Apache/Passenger): адрес клиента и протокол приходят в заголовках.
 // Доверяем им, только если соединение пришло с этой же машины (то есть от прокси, а не напрямую из интернета).
@@ -231,9 +297,30 @@ function requireUser(req) {
   if (!u) throw new HttpError(401, 'unauthorized');
   return u;
 }
+// ---------- Доступ по должностям ----------
+// Полный доступ: администратор, директор, финансовый директор.
+// Менеджер по продажам — заявки и проекты; оператор call-центра — call-центр и заявки;
+// снабженец, печатник, работник — проекты, материалы и прайс-лист (как раньше).
+const FULL_POSITIONS = ['director', 'cfo'];
+const SECTIONS = {
+  sales: ['leads', 'projects'],
+  callcenter: ['callcenter', 'leads'],
+  supply: ['projects', 'materials', 'pricelist'],
+  printer: ['projects', 'materials', 'pricelist'],
+  worker: ['projects', 'materials', 'pricelist'],
+};
+const ALL_SECTIONS = ['callcenter', 'leads', 'projects', 'materials', 'pricelist', 'admin'];
+const isFull = (u) => u.role === 'admin' || FULL_POSITIONS.includes(u.position);
+const sectionsOf = (u) => (isFull(u) ? ALL_SECTIONS : SECTIONS[u.position] || []);
+const canSection = (u, sec) => sectionsOf(u).includes(sec);
+function requireSection(req, sec) {
+  const u = requireUser(req);
+  if (!canSection(u, sec)) throw new HttpError(403, 'forbidden');
+  return u;
+}
 function requireAdmin(req) {
   const u = requireUser(req);
-  if (u.role !== 'admin') throw new HttpError(403, 'forbidden');
+  if (!isFull(u)) throw new HttpError(403, 'forbidden');
   return u;
 }
 function getSettings() {
@@ -241,19 +328,22 @@ function getSettings() {
   const s = Object.fromEntries(rows.map((r) => [r.key, Number(r.value)]));
   return { margin: s.margin ?? 3, vat: s.vat ?? 12 };
 }
-function projectTotals(projectId, settings = getSettings()) {
-  const pr = db.prepare('SELECT margin, vat_on FROM projects WHERE id = ?').get(projectId) || {};
+// Итоги калькуляции проекта или заявки (table: projects | leads)
+function calcTotals(table, id, settings = getSettings()) {
+  const items = table === 'leads' ? 'lead_items' : 'project_items', key = table === 'leads' ? 'lead_id' : 'project_id';
+  const pr = db.prepare(`SELECT margin, vat_on FROM ${table} WHERE id = ?`).get(id) || {};
   const margin = pr.margin ?? settings.margin;
   const vatRate = pr.vat_on === 0 ? 0 : settings.vat;
   const { cost, marked, retail } = db.prepare(`SELECT
       COALESCE(SUM(CASE WHEN source != 'price' THEN qty * price END), 0) AS cost,
       COALESCE(SUM(CASE WHEN source != 'price' THEN qty * price * COALESCE(margin, ?) END), 0) AS marked,
       COALESCE(SUM(CASE WHEN source = 'price' THEN qty * price END), 0) AS retail
-    FROM project_items WHERE project_id = ?`).get(margin, projectId);
+    FROM ${items} WHERE ${key} = ?`).get(margin, id);
   const withMargin = marked + retail;
   const vat = withMargin * vatRate / 100;
   return { cost, retail, withMargin, vat, total: withMargin + vat };
 }
+const projectTotals = (id, settings) => calcTotals('projects', id, settings);
 function nextProjectNumber() {
   const rows = db.prepare('SELECT number FROM projects').all();
   const max = rows.reduce((m, r) => Math.max(m, parseInt(r.number, 10) || 0), 0);
@@ -288,11 +378,11 @@ route('GET', '/api/setup', () => ({ needed: db.prepare('SELECT COUNT(*) AS c FRO
 route('POST', '/api/setup', async (req, _p, res) => {
   if (db.prepare('SELECT COUNT(*) AS c FROM users').get().c > 0) throw new HttpError(403, 'setup_done');
   const b = await readBody(req);
-  const name = str(b.name), login = str(b.login, 50), password = String(b.password || '');
-  if (!name || !login) throw new HttpError(400, 'required');
+  const first = str(b.first_name, 80), last = str(b.last_name, 80), login = str(b.login, 50), password = String(b.password || '');
+  if (!first || !login) throw new HttpError(400, 'required');
   if (password.length < 6) throw new HttpError(400, 'short_password');
-  const { lastInsertRowid } = db.prepare("INSERT INTO users (name, login, pass_hash, role, position) VALUES (?, ?, ?, 'admin', 'director')")
-    .run(name, login, hashPassword(password));
+  const { lastInsertRowid } = db.prepare("INSERT INTO users (name, first_name, last_name, login, pass_hash, role, position) VALUES (?, ?, ?, ?, ?, 'admin', 'director')")
+    .run(fullName(first, last), first, last, login, hashPassword(password));
   const token = createSession(Number(lastInsertRowid));
   send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400, req) });
 });
@@ -316,9 +406,28 @@ route('POST', '/api/logout', (req, _p, res) => {
   if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
   send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0, req) });
 });
+const publicUser = (u) => ({ id: u.id, name: u.name, first_name: u.first_name, last_name: u.last_name, phone: u.phone, login: u.login,
+  role: u.role, position: u.position, profile_done: u.profile_done, full: isFull(u), sections: sectionsOf(u) });
 route('GET', '/api/me', (req) => {
   const u = requireUser(req);
-  return { user: { id: u.id, name: u.name, login: u.login, role: u.role, position: u.position }, settings: getSettings(), company: getCompany() };
+  return { user: publicUser(u), settings: getSettings(), company: getCompany() };
+});
+// Свой профиль: имя, фамилия, телефон и смена пароля. Должность и доступ меняет только администратор.
+route('PUT', '/api/profile', async (req) => {
+  const u = requireUser(req);
+  const b = await readBody(req);
+  const first = str(b.first_name, 80), last = str(b.last_name, 80), phone = str(b.phone, 40);
+  if (!first || !last || !phone) throw new HttpError(400, 'profile_required');
+  if (String(phone).replace(/\D/g, '').length < 7) throw new HttpError(400, 'bad_phone');
+  if (b.new_password) {
+    const row = db.prepare('SELECT pass_hash FROM users WHERE id = ?').get(u.id);
+    if (!checkPassword(String(b.current_password || ''), row.pass_hash)) throw new HttpError(400, 'bad_current_password');
+    if (String(b.new_password).length < 6) throw new HttpError(400, 'short_password');
+    db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPassword(String(b.new_password)), u.id);
+    db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(u.id, u.token);
+  }
+  db.prepare('UPDATE users SET first_name = ?, last_name = ?, name = ?, phone = ?, profile_done = 1 WHERE id = ?').run(first, last, fullName(first, last), phone, u.id);
+  return { user: publicUser(currentUser(req)) };
 });
 
 // Материалы: смотреть могут все, менять — только администратор
@@ -351,9 +460,9 @@ route('DELETE', '/api/materials/:id', (req, p) => {
 });
 
 // Проекты: все сотрудники видят и редактируют все проекты
-route('GET', '/api/projects/next-number', (req) => { requireUser(req); return { number: nextProjectNumber() }; });
+route('GET', '/api/projects/next-number', (req) => { requireSection(req, 'projects'); return { number: nextProjectNumber() }; });
 route('GET', '/api/projects', (req) => {
-  requireUser(req);
+  requireSection(req, 'projects');
   const settings = getSettings();
   const rows = db.prepare(`
     SELECT p.id, p.number, p.name, p.client_name, u.name AS author,
@@ -362,17 +471,10 @@ route('GET', '/api/projects', (req) => {
     ORDER BY p.id DESC`).all();
   return rows.map((r) => ({ ...r, total: projectTotals(r.id, settings).total }));
 });
-route('POST', '/api/projects', async (req) => {
-  const u = requireUser(req);
-  const b = await readBody(req);
-  const name = str(b.name), number = str(b.number, 30) || nextProjectNumber();
-  if (!name) throw new HttpError(400, 'required');
-  if (db.prepare('SELECT 1 FROM projects WHERE number = ?').get(number)) throw new HttpError(409, 'number_taken');
-  const { lastInsertRowid } = db.prepare('INSERT INTO projects (number, name, created_by, margin) VALUES (?, ?, ?, ?)').run(number, name, u.id, getSettings().margin);
-  return { id: Number(lastInsertRowid) };
-});
+// Проект создаётся только из одобренной заявки (статус «Ждёт оплаты»): POST /api/leads/:id/convert
+route('POST', '/api/projects', () => { throw new HttpError(403, 'project_from_lead_only'); });
 route('GET', '/api/projects/:id', (req, p) => {
-  requireUser(req);
+  requireSection(req, 'projects');
   const project = db.prepare(`SELECT p.*, u.name AS author FROM projects p LEFT JOIN users u ON u.id = p.created_by WHERE p.id = ?`).get(p.id);
   if (!project) throw new HttpError(404, 'not_found');
   project.items = db.prepare('SELECT * FROM project_items WHERE project_id = ? ORDER BY id').all(p.id);
@@ -381,7 +483,7 @@ route('GET', '/api/projects/:id', (req, p) => {
   return project;
 });
 route('PUT', '/api/projects/:id', async (req, p) => {
-  requireUser(req);
+  requireSection(req, 'projects');
   const b = await readBody(req);
   const cur = db.prepare('SELECT * FROM projects WHERE id = ?').get(p.id);
   if (!cur) throw new HttpError(404, 'not_found');
@@ -420,7 +522,7 @@ route('DELETE', '/api/projects/:id', (req, p) => {
 // Фото проекта: загрузка отдельным запросом с типом image/*, до 15 МБ
 const PHOTO_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/heic': '.heic', 'image/heif': '.heif' };
 route('POST', '/api/projects/:id/photos', async (req, p) => {
-  const u = requireUser(req);
+  const u = requireSection(req, 'projects');
   if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(p.id)) throw new HttpError(404, 'not_found');
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = PHOTO_TYPES[mime];
@@ -443,7 +545,7 @@ route('POST', '/api/projects/:id/photos', async (req, p) => {
   return { id: Number(lastInsertRowid) };
 });
 route('GET', '/api/photos/:id', (req, p, res) => {
-  requireUser(req);
+  requireSection(req, 'projects');
   const ph = db.prepare('SELECT * FROM project_photos WHERE id = ?').get(p.id);
   if (!ph) throw new HttpError(404, 'not_found');
   const full = path.join(UPLOADS, ph.file);
@@ -452,7 +554,7 @@ route('GET', '/api/photos/:id', (req, p, res) => {
   fs.createReadStream(full).pipe(res);
 });
 route('DELETE', '/api/photos/:id', (req, p) => {
-  requireUser(req);
+  requireSection(req, 'projects');
   const ph = db.prepare('SELECT * FROM project_photos WHERE id = ?').get(p.id);
   if (!ph) throw new HttpError(404, 'not_found');
   db.prepare('DELETE FROM project_photos WHERE id = ?').run(p.id);
@@ -461,11 +563,8 @@ route('DELETE', '/api/photos/:id', (req, p) => {
 });
 
 // Позиции калькуляции
-route('POST', '/api/projects/:id/items', async (req, p) => {
-  requireUser(req);
-  if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(p.id)) throw new HttpError(404, 'not_found');
-  const b = await readBody(req);
-  const qty = num(b.qty ?? 1);
+// Позиция из базы материалов, из прайс-листа или вручную — общая для проекта и заявки
+function itemFrom(b) {
   let item;
   if (b.material_id) {
     const m = db.prepare('SELECT * FROM materials WHERE id = ?').get(Number(b.material_id));
@@ -481,51 +580,287 @@ route('POST', '/api/projects/:id/items', async (req, p) => {
     if (!name) throw new HttpError(400, 'required');
     item = { source: 'manual', material_id: null, price_id: null, name, unit: str(b.unit, 20) || 'шт', price: num(b.price) };
   }
+  item.qty = num(b.qty ?? 1);
+  return item;
+}
+route('POST', '/api/projects/:id/items', async (req, p) => {
+  requireSection(req, 'projects');
+  if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(p.id)) throw new HttpError(404, 'not_found');
+  const item = itemFrom(await readBody(req));
   const { lastInsertRowid } = db.prepare('INSERT INTO project_items (project_id, material_id, price_id, source, name, unit, qty, price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(p.id, item.material_id, item.price_id, item.source, item.name, item.unit, qty, item.price);
+    .run(p.id, item.material_id, item.price_id, item.source, item.name, item.unit, item.qty, item.price);
   return { id: Number(lastInsertRowid) };
 });
+function itemMargin(b, current) {
+  if (!Object.prototype.hasOwnProperty.call(b, 'margin')) return current;
+  if (b.margin === null || b.margin === '') return null;
+  const m = num(b.margin);
+  if (m <= 0 || m > 100) throw new HttpError(400, 'bad_number');
+  return m;
+}
 route('PUT', '/api/items/:id', async (req, p) => {
-  requireUser(req);
+  requireSection(req, 'projects');
   const b = await readBody(req);
   const name = str(b.name);
   if (!name) throw new HttpError(400, 'required');
   const cur = db.prepare('SELECT margin FROM project_items WHERE id = ?').get(p.id);
   if (!cur) throw new HttpError(404, 'not_found');
-  let margin = cur.margin;
-  if (Object.prototype.hasOwnProperty.call(b, 'margin')) {
-    if (b.margin === null || b.margin === '') margin = null;
-    else { margin = num(b.margin); if (margin <= 0 || margin > 100) throw new HttpError(400, 'bad_number'); }
-  }
+  const margin = itemMargin(b, cur.margin);
   db.prepare('UPDATE project_items SET name = ?, unit = ?, qty = ?, price = ?, margin = ? WHERE id = ?')
     .run(name, str(b.unit, 20) || 'шт', num(b.qty), num(b.price), margin, p.id);
   return { ok: true };
 });
 route('POST', '/api/projects/:id/reset-margins', (req, p) => {
-  requireUser(req);
+  requireSection(req, 'projects');
   db.prepare('UPDATE project_items SET margin = NULL WHERE project_id = ?').run(p.id);
   return { ok: true };
 });
 route('DELETE', '/api/items/:id', (req, p) => {
-  requireUser(req);
+  requireSection(req, 'projects');
   db.prepare('DELETE FROM project_items WHERE id = ?').run(p.id);
+  return { ok: true };
+});
+
+// ---------- Заявки ----------
+// Статусы: new — новая (от call-центра), in_work — менеджер работает, agreed — клиент согласен, ждём оплату,
+// won — оплата получена, создан проект, lost — отказ (с причиной и обязательным комментарием).
+const LEAD_STATUSES = ['new', 'in_work', 'agreed', 'won', 'lost'];
+const LEAD_SOURCES = ['call', 'telegram', 'instagram', 'site', 'office', 'other'];
+const LOST_REASONS = ['expensive', 'competitor', 'timing', 'not_actual', 'no_answer', 'other'];
+// Обрабатывать заявки могут менеджеры по продажам и администраторы
+const canProcessLeads = (u) => isFull(u) || u.position === 'sales';
+const phoneKey = (v) => String(v || '').replace(/\D/g, '').slice(-9);
+const leadEvent = (leadId, userId, kind, text = '') => {
+  db.prepare('INSERT INTO lead_events (lead_id, user_id, kind, text) VALUES (?, ?, ?, ?)').run(leadId, userId, kind, String(text).slice(0, 2000));
+  db.prepare("UPDATE leads SET updated_at = datetime('now') WHERE id = ?").run(leadId);
+};
+const getLead = (id) => {
+  const lead = db.prepare('SELECT * FROM leads WHERE id = ?').get(id);
+  if (!lead) throw new HttpError(404, 'not_found');
+  return lead;
+};
+function managerIdFrom(v) {
+  if (v === undefined || v === null || v === '' || Number(v) === 0) return null;
+  const m = db.prepare('SELECT id FROM users WHERE id = ? AND active = 1').get(Number(v));
+  if (!m) throw new HttpError(400, 'bad_manager');
+  return m.id;
+}
+const LEAD_LIST_SQL = `
+  SELECT l.*, m.name AS manager_name, c.name AS creator_name, p.number AS project_number
+  FROM leads l
+  LEFT JOIN users m ON m.id = l.manager_id
+  LEFT JOIN users c ON c.id = l.created_by
+  LEFT JOIN projects p ON p.id = l.project_id`;
+
+route('GET', '/api/leads', (req) => {
+  requireSection(req, 'leads');
+  const settings = getSettings();
+  return db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all().map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total }));
+});
+// Число новых заявок для значка в меню: свои и ещё не назначенные
+route('GET', '/api/leads/counts', (req) => {
+  const u = requireUser(req);
+  const n = canProcessLeads(u)
+    ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE status = 'new' AND (manager_id IS NULL OR manager_id = ?)").get(u.id).c
+    : 0;
+  return { new: n };
+});
+// Менеджеры, которым call-центр может передать заявку
+route('GET', '/api/leads/managers', (req) => {
+  requireSection(req, 'leads');
+  return db.prepare("SELECT id, name, position FROM users WHERE active = 1 AND (position IN ('sales', 'director', 'cfo') OR role = 'admin') ORDER BY position != 'sales', name").all();
+});
+// Проверка дублей: этот номер уже звонил? Ищем по последним 9 цифрам в заявках и проектах
+route('GET', '/api/leads/check-phone', (req) => {
+  const u = requireSection(req, 'leads');
+  const key = phoneKey(new URL(req.url, 'http://x').searchParams.get('phone'));
+  if (key.length < 7) return { leads: [], projects: [] };
+  const leads = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all().filter((l) => phoneKey(l.phone) === key)
+    .map((l) => ({ id: l.id, status: l.status, client_name: l.client_name, company: l.company, service: l.service, manager_name: l.manager_name, created_at: l.created_at }));
+  const projects = !canSection(u, 'projects') ? [] : db.prepare('SELECT id, number, name, client_name, client_phone FROM projects ORDER BY id DESC').all()
+    .filter((p) => phoneKey(p.client_phone) === key).map(({ client_phone, ...p }) => p);
+  return { leads, projects };
+});
+route('POST', '/api/leads', async (req) => {
+  const u = requireSection(req, 'leads');
+  const b = await readBody(req);
+  const lead = {
+    client_name: str(b.client_name), company: str(b.company), phone: str(b.phone, 40), service: str(b.service, 200),
+    source: LEAD_SOURCES.includes(b.source) ? b.source : 'call', operator_note: str(b.operator_note, 3000),
+    manager_id: managerIdFrom(b.manager_id),
+  };
+  if (!lead.phone || phoneKey(lead.phone).length < 7) throw new HttpError(400, 'bad_phone');
+  if ((!lead.client_name && !lead.company) || !lead.service) throw new HttpError(400, 'required');
+  const { lastInsertRowid } = db.prepare(`INSERT INTO leads (client_name, company, phone, service, source, operator_note, manager_id, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(lead.client_name, lead.company, lead.phone, lead.service, lead.source, lead.operator_note, lead.manager_id, u.id);
+  const id = Number(lastInsertRowid);
+  leadEvent(id, u.id, 'created', lead.operator_note);
+  return { id };
+});
+route('GET', '/api/leads/:id', (req, p) => {
+  requireSection(req, 'leads');
+  const lead = db.prepare(`${LEAD_LIST_SQL} WHERE l.id = ?`).get(p.id);
+  if (!lead) throw new HttpError(404, 'not_found');
+  lead.items = db.prepare('SELECT * FROM lead_items WHERE lead_id = ? ORDER BY id').all(p.id);
+  if (lead.margin == null) lead.margin = getSettings().margin;
+  lead.total = calcTotals('leads', lead.id).total;
+  lead.events = db.prepare(`SELECT e.*, u.name AS user_name FROM lead_events e LEFT JOIN users u ON u.id = e.user_id
+    WHERE e.lead_id = ? ORDER BY e.id DESC`).all(p.id);
+  return lead;
+});
+route('PUT', '/api/leads/:id', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  const cur = getLead(p.id);
+  // Оператор может поправить свою заявку, пока менеджер её не взял
+  const isOwnNew = cur.created_by === u.id && cur.status === 'new';
+  if (!canProcessLeads(u) && !isOwnNew) throw new HttpError(403, 'forbidden');
+  const b = await readBody(req);
+  const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
+  const next = { ...cur };
+  for (const k of ['client_name', 'company']) if (has(k)) next[k] = str(b[k]);
+  if (has('phone')) next.phone = str(b.phone, 40);
+  if (has('service')) next.service = str(b.service, 200);
+  if (has('source')) next.source = LEAD_SOURCES.includes(b.source) ? b.source : cur.source;
+  if (has('operator_note')) next.operator_note = str(b.operator_note, 3000);
+  if (canProcessLeads(u)) {
+    if (has('details')) next.details = str(b.details, 5000);
+    if (has('sizes')) next.sizes = str(b.sizes, 300);
+    if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
+    if (has('next_call_at')) next.next_call_at = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(b.next_call_at)) ? String(b.next_call_at) : '';
+    if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id);
+    if (has('margin')) { next.margin = num(b.margin); if (next.margin <= 0 || next.margin > 100) throw new HttpError(400, 'bad_number'); }
+    if (has('vat_on')) next.vat_on = b.vat_on ? 1 : 0;
+  } else if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id);
+  if (phoneKey(next.phone).length < 7) throw new HttpError(400, 'bad_phone');
+  if ((!next.client_name && !next.company) || !next.service) throw new HttpError(400, 'required');
+  db.prepare(`UPDATE leads SET client_name = ?, company = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
+    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ? WHERE id = ?`).run(next.client_name, next.company, next.phone, next.service, next.source,
+    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, p.id);
+  if (next.manager_id !== cur.manager_id) {
+    const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
+    leadEvent(p.id, u.id, 'assigned', m ? m.name : '');
+  } else if (['client_name', 'company', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at'].some((k) => next[k] !== cur[k])) {
+    leadEvent(p.id, u.id, 'edited');
+  }
+  return { ok: true };
+});
+// Смена статуса. В «Принят» заявка переходит только через создание проекта (POST /convert).
+route('POST', '/api/leads/:id/status', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const cur = getLead(p.id);
+  const b = await readBody(req);
+  const status = String(b.status || '');
+  if (!['new', 'in_work', 'agreed', 'lost'].includes(status)) throw new HttpError(400, 'bad_status');
+  if (cur.status === 'won') throw new HttpError(409, 'lead_closed');
+  if (status === 'lost') {
+    const reason = LOST_REASONS.includes(b.lost_reason) ? b.lost_reason : '';
+    const comment = str(b.lost_comment, 2000);
+    if (!reason || comment.length < 3) throw new HttpError(400, 'lost_comment_required');
+    db.prepare("UPDATE leads SET status = 'lost', lost_reason = ?, lost_comment = ?, closed_at = datetime('now') WHERE id = ?").run(reason, comment, p.id);
+    leadEvent(p.id, u.id, 'lost', `${reason}|${comment}`);
+    return { ok: true };
+  }
+  // Взял в работу и менеджер не назначен — заявка становится его
+  const manager = cur.manager_id ?? (status !== 'new' ? u.id : null);
+  db.prepare("UPDATE leads SET status = ?, manager_id = ?, lost_reason = '', lost_comment = '', closed_at = NULL WHERE id = ?").run(status, manager, p.id);
+  leadEvent(p.id, u.id, 'status', status);
+  return { ok: true };
+});
+route('POST', '/api/leads/:id/comment', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  getLead(p.id);
+  const text = str((await readBody(req)).text, 2000);
+  if (!text) throw new HttpError(400, 'required');
+  leadEvent(p.id, u.id, 'comment', text);
+  return { ok: true };
+});
+// Оплата получена: создаём проект с данными клиента и закрываем заявку
+route('POST', '/api/leads/:id/convert', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const lead = getLead(p.id);
+  if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  // Только одобренная заявка: клиент согласен и готов заказывать
+  if (lead.status !== 'agreed') throw new HttpError(409, 'lead_not_agreed');
+  const b = await readBody(req);
+  const name = str(b.name) || lead.service || lead.company || lead.client_name;
+  const number = nextProjectNumber();
+  const client = lead.company && lead.client_name ? `${lead.company} (${lead.client_name})` : (lead.company || lead.client_name);
+  const notes = [lead.details, lead.sizes && `Размеры: ${lead.sizes}`].filter(Boolean).join('\n');
+  const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, vat_on, client_name, client_phone, notes, lead_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(number, name, u.id, lead.margin ?? getSettings().margin, lead.vat_on, client, lead.phone, notes.slice(0, 5000), lead.id);
+  const projectId = Number(lastInsertRowid);
+  // Калькуляция заявки переносится в проект
+  db.prepare(`INSERT INTO project_items (project_id, material_id, price_id, source, name, unit, qty, price, margin)
+    SELECT ?, material_id, price_id, source, name, unit, qty, price, margin FROM lead_items WHERE lead_id = ? ORDER BY id`).run(projectId, lead.id);
+  db.prepare("UPDATE leads SET status = 'won', project_id = ?, manager_id = COALESCE(manager_id, ?), closed_at = datetime('now') WHERE id = ?").run(projectId, u.id, lead.id);
+  leadEvent(lead.id, u.id, 'won', number);
+  return { project_id: projectId, number };
+});
+// Калькуляция заявки: менять может менеджер, пока заявка не закрыта
+function editableLead(req, leadId) {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const lead = getLead(leadId);
+  if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  return lead;
+}
+const leadOfItem = (id) => {
+  const it = db.prepare('SELECT lead_id FROM lead_items WHERE id = ?').get(id);
+  if (!it) throw new HttpError(404, 'not_found');
+  return it.lead_id;
+};
+route('POST', '/api/leads/:id/items', async (req, p) => {
+  editableLead(req, p.id);
+  const item = itemFrom(await readBody(req));
+  const { lastInsertRowid } = db.prepare('INSERT INTO lead_items (lead_id, material_id, price_id, source, name, unit, qty, price) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(p.id, item.material_id, item.price_id, item.source, item.name, item.unit, item.qty, item.price);
+  return { id: Number(lastInsertRowid) };
+});
+route('PUT', '/api/lead-items/:id', async (req, p) => {
+  editableLead(req, leadOfItem(p.id));
+  const b = await readBody(req);
+  const name = str(b.name);
+  if (!name) throw new HttpError(400, 'required');
+  const cur = db.prepare('SELECT margin FROM lead_items WHERE id = ?').get(p.id);
+  db.prepare('UPDATE lead_items SET name = ?, unit = ?, qty = ?, price = ?, margin = ? WHERE id = ?')
+    .run(name, str(b.unit, 20) || 'шт', num(b.qty), num(b.price), itemMargin(b, cur.margin), p.id);
+  return { ok: true };
+});
+route('POST', '/api/leads/:id/reset-margins', (req, p) => {
+  editableLead(req, p.id);
+  db.prepare('UPDATE lead_items SET margin = NULL WHERE lead_id = ?').run(p.id);
+  return { ok: true };
+});
+route('DELETE', '/api/lead-items/:id', (req, p) => {
+  editableLead(req, leadOfItem(p.id));
+  db.prepare('DELETE FROM lead_items WHERE id = ?').run(p.id);
+  return { ok: true };
+});
+route('DELETE', '/api/leads/:id', (req, p) => {
+  requireAdmin(req);
+  db.prepare('DELETE FROM leads WHERE id = ?').run(p.id);
   return { ok: true };
 });
 
 // Админ-панель: сотрудники и настройки
 route('GET', '/api/users', (req) => {
   requireAdmin(req);
-  return db.prepare('SELECT id, name, login, role, position, active FROM users ORDER BY id').all();
+  return db.prepare('SELECT id, name, first_name, last_name, phone, login, role, position, active, profile_done FROM users ORDER BY id').all();
 });
 route('POST', '/api/users', async (req) => {
   requireAdmin(req);
   const b = await readBody(req);
-  const name = str(b.name), login = str(b.login, 50), password = String(b.password || '');
-  if (!name || !login) throw new HttpError(400, 'required');
+  const first = str(b.first_name, 80), last = str(b.last_name, 80), phone = str(b.phone, 40), login = str(b.login, 50), password = String(b.password || '');
+  if (!first || !login) throw new HttpError(400, 'required');
   if (password.length < 6) throw new HttpError(400, 'short_password');
   if (db.prepare('SELECT 1 FROM users WHERE login = ?').get(login)) throw new HttpError(409, 'login_taken');
-  const role = b.role === 'admin' ? 'admin' : 'employee';
-  const { lastInsertRowid } = db.prepare('INSERT INTO users (name, login, pass_hash, role, position) VALUES (?, ?, ?, ?, ?)').run(name, login, hashPassword(password), role, positionOf(b.position));
+  const position = positionOf(b.position);
+  // Директор и финансовый директор всегда с полным доступом
+  const role = b.role === 'admin' || FULL_POSITIONS.includes(position) ? 'admin' : 'employee';
+  const { lastInsertRowid } = db.prepare('INSERT INTO users (name, first_name, last_name, phone, login, pass_hash, role, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(fullName(first, last), first, last, phone, login, hashPassword(password), role, position);
   return { id: Number(lastInsertRowid) };
 });
 route('PUT', '/api/users/:id', async (req, p) => {
@@ -533,13 +868,18 @@ route('PUT', '/api/users/:id', async (req, p) => {
   const b = await readBody(req);
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(p.id);
   if (!user) throw new HttpError(404, 'not_found');
-  const name = str(b.name) || user.name;
-  const role = b.role === 'admin' ? 'admin' : b.role === 'employee' ? 'employee' : user.role;
+  const first = b.first_name !== undefined ? str(b.first_name, 80) || user.first_name : user.first_name;
+  const last = b.last_name !== undefined ? str(b.last_name, 80) : user.last_name;
+  const phone = b.phone !== undefined ? str(b.phone, 40) : user.phone;
+  const name = fullName(first, last) || user.name;
   const position = positionOf(b.position, user.position);
+  let role = b.role === 'admin' ? 'admin' : b.role === 'employee' ? 'employee' : user.role;
+  if (FULL_POSITIONS.includes(position)) role = 'admin';
   const active = b.active === undefined ? user.active : (b.active ? 1 : 0);
   // Нельзя отнять права или заблокировать самого себя — иначе можно остаться без администратора
-  if (user.id === me.id && (role !== 'admin' || !active)) throw new HttpError(400, 'self_lock');
-  db.prepare('UPDATE users SET name = ?, role = ?, position = ?, active = ? WHERE id = ?').run(name, role, position, active, p.id);
+  if (user.id === me.id && (!isFull({ role, position }) || !active)) throw new HttpError(400, 'self_lock');
+  db.prepare('UPDATE users SET name = ?, first_name = ?, last_name = ?, phone = ?, role = ?, position = ?, active = ? WHERE id = ?')
+    .run(name, first, last, phone, role, position, active, p.id);
   if (b.password) {
     if (String(b.password).length < 6) throw new HttpError(400, 'short_password');
     db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPassword(String(b.password)), p.id);
