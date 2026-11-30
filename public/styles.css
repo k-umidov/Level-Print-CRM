@@ -701,3 +701,17 @@ a.user:hover { background: var(--brand-2); }
   .period-dates label { flex: 1 1 0; }
   .period-dates input[type="date"] { flex: 1; min-width: 0; }
 }
+
+/* Фото профиля */
+.avatar { overflow: hidden; }
+.avatar img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.avatar-edit { display: flex; flex-direction: column; align-items: center; gap: 6px; }
+.avatar-lg { width: 88px; height: 88px; font-size: 28px; }
+.avatar-actions { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.avatar-pick { cursor: pointer; }
+.sidebar .user { display: flex; align-items: center; gap: 10px; }
+.sidebar .user .user-text { display: flex; flex-direction: column; min-width: 0; }
+.avatar-sm { width: 34px; height: 34px; min-width: 34px; font-size: 13px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--red); color: #fff; font-weight: 600; }
+/* КП: неизменяемые поля */
+.static.fixed { padding: 9px 12px; border: 1px dashed var(--line); border-radius: 8px; background: var(--bg); color: var(--text-2); min-height: 40px; }
+.user-cell { display: inline-flex; align-items: center; gap: 10px; }

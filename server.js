@@ -207,9 +207,10 @@ if (!hasColumn('users', 'first_name')) {
     db.prepare('UPDATE users SET first_name = ?, last_name = ? WHERE id = ?').run(first || '', rest.join(' '), u.id);
   }
 }
+if (!hasColumn('users', 'avatar')) db.exec("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
 const fullName = (first, last) => [first, last].filter(Boolean).join(' ');
 
-const POSITIONS = ['director', 'cfo', 'supply', 'printer', 'sales', 'callcenter', 'worker'];
+const POSITIONS = ['director', 'cfo', 'administrator', 'supply', 'printer', 'sales', 'callcenter', 'worker'];
 const positionOf = (v, fallback = 'worker') => (POSITIONS.includes(v) ? v : fallback);
 
 // ---------- Пароли и сессии ----------
@@ -244,7 +245,7 @@ function currentUser(req) {
   const token = parseCookies(req).lp_session;
   if (!token) return null;
   const row = db.prepare(`
-    SELECT u.id, u.name, u.login, u.role, u.position, u.active, u.first_name, u.last_name, u.phone, u.profile_done, s.expires_at
+    SELECT u.id, u.name, u.login, u.role, u.position, u.active, u.first_name, u.last_name, u.phone, u.profile_done, u.avatar, s.expires_at
     FROM sessions s JOIN users u ON u.id = s.user_id WHERE s.token = ?`).get(token);
   if (!row || row.expires_at < Date.now() || !row.active) return null;
   const { expires_at, active, ...user } = row;
@@ -301,7 +302,10 @@ function requireUser(req) {
 // Полный доступ: администратор, директор, финансовый директор.
 // Менеджер по продажам — заявки и проекты; оператор call-центра — call-центр и заявки;
 // снабженец, печатник, работник — проекты, материалы и прайс-лист (как раньше).
-const FULL_POSITIONS = ['director', 'cfo'];
+// Полный доступ (все разделы, удаление заявок и проектов, админ-панель) — только у этих должностей
+const FULL_POSITIONS = ['director', 'cfo', 'administrator'];
+// Права определяются должностью: приводим поле role в соответствие (старые записи)
+db.prepare(`UPDATE users SET role = CASE WHEN position IN (${FULL_POSITIONS.map(() => '?').join(', ')}) THEN 'admin' ELSE 'employee' END`).run(...FULL_POSITIONS);
 const SECTIONS = {
   sales: ['leads', 'projects'],
   callcenter: ['callcenter', 'leads'],
@@ -310,7 +314,7 @@ const SECTIONS = {
   worker: ['projects', 'materials', 'pricelist'],
 };
 const ALL_SECTIONS = ['callcenter', 'leads', 'projects', 'materials', 'pricelist', 'admin'];
-const isFull = (u) => u.role === 'admin' || FULL_POSITIONS.includes(u.position);
+const isFull = (u) => FULL_POSITIONS.includes(u.position);
 const sectionsOf = (u) => (isFull(u) ? ALL_SECTIONS : SECTIONS[u.position] || []);
 const canSection = (u, sec) => sectionsOf(u).includes(sec);
 function requireSection(req, sec) {
@@ -407,7 +411,7 @@ route('POST', '/api/logout', (req, _p, res) => {
   send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0, req) });
 });
 const publicUser = (u) => ({ id: u.id, name: u.name, first_name: u.first_name, last_name: u.last_name, phone: u.phone, login: u.login,
-  role: u.role, position: u.position, profile_done: u.profile_done, full: isFull(u), sections: sectionsOf(u) });
+  role: u.role, position: u.position, profile_done: u.profile_done, full: isFull(u), sections: sectionsOf(u), avatar: u.avatar || '' });
 route('GET', '/api/me', (req) => {
   const u = requireUser(req);
   return { user: publicUser(u), settings: getSettings(), company: getCompany() };
@@ -543,6 +547,42 @@ route('POST', '/api/projects/:id/photos', async (req, p) => {
   const { lastInsertRowid } = db.prepare('INSERT INTO project_photos (project_id, file, mime, original_name, uploaded_by, purpose) VALUES (?, ?, ?, ?, ?, ?)')
     .run(p.id, fileName, mime, original.slice(0, 200), u.id, purpose);
   return { id: Number(lastInsertRowid) };
+});
+// Фото профиля: загрузить / показать / удалить
+const removeAvatarFile = (file) => { if (file) fs.rmSync(path.join(UPLOADS, path.basename(file)), { force: true }); };
+route('POST', '/api/profile/avatar', async (req) => {
+  const u = requireUser(req);
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const ext = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' }[mime];
+  if (!ext) throw new HttpError(415, 'bad_image');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 3 * 1024 * 1024) throw new HttpError(413, 'too_large');
+    chunks.push(chunk);
+  }
+  if (!size) throw new HttpError(400, 'bad_image');
+  const file = `u${u.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOADS, file), Buffer.concat(chunks));
+  removeAvatarFile(db.prepare('SELECT avatar FROM users WHERE id = ?').get(u.id).avatar);
+  db.prepare('UPDATE users SET avatar = ? WHERE id = ?').run(file, u.id);
+  return { user: publicUser(currentUser(req)) };
+});
+route('DELETE', '/api/profile/avatar', (req) => {
+  const u = requireUser(req);
+  removeAvatarFile(db.prepare('SELECT avatar FROM users WHERE id = ?').get(u.id).avatar);
+  db.prepare("UPDATE users SET avatar = '' WHERE id = ?").run(u.id);
+  return { user: publicUser(currentUser(req)) };
+});
+route('GET', '/api/users/:id/avatar', (req, p, res) => {
+  requireUser(req);
+  const row = db.prepare('SELECT avatar FROM users WHERE id = ?').get(p.id);
+  const full = row && row.avatar && path.join(UPLOADS, path.basename(row.avatar));
+  if (!full || !fs.existsSync(full)) throw new HttpError(404, 'not_found');
+  const type = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' }[path.extname(full)] || 'application/octet-stream';
+  res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+  fs.createReadStream(full).pipe(res);
 });
 route('GET', '/api/photos/:id', (req, p, res) => {
   requireSection(req, 'projects');
@@ -849,7 +889,7 @@ route('DELETE', '/api/leads/:id', (req, p) => {
 // Админ-панель: сотрудники и настройки
 route('GET', '/api/users', (req) => {
   requireAdmin(req);
-  return db.prepare('SELECT id, name, first_name, last_name, phone, login, role, position, active, profile_done FROM users ORDER BY id').all();
+  return db.prepare('SELECT id, name, first_name, last_name, phone, login, role, position, active, profile_done, avatar FROM users ORDER BY id').all();
 });
 route('POST', '/api/users', async (req) => {
   requireAdmin(req);
@@ -859,8 +899,8 @@ route('POST', '/api/users', async (req) => {
   if (password.length < 6) throw new HttpError(400, 'short_password');
   if (db.prepare('SELECT 1 FROM users WHERE login = ?').get(login)) throw new HttpError(409, 'login_taken');
   const position = positionOf(b.position);
-  // Директор и финансовый директор всегда с полным доступом
-  const role = b.role === 'admin' || FULL_POSITIONS.includes(position) ? 'admin' : 'employee';
+  // Полный доступ — только у директора, финансового директора и администратора
+  const role = FULL_POSITIONS.includes(position) ? 'admin' : 'employee';
   const { lastInsertRowid } = db.prepare('INSERT INTO users (name, first_name, last_name, phone, login, pass_hash, role, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(fullName(first, last), first, last, phone, login, hashPassword(password), role, position);
   return { id: Number(lastInsertRowid) };
@@ -875,8 +915,7 @@ route('PUT', '/api/users/:id', async (req, p) => {
   const phone = b.phone !== undefined ? str(b.phone, 40) : user.phone;
   const name = fullName(first, last) || user.name;
   const position = positionOf(b.position, user.position);
-  let role = b.role === 'admin' ? 'admin' : b.role === 'employee' ? 'employee' : user.role;
-  if (FULL_POSITIONS.includes(position)) role = 'admin';
+  const role = FULL_POSITIONS.includes(position) ? 'admin' : 'employee';
   const active = b.active === undefined ? user.active : (b.active ? 1 : 0);
   // Нельзя отнять права или заблокировать самого себя — иначе можно остаться без администратора
   if (user.id === me.id && (!isFull({ role, position }) || !active)) throw new HttpError(400, 'self_lock');
@@ -893,6 +932,7 @@ route('PUT', '/api/users/:id', async (req, p) => {
 route('DELETE', '/api/users/:id', (req, p) => {
   const me = requireAdmin(req);
   if (Number(p.id) === me.id) throw new HttpError(400, 'self_lock');
+  removeAvatarFile(db.prepare('SELECT avatar FROM users WHERE id = ?').get(p.id)?.avatar);
   db.prepare('DELETE FROM users WHERE id = ?').run(p.id);
   return { ok: true };
 });
@@ -993,7 +1033,7 @@ const server = http.createServer(async (req, res) => {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (!pathname.startsWith('/api/')) return serveStatic(req, res);
   // Запросы, меняющие данные, принимаем только как JSON — это защищает от подделки форм с чужих сайтов
-  const isPhotoUpload = req.method === 'POST' && /^\/api\/projects\/\d+\/photos$/.test(pathname);
+  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/photos$/.test(pathname) || pathname === '/api/profile/avatar');
   if (req.method !== 'GET' && !isPhotoUpload && !(req.headers['content-type'] || '').includes('application/json')) {
     return send(res, 415, { error: 'json_only' });
   }

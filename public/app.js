@@ -31,7 +31,12 @@
   const unitSelect = (attrs, current, short = false) => `<select ${attrs}>${unitOptions(current).map((o) => `<option value="${esc(o.value)}" ${o.value === current ? 'selected' : ''}>${esc(short ? o.value : o.label)}</option>`).join('')}</select>`;
 
   // Должности сотрудников
-  const POSITIONS = ['director', 'cfo', 'supply', 'printer', 'sales', 'callcenter', 'worker'];
+  const POSITIONS = ['director', 'cfo', 'administrator', 'supply', 'printer', 'sales', 'callcenter', 'worker'];
+  const FULL_POSITIONS = ['director', 'cfo', 'administrator'];
+  const initials = (u) => [(u.first_name || u.name || '?')[0], (u.last_name || '')[0]].filter(Boolean).join('').toUpperCase();
+  const avatarHtml = (u, cls = 'avatar') => (u.avatar
+    ? `<span class="${cls}"><img src="/api/users/${u.id}/avatar?v=${encodeURIComponent(u.avatar)}" alt=""></span>`
+    : `<span class="${cls}" aria-hidden="true">${esc(initials(u))}</span>`);
   const positionOptions = () => POSITIONS.map((p) => ({ value: p, label: t('pos_' + p) }));
 
   // Тема оформления
@@ -187,7 +192,7 @@
             ${link('profile', 'profile', 'user', 'navProfile')}
           </nav>
           <div class="bottom">
-            <a class="user" href="#/profile">${esc(state.user.name)}<div class="muted">${t('pos_' + (state.user.position || 'worker'))}</div></a>
+            <a class="user" href="#/profile">${avatarHtml(state.user, 'avatar avatar-sm')}<span class="user-text">${esc(state.user.name)}<span class="muted">${t('pos_' + (state.user.position || 'worker'))}</span></span></a>
             <div class="prefs">${langSwitch()}${themeButton()}</div>
             <div><button class="link" id="logout">${t('logout')}</button></div>
           </div>
@@ -839,7 +844,12 @@
       captions: ['Макет с размерами', 'Визуализация'],
     };
   }
-  const TEXT_KEYS = ['city', 'title', 'intro', 'bullets', 'conditions', 'payText', 'closing', 'signerTitle'];
+  const TEXT_KEYS = ['city', 'title', 'intro', 'bullets', 'conditions', 'closing'];
+  // Неизменяемая часть КП: текст об оплате, должность и Ф.И.О. директора (меняются только в реквизитах компании)
+  const fixedOffer = (lang) => {
+    const L = lang === 'uz' ? 'uz' : 'ru', d = offerTexts({ name: '' }, L);
+    return { payText: d.payText, signerTitle: d.signerTitle, signerName: state.company.director || '' };
+  };
 
   // Строки стоимости из калькуляции: цена для клиента (с маржой строки; прайс — как есть)
   function offerRowsFromCalc(project) {
@@ -877,7 +887,7 @@
   // Документ КП (то, что видит клиент и что печатается)
   function offerSheetHtml(o) {
     const L = o.lang === 'uz' ? 'uz' : 'ru', d = (k, v) => docT(L, k, v);
-    const c = companyFor(L);
+    const c = companyFor(L), fx = fixedOffer(L);
     const tot = offerTotals(o);
     const v = fmt(state.settings.vat);
     const req = [
@@ -928,7 +938,7 @@
         ${o.showPay ? `
         <section class="of-paysec">
           <h2 class="of-h2">${d('pay')}</h2>
-          ${o.payText ? `<p class="of-intro">${esc(o.payText)}</p>` : ''}
+          <p class="of-intro">${esc(fx.payText)}</p>
           <div class="of-pay-grid">
             <div class="of-bank">
               <div class="of-pay-sub">${d('bankTitle')}</div>
@@ -948,7 +958,7 @@
         </section>` : ''}
         <div class="of-sign">
           <div>${esc(o.closing)}</div>
-          <div class="of-sign-row"><span>${esc([o.signerTitle, c.name].filter(Boolean).join(' '))}</span><span>_______________ / ${esc(o.signerName)} /&nbsp;&nbsp;${d('stamp')}</span></div>
+          <div class="of-sign-row"><span>${esc([fx.signerTitle, c.name].filter(Boolean).join(' '))}</span><span>_______________ / ${esc(fx.signerName)} /&nbsp;&nbsp;${d('stamp')}</span></div>
           ${o.executor || o.executorPhone ? `<div class="of-exec">${o.executor ? `<div>${d('executor')}: ${esc(o.executor)}</div>` : ''}${o.executorPhone ? `<div>${d('phone')}: ${esc(o.executorPhone)}</div>` : ''}</div>` : ''}
         </div>
       </article>`;
@@ -1176,12 +1186,15 @@
         ${section(t('ofSecTerms'), `<div class="form-grid">${area_('conditions', t('ofConditions'), 4, t('ofOnePerLine'))}</div>`)}
         ${section(t('ofSecPay'), `
           <label class="check" style="margin:0 0 12px"><input type="checkbox" id="of-showpay" ${o.showPay ? 'checked' : ''}> ${t('ofShowPay')}</label>
-          <div class="form-grid">${area_('payText', t('ofPayText'), 2)}</div>
+          <div class="form-grid"><div class="wide"><span class="label">${t('ofPayText')}</span><div class="static fixed">${esc(fixedOffer(L).payText)}</div></div></div>
           <div class="of-pay of-pay-edit">
             <figure><img src="/payments/qr-click.png" alt="Click QR"><figcaption><img class="pay-logo" src="/payments/logo-click.png" alt="Click"></figcaption></figure>
             <figure><img src="/payments/qr-payme.png" alt="Payme QR"><figcaption><img class="pay-logo" src="/payments/logo-payme.png" alt="Payme"></figcaption></figure>
           </div>`, t('ofPayHint'))}
-        ${section(t('ofSecSign'), `<div class="form-grid">${field('closing', t('ofClosing'))}${field('signerTitle', t('ofSignerTitle'))}${field('signerName', t('ofSignerName'))}${field('executor', t('ofExecutor'))}${field('executorPhone', t('ofExecutorPhone'))}</div>`)}`;
+        ${section(t('ofSecSign'), `<div class="form-grid">${field('closing', t('ofClosing'))}
+          <div><span class="label">${t('ofSignerTitle')}</span><div class="static fixed">${esc(fixedOffer(L).signerTitle)}</div></div>
+          <div><span class="label">${t('ofSignerName')}</span><div class="static fixed">${esc(fixedOffer(L).signerName) || '—'}</div></div>
+          ${field('executor', t('ofExecutor'))}${field('executorPhone', t('ofExecutorPhone'))}</div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
 
       // Текстовые поля
       area.querySelectorAll('[data-k]').forEach((el) => el.addEventListener('input', () => { o[el.dataset.k] = el.value; saveSoon(); }));
@@ -1941,7 +1954,12 @@
       <div class="page-head"><div><h1>${t(first ? 'profileWelcome' : 'profileTitle')}</h1><div class="muted">${t(first ? 'profileWelcomeText' : 'profileText')}</div></div></div>
       <form class="card profile-card" id="profile-form" novalidate>
         <div class="profile-head">
-          <div class="avatar" aria-hidden="true">${esc([(u.first_name || u.name || '?')[0], (u.last_name || '')[0]].filter(Boolean).join('').toUpperCase())}</div>
+          <div class="avatar-edit">${avatarHtml(u, 'avatar avatar-lg')}
+            <div class="avatar-actions">
+              <label class="btn-link small avatar-pick">${t(u.avatar ? 'avatarChange' : 'avatarUpload')}<input type="file" id="pr-avatar" accept="image/jpeg,image/png,image/webp" hidden></label>
+              ${u.avatar ? `<button type="button" class="link small" id="pr-avatar-del">${t('avatarRemove')}</button>` : ''}
+            </div>
+          </div>
           <div><div class="profile-name">${esc(u.name)}</div><span class="tag">${t('pos_' + (u.position || 'worker'))}</span>
             <span class="tag ${u.full ? 'ok' : ''}">${t(u.full ? 'accessFull' : 'accessLimited')}</span></div>
         </div>
@@ -1962,6 +1980,32 @@
         <div class="error" id="profile-error"></div>
       </form>`);
     const form = main.querySelector('#profile-form');
+    // Фото профиля: обрезаем по центру в квадрат 400×400 и сохраняем как JPEG
+    const squareJpeg = async (file) => {
+      const bmp = await createImageBitmap(file);
+      const side = Math.min(bmp.width, bmp.height), size = Math.min(400, side);
+      const c = document.createElement('canvas');
+      c.width = c.height = size;
+      c.getContext('2d').drawImage(bmp, (bmp.width - side) / 2, (bmp.height - side) / 2, side, side, 0, 0, size, size);
+      return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.88));
+    };
+    main.querySelector('#pr-avatar').addEventListener('change', async (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      try {
+        const blob = await squareJpeg(file).catch(() => null);
+        if (!blob) { toast(t('err_bad_image'), true); return; }
+        const res = await fetch('/api/profile/avatar', { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw Object.assign(new Error(data.error || 'server_error'), { code: data.error });
+        state.user = data.user;
+        toast(t('saved'));
+        viewProfile();
+      } catch (err) { fail(err); }
+    });
+    main.querySelector('#pr-avatar-del')?.addEventListener('click', async () => {
+      try { state.user = (await api('DELETE', '/api/profile/avatar')).user; toast(t('saved')); viewProfile(); } catch (err) { fail(err); }
+    });
     if (first) form.querySelector(u.first_name ? (u.last_name ? '#pr-phone' : '#pr-last') : '#pr-first').focus();
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -1982,7 +2026,6 @@
   async function viewAdmin() {
     if (!isAdmin()) { location.hash = '#/projects'; return; }
     const [stats, users] = await Promise.all([api('GET', '/api/stats'), api('GET', '/api/users')]);
-    const roleOptions = [{ value: 'employee', label: t('roleEmployee') }, { value: 'admin', label: t('roleAdmin') }];
     const main = shell('admin', `
       <div class="page-head"><h1>${t('adminTitle')}</h1></div>
       <div class="stats">
@@ -2018,10 +2061,10 @@
             <div><label for="u-login">${t('login')}</label><input id="u-login" name="login" autocomplete="off" autocapitalize="off"></div>
             <div><label for="u-pass">${t('password')}</label><input id="u-pass" name="password" type="password" autocomplete="new-password"></div>
             <div><label for="u-pos">${t('position')}</label><select id="u-pos" name="position">${positionOptions().map((o) => `<option value="${o.value}" ${o.value === 'worker' ? 'selected' : ''}>${o.label}</option>`).join('')}</select></div>
-            <div><label for="u-role">${t('access')}</label><select id="u-role" name="role">${roleOptions.map((o) => `<option value="${o.value}">${o.label}</option>`).join('')}</select></div>
             <button class="primary" type="submit">${t('addUser')}</button>
           </div>
           <div class="muted small" id="u-secs">${t('secs_worker')}</div>
+          <div class="muted small">${t('accessByPosition')}</div>
           <div class="error" id="user-error"></div>
         </form>
         <div class="table-wrap"><table class="table m-cards users-table" style="margin-top:8px">
@@ -2029,11 +2072,11 @@
           <tbody id="users">${users.map((u) => {
             const me = u.id === state.user.id;
             return `<tr data-id="${u.id}">
-              <td class="m-title">${esc(u.name)} ${me ? `<span class="muted small">(${t('you')})</span>` : ''}${u.profile_done ? '' : `<div class="muted small">${t('profileNotFilled')}</div>`}</td>
+              <td class="m-title"><span class="user-cell">${avatarHtml(u, 'avatar avatar-sm')}<span>${esc(u.name)} ${me ? `<span class="muted small">(${t('you')})</span>` : ''}${u.profile_done ? '' : `<div class="muted small">${t('profileNotFilled')}</div>`}</span></span></td>
               <td data-label="${esc(t('clientPhone'))}">${u.phone ? `<a href="tel:${esc(telHref(u.phone))}">${esc(u.phone)}</a>` : '<span class="muted">—</span>'}</td>
               <td data-label="${esc(t('login'))}">${esc(u.login)}</td>
               <td data-label="${esc(t('position'))}">${t('pos_' + (u.position || 'worker'))}</td>
-              <td data-label="${esc(t('access'))}">${t(u.role === 'admin' || ['director', 'cfo'].includes(u.position) ? 'roleAdmin' : 'roleEmployee')}<div class="muted small">${t('secs_' + (u.role === 'admin' || ['director', 'cfo'].includes(u.position) ? 'full' : (u.position || 'worker')))}</div></td>
+              <td data-label="${esc(t('access'))}">${t(FULL_POSITIONS.includes(u.position) ? 'accessFull' : 'accessLimited')}<div class="muted small">${t('secs_' + (FULL_POSITIONS.includes(u.position) ? 'full' : (u.position || 'worker')))}</div></td>
               <td data-label="${esc(t('status'))}"><span class="tag ${u.active ? 'ok' : 'red'}">${t(u.active ? 'active' : 'blocked')}</span></td>
               <td class="num m-actions">
                 <button data-act="edit">${t('edit')}</button>
@@ -2063,10 +2106,9 @@
       } catch (err) { main.querySelector('#settings-error').textContent = errText(err); }
     });
     const uForm = main.querySelector('#user-form');
-    // Директору и финансовому директору по умолчанию предлагаем доступ администратора
+    // Подсказка: какие разделы получит сотрудник с этой должностью
     uForm.querySelector('#u-pos').addEventListener('change', (e) => {
-      uForm.querySelector('#u-role').value = ['director', 'cfo'].includes(e.target.value) ? 'admin' : 'employee';
-      uForm.querySelector('#u-secs').textContent = t('secs_' + (['director', 'cfo'].includes(e.target.value) ? 'full' : e.target.value));
+      uForm.querySelector('#u-secs').textContent = t('secs_' + (FULL_POSITIONS.includes(e.target.value) ? 'full' : e.target.value));
     });
     uForm.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -2088,7 +2130,6 @@
             { name: 'phone', label: t('clientPhone'), value: u.phone, type: 'tel' },
           ];
           fields.push({ name: 'position', label: t('position'), value: u.position || 'worker', options: positionOptions() });
-          if (u.id !== state.user.id) fields.push({ name: 'role', label: t('access'), value: u.role, options: roleOptions });
           fields.push({ name: 'password', label: `${t('newPassword')}`, type: 'password' });
           const r = await ask({ title: t('editUser'), fields });
           if (!r) return;
