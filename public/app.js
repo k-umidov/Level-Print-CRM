@@ -296,6 +296,78 @@
     if (!match) return list;
     return list.map((x, i) => ({ x, i, sc: match(textOf(x)) })).filter((r) => r.sc > 0).sort((a, b) => b.sc - a.sc || a.i - b.i).map((r) => r.x);
   };
+  // Выпадающий список для текстового поля: группы, поиск по мере ввода, стрелки и Enter
+  function comboBox(input, groups) {
+    const wrap = document.createElement('div');
+    wrap.className = 'combo';
+    input.parentNode.insertBefore(wrap, input);
+    wrap.appendChild(input);
+    input.setAttribute('role', 'combobox');
+    input.setAttribute('aria-autocomplete', 'list');
+    input.setAttribute('aria-expanded', 'false');
+    const toggle = document.createElement('button');
+    toggle.type = 'button'; toggle.className = 'combo-toggle'; toggle.tabIndex = -1;
+    toggle.setAttribute('aria-label', t('showList'));
+    toggle.innerHTML = '<svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><path d="M5 7.5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+    const panel = document.createElement('div');
+    panel.className = 'combo-panel'; panel.hidden = true;
+    panel.id = input.id + '-list'; panel.setAttribute('role', 'listbox');
+    input.setAttribute('aria-controls', panel.id);
+    wrap.append(toggle, panel);
+    let items = [], active = -1;
+
+    const mark = (text, q) => {
+      const i = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+      return i < 0 ? esc(text) : `${esc(text.slice(0, i))}<mark>${esc(text.slice(i, i + q.length))}</mark>${esc(text.slice(i + q.length))}`;
+    };
+    const draw = (showAll) => {
+      const q = showAll ? '' : input.value.trim();
+      items = [];
+      let html = '';
+      for (const g of groups) {
+        const list = q ? searchList(g.items, q, (x) => x) : g.items;
+        if (!list.length) continue;
+        html += `<div class="combo-group">${esc(g.title)}</div>`;
+        for (const v of list) {
+          html += `<div class="combo-item ${v === input.value ? 'sel' : ''}" role="option" data-i="${items.length}">${mark(v, q)}</div>`;
+          items.push(v);
+        }
+      }
+      if (!items.length) html = `<div class="combo-empty">${t('comboFree', { v: esc(q) })}</div>`;
+      panel.innerHTML = html;
+      active = -1;
+    };
+    const open = (showAll = false) => { draw(showAll); panel.hidden = false; wrap.classList.add('open'); input.setAttribute('aria-expanded', 'true'); };
+    const close = () => { panel.hidden = true; wrap.classList.remove('open'); input.setAttribute('aria-expanded', 'false'); };
+    const highlight = (i) => {
+      const els = panel.querySelectorAll('.combo-item');
+      if (!els.length) return;
+      active = (i + els.length) % els.length;
+      els.forEach((el, k) => el.classList.toggle('active', k === active));
+      els[active].scrollIntoView({ block: 'nearest' });
+    };
+    const choose = (i) => {
+      input.value = items[i];
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      close();
+    };
+    input.addEventListener('focus', () => open(true));
+    input.addEventListener('click', () => { if (panel.hidden) open(true); });
+    input.addEventListener('input', (e) => { if (e.isTrusted !== false && document.activeElement === input) open(); });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown') { e.preventDefault(); if (panel.hidden) open(true); highlight(active + 1); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); if (panel.hidden) open(true); highlight(active - 1); }
+      else if (e.key === 'Enter' && !panel.hidden && active >= 0) { e.preventDefault(); choose(active); }
+      else if (e.key === 'Escape' || e.key === 'Tab') close();
+    });
+    toggle.addEventListener('mousedown', (e) => e.preventDefault());
+    toggle.addEventListener('click', () => { if (panel.hidden) { input.focus(); open(true); } else close(); });
+    panel.addEventListener('mousedown', (e) => e.preventDefault());   // фокус остаётся в поле
+    panel.addEventListener('click', (e) => { const el = e.target.closest('.combo-item'); if (el) choose(Number(el.dataset.i)); });
+    panel.addEventListener('mousemove', (e) => { const el = e.target.closest('.combo-item'); if (el && Number(el.dataset.i) !== active) highlight(Number(el.dataset.i)); });
+    input.addEventListener('blur', () => setTimeout(close, 120));
+  }
+
   const categoriesOf = (list) => {
     const counts = new Map();
     list.forEach((x) => counts.set(x.category || '', (counts.get(x.category || '') || 0) + 1));
@@ -1399,11 +1471,12 @@
   // ---------- Call-центр: приём звонка ----------
   async function viewCallCenter() {
     const [managers, prices, leads] = await Promise.all([api('GET', '/api/leads/managers'), api('GET', '/api/pricelist'), api('GET', '/api/leads')]);
-    const services = [...new Set([...t('servicesList').split('|'), ...prices.map((x) => x.category).filter(Boolean)])];
+    const mainServices = t('servicesList').split('|');
+    const known = new Set(mainServices.map((s) => s.toLowerCase()));
+    const priceServices = [...new Set(prices.map((x) => x.category).filter(Boolean))].filter((s) => !known.has(s.toLowerCase()));
     const seeAll = canProcessLeads();
     const recent = (seeAll ? leads : leads.filter((l) => l.created_by === state.user.id)).slice(0, 15);
     const main = shell('callcenter', `
-      <datalist id="svc-list">${services.map((s) => `<option value="${esc(s)}"></option>`).join('')}</datalist>
       <div class="page-head"><div><h1>${t('callCenterTitle')}</h1><div class="muted">${t('callCenterHint')}</div></div></div>
       <form class="card" id="lead-form" novalidate>
         <h2>${t('newLeadTitle')}</h2>
@@ -1411,7 +1484,7 @@
           <div><label for="ld-phone">${t('clientPhone')} *</label><input id="ld-phone" name="phone" type="tel" inputmode="tel" placeholder="+998 90 123 45 67" autocomplete="off"></div>
           <div><label for="ld-name">${t('clientName')}</label><input id="ld-name" name="client_name" autocomplete="off"></div>
           <div><label for="ld-company">${t('company')}</label><input id="ld-company" name="company" autocomplete="off"></div>
-          <div><label for="ld-service">${t('service')} *</label><input id="ld-service" name="service" list="svc-list" placeholder="${esc(t('servicePh'))}" autocomplete="off"></div>
+          <div><label for="ld-service">${t('service')} *</label><input id="ld-service" name="service" placeholder="${esc(t('servicePh'))}" autocomplete="off"></div>
           <div><label for="ld-source">${t('source')}</label><select id="ld-source" name="source">${LEAD_SOURCES.map((s) => `<option value="${s}">${t('src_' + s)}</option>`).join('')}</select></div>
           <div><label for="ld-manager">${t('manager')}</label><select id="ld-manager" name="manager_id"><option value="">${t('anyManager')}</option>${managers.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div>
           <div class="wide"><label for="ld-note">${t('operatorNote')}</label><textarea id="ld-note" name="operator_note" rows="3" placeholder="${esc(t('operatorNotePh'))}"></textarea></div>
@@ -1426,6 +1499,10 @@
       </div>`);
     bindLeadRows(main.querySelector('#recent'));
     const form = main.querySelector('#lead-form'), dup = main.querySelector('#dup');
+    comboBox(form.service, [
+      { title: t('svcGroupMain'), items: mainServices },
+      ...(priceServices.length ? [{ title: t('svcGroupPrice'), items: priceServices }] : []),
+    ]);
     form.phone.focus();
 
     // Проверка: этот номер уже обращался? Показываем прошлые заявки и проекты, подставляем имя
