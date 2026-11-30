@@ -11,3 +11,6 @@ node_modules/
 .env
 .DS_Store
 Thumbs.db
+
+# Архивы для загрузки на хостинг (внутри — база с паролями)
+deploy/

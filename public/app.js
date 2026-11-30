@@ -1,7 +1,7 @@
 // LevelPrint CRM — интерфейс (без фреймворков)
 (() => {
   const app = document.getElementById('app');
-  const state = { user: null, settings: { margin: 3, vat: 12 }, lang: localStorage.getItem('lp_lang') || 'ru' };
+  const state = { user: null, company: {}, settings: { margin: 3, vat: 12 }, lang: localStorage.getItem('lp_lang') || 'ru' };
 
   // ---------- Помощники ----------
   const t = (key, vars = {}) => {
@@ -101,8 +101,8 @@
       }, { once: true });
     });
   }
-  async function confirmBox(text) {
-    const r = await ask({ title: text, fields: [], okText: t('delete'), danger: true });
+  async function confirmBox(text, okText = t('delete')) {
+    const r = await ask({ title: text, fields: [], okText, danger: true });
     return r !== null;
   }
 
@@ -332,6 +332,7 @@
   async function viewProject(id, tab = 'calc') {
     if (!PROJECT_TABS.some(([k]) => k === tab)) tab = 'calc';
     const project = await api('GET', `/api/projects/${id}`);
+    project.photos = project.photos.filter((p) => p.purpose !== 'offer');
     const main = shell('projects', `
       <div class="print-head"><img src="/logo.png" alt="LevelPrint"></div>
       <div class="page-head">
@@ -365,7 +366,7 @@
     if (tab === 'calc') await tabCalc(project, body);
     else if (tab === 'client') tabClient(project, body);
     else if (tab === 'info') tabInfo(project, body);
-    else body.innerHTML = `<div class="card empty-state"><h2>${t('tabOffer')}</h2><p class="muted">${t('offerSoon')}</p></div>`;
+    else tabOffer(project, body);
   }
 
   async function deleteProject(project) {
@@ -388,7 +389,8 @@
     let mode = materials.length ? 'base' : prices.length ? 'price' : 'manual';
     let chosen = null;
     // Позиции из прайс-листа — уже цена для клиента, маржа к ним не применяется
-    const marginOf = (it) => (it.source === 'price' ? it.qty * it.price : it.qty * it.price * m);
+    const itemM = (it) => (it.margin != null ? Number(it.margin) : m);
+    const marginOf = (it) => (it.source === 'price' ? it.qty * it.price : it.qty * it.price * itemM(it));
 
     body.innerHTML = `
       ${project.client_name || project.client_phone ? `<div class="print-only print-client">${t('client')}: ${esc([project.client_name, project.client_phone].filter(Boolean).join(', '))}</div>` : ''}
@@ -396,7 +398,8 @@
         <div class="calc-setting">
           <label for="c-margin">${t('marginLabel')}</label>
           <div class="margin-box"><span>×</span><input id="c-margin" inputmode="decimal" value="${fmt(m)}" aria-describedby="margin-hint"></div>
-          <div class="muted small" id="margin-hint">${t('marginHint', { d: fmt(state.settings.margin) })}</div>
+          <div class="muted small" id="margin-hint">${t('marginHintItems')}</div>
+          <button type="button" class="link small" id="reset-margins">${t('applyMarginAll')}</button>
         </div>
         <div class="calc-setting">
           <span class="label">${t('vatLabelShort', { v: fmt(vatRate) })}</span>
@@ -410,7 +413,7 @@
           <thead><tr>
             <th>#</th><th>${t('colPosition')}</th><th>${t('colUnit')}</th>
             <th class="num">${t('colQty')}</th><th class="num">${t('colPrice')}</th>
-            <th class="num">${t('colSum')}</th><th class="num" id="margin-head">${t('colMargin', { m: fmt(m) })}</th><th class="no-print"></th>
+            <th class="num">${t('colSum')}</th><th class="num">${t('colItemMargin')}</th><th class="num">${t('colWithMargin')}</th><th class="no-print"></th>
           </tr></thead>
           <tbody></tbody>
         </table></div>
@@ -431,10 +434,11 @@
     const drawTotals = () => {
       const cost = project.items.filter((i) => i.source !== 'price').reduce((s, i) => s + i.qty * i.price, 0);
       const retail = project.items.filter((i) => i.source === 'price').reduce((s, i) => s + i.qty * i.price, 0);
-      const noVat = cost * m + retail, vat = vatOn ? noVat * vatRate / 100 : 0;
+      const marked = project.items.filter((i) => i.source !== 'price').reduce((s, i) => s + marginOf(i), 0);
+      const noVat = marked + retail, vat = vatOn ? noVat * vatRate / 100 : 0;
       body.querySelector('#totals').innerHTML = `
         <div><span>${t('totalCost')}</span><span>${money(cost)}</span></div>
-        <div><span>${t('totalMargin', { m: fmt(m) })}</span><span>${money(cost * m)}</span></div>
+        <div><span>${t('totalMarginItems')}</span><span>${money(marked)}</span></div>
         ${retail ? `<div><span>${t('totalPriceItems')}</span><span>${money(retail)}</span></div>
         <div><span>${t('totalNoVat')}</span><span>${money(noVat)}</span></div>` : ''}
         ${vatOn ? `<div><span>${t('totalVat', { v: fmt(vatRate) })}</span><span>${money(vat)}</span></div>` : `<div class="muted"><span>${t('vatNotApplied')}</span><span>—</span></div>`}
@@ -442,7 +446,6 @@
     };
     const sourceTag = (it) => (it.source === 'price' ? `<span class="tag red">${t('priceMark')}</span>` : it.source === 'manual' ? `<span class="tag">${t('manualMark')}</span>` : '');
     const drawItems = () => {
-      body.querySelector('#margin-head').textContent = t('colMargin', { m: fmt(m) });
       tbody.innerHTML = project.items.length ? project.items.map((it, n) => `
         <tr data-id="${it.id}">
           <td class="muted">${n + 1}</td>
@@ -451,9 +454,10 @@
           <td><input data-f="qty" class="num" inputmode="decimal" value="${fmt(it.qty)}" aria-label="${esc(t('colQty'))}"></td>
           <td><input data-f="price" class="num" inputmode="decimal" value="${fmt(it.price)}" aria-label="${esc(t('colPrice'))}"></td>
           <td class="num" data-sum>${fmt(it.qty * it.price)}</td>
+          <td class="num">${it.source === 'price' ? '<span class="muted">—</span>' : `<div class="item-margin ${it.margin != null ? 'own' : ''}"><span>×</span><input data-f="margin" class="num" inputmode="decimal" value="${fmt(itemM(it))}" aria-label="${esc(t('colItemMargin'))}" title="${esc(t(it.margin != null ? 'itemMarginOwn' : 'itemMarginDefault'))}"></div>`}</td>
           <td class="num" data-margin><b>${fmt(marginOf(it))}</b>${it.source === 'price' ? `<div class="muted small">${t('noMarginHint')}</div>` : ''}</td>
           <td class="no-print"><button class="icon" data-del title="${t('delete')}" aria-label="${t('delete')}">✕</button></td>
-        </tr>`).join('') : `<tr><td colspan="8" class="empty">${t('noItems')}</td></tr>`;
+        </tr>`).join('') : `<tr><td colspan="9" class="empty">${t('noItems')}</td></tr>`;
       drawTotals();
     };
 
@@ -469,6 +473,14 @@
       } catch (err) { fail(err); marginEl.value = fmt(m); }
     };
     marginEl.addEventListener('change', saveMargin);
+    body.querySelector('#reset-margins').addEventListener('click', async () => {
+      if (!project.items.some((i) => i.margin != null)) { toast(t('allMarginsSame')); return; }
+      try {
+        await api('POST', `/api/projects/${id}/reset-margins`);
+        project.items.forEach((i) => { i.margin = null; });
+        drawItems(); toast(t('saved'));
+      } catch (err) { fail(err); }
+    });
     marginEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') marginEl.blur(); });
     const vatBtn = body.querySelector('#c-vat');
     vatBtn.addEventListener('click', async () => {
@@ -490,6 +502,12 @@
       const item = project.items.find((i) => i.id === Number(tr.dataset.id));
       const get = (f) => tr.querySelector(`[data-f="${f}"]`).value;
       const next = { name: get('name').trim(), unit: get('unit').trim(), qty: parseNum(get('qty')), price: parseNum(get('price')) };
+      const mEl = tr.querySelector('[data-f="margin"]');
+      if (mEl && e.target === mEl) {
+        const mv = mEl.value.trim() === '' ? null : parseNum(mEl.value);
+        if (mv !== null && (!Number.isFinite(mv) || mv <= 0 || mv > 100)) { toast(t('err_bad_number'), true); return drawItems(); }
+        next.margin = mv === null || mv === m ? null : mv;
+      }
       if (!next.name || !Number.isFinite(next.qty) || !Number.isFinite(next.price) || next.qty < 0 || next.price < 0) {
         toast(t(next.name ? 'err_bad_number' : 'err_required'), true);
         return drawItems();
@@ -497,6 +515,7 @@
       try {
         await api('PUT', `/api/items/${item.id}`, next);
         Object.assign(item, next);
+        if ('margin' in next) return drawItems(), toast(t('saved'));
         tr.querySelector('[data-sum]').textContent = fmt(item.qty * item.price);
         tr.querySelector('[data-margin] b').textContent = fmt(marginOf(item));
         tr.querySelector('[data-f="qty"]').value = fmt(item.qty);
@@ -687,19 +706,6 @@
         </figure>`).join('') : `<div class="empty">${t('noPhotos')}</div>`;
     };
     drawGallery();
-    // Большие фото с телефона уменьшаем до 2000 px — так быстрее и меньше места на диске
-    const shrink = async (file) => {
-      if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 1.5 * 1024 * 1024) return file;
-      try {
-        const bmp = await createImageBitmap(file);
-        const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
-        const c = document.createElement('canvas');
-        c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-        c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-        const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
-        return blob && blob.size < file.size ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
-      } catch { return file; }
-    };
     body.querySelector('#ph-input').addEventListener('change', async (e) => {
       const files = [...e.target.files];
       e.target.value = '';
@@ -707,13 +713,13 @@
       for (const f of files) {
         status.textContent = t('uploading', { n: done + 1, total: files.length });
         try {
-          const file = await shrink(f);
+          const file = await shrinkImage(f);
           const res = await fetch(`/api/projects/${project.id}/photos`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name) }, body: file });
           if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'unknown');
           done++;
         } catch { failed++; }
       }
-      project.photos = (await api('GET', `/api/projects/${project.id}`)).photos;
+      project.photos = (await api('GET', `/api/projects/${project.id}`)).photos.filter((p) => p.purpose !== 'offer');
       drawGallery();
       const countEl = document.querySelector('.tabs a[href$="/info"]');
       if (countEl) countEl.innerHTML = `${t('tabInfo')}${project.photos.length ? ` <span class="count">${project.photos.length}</span>` : ''}`;
@@ -727,6 +733,577 @@
       if (!(await confirmBox(t('confirmDeletePhoto')))) return;
       try { await api('DELETE', `/api/photos/${pid}`); project.photos = project.photos.filter((p) => p.id !== pid); drawGallery(); } catch (err) { fail(err); }
     });
+  }
+
+  // Большие фото с телефона уменьшаем до 2000 px — так быстрее и меньше места на диске
+  async function shrinkImage(file) {
+    if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 1.5 * 1024 * 1024) return file;
+    try {
+      const bmp = await createImageBitmap(file);
+      const k = Math.min(1, 2000 / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      const blob = await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.85));
+      return blob && blob.size < file.size ? new File([blob], file.name.replace(/\.\w+$/, '') + '.jpg', { type: 'image/jpeg' }) : file;
+    } catch { return file; }
+  }
+
+  // ---------- Вкладка «Коммерческое предложение» ----------
+  const todayRu = () => { const d = new Date(); return `${String(d.getDate()).padStart(2, '0')}.${String(d.getMonth() + 1).padStart(2, '0')}.${d.getFullYear()}`; };
+  const lines = (s) => String(s || '').split('\n').map((x) => x.trim()).filter(Boolean);
+
+  // Надписи документа на двух языках (сам документ, не интерфейс)
+  const DOC = {
+    ru: {
+      to: 'Кому', price: 'Стоимость', no: '№', name: 'Наименование', unit: 'Ед. изм.', qty: 'Кол-во', sum: 'Сумма, сум',
+      itogo: 'Итого', vat: 'НДС {v}%', total: 'Итого к оплате', cur: 'сум', withVat: 'в т.ч. НДС {v}%', noVat: 'без НДС',
+      terms: 'Условия', pay: 'Способы оплаты', stamp: 'М.П.', address: 'Адрес', account: 'Р/с', bank: 'Банк', mfo: 'МФО',
+      inn: 'ИНН', oked: 'ОКЭД', imgSpace: 'Место для изображения',
+      bankTitle: 'Банковские реквизиты', payee: 'Получатель', qrTitle: 'Оплата по QR-коду',
+      executor: 'Исполнитель', phone: 'Телефон',
+      unitPrice: 'Цена за ед., сум', sumNoVat: 'Сумма без НДС', vatCol: 'НДС {v}%', sumVat: 'Сумма с НДС', totalPay: 'Итого к оплате',
+    },
+    uz: {
+      to: 'Kimga', price: 'Narxi', no: '№', name: 'Nomi', unit: 'Oʻlch. birl.', qty: 'Miqdori', sum: 'Summa, soʻm',
+      itogo: 'Jami', vat: 'QQS {v}%', total: 'Toʻlov uchun jami', cur: 'soʻm', withVat: 'shu jumladan QQS {v}%', noVat: 'QQSsiz',
+      terms: 'Shartlar', pay: 'Toʻlov usullari', stamp: 'M.Oʻ.', address: 'Manzil', account: 'H/r', bank: 'Bank', mfo: 'MFO',
+      inn: 'STIR', oked: 'IFUT', imgSpace: 'Rasm uchun joy',
+      bankTitle: 'Bank rekvizitlari', payee: 'Oluvchi', qrTitle: 'QR-kod orqali toʻlov',
+      executor: 'Ijrochi', phone: 'Telefon',
+      unitPrice: 'Birlik narxi, soʻm', sumNoVat: 'QQSsiz summa', vatCol: 'QQS {v}%', sumVat: 'QQS bilan summa', totalPay: 'Toʻlov uchun jami',
+    },
+  };
+  const UNIT_UZ = { 'шт': 'dona', 'м²': 'm²', 'м': 'm', 'п.м.': 'p.m.', 'лист': 'list', 'рулон': 'rulon', 'пачка': 'pachka', 'комплект': 'komplekt', 'кг': 'kg', 'л': 'l', 'час': 'soat', 'мешок': 'qop', 'бухта': 'buxta', 'заказ': 'buyurtma', 'поездка': 'qatnov', 'мин': 'daqiqa' };
+  const docT = (lang, key, vars = {}) => (DOC[lang] || DOC.ru)[key].replace(/\{(\w+)\}/g, (_, k) => vars[k] ?? '');
+  const docUnit = (lang, u) => (lang === 'uz' ? UNIT_UZ[u] || u : u);
+  // Реквизиты компании на языке документа (узбекские поля, если заполнены)
+  const companyFor = (lang) => {
+    const c = state.company;
+    if (lang !== 'uz') return c;
+    const pick = (k) => c[k + '_uz'] || c[k];
+    return { ...c, name: pick('name'), address: pick('address'), bank: pick('bank'), city: pick('city'), directorTitle: pick('directorTitle') };
+  };
+
+  // Тексты по умолчанию на каждом языке: при смене языка неизменённые тексты переводятся
+  function offerTexts(project, lang) {
+    const c = companyFor(lang), brand = c.brand || 'LevelPrint';
+    return lang === 'uz' ? {
+      city: c.city || 'Toshkent sh.',
+      title: 'TIJORIY TAKLIF',
+      intro: `Hurmatli janoblar! ${brand} kompaniyasi sizga quyidagini tayyorlashni taklif etadi: ${project.name}.`,
+      bullets: 'Maketni ishlab chiqish va tayyorlashdan oldin kelishib olish',
+      conditions: 'Toʻlov: 70% oldindan toʻlov, qolgan 30% ish topshirilgandan soʻng\nTayyorlash muddati: maket tasdiqlangandan keyin 5–10 kun\nTaklif berilgan kundan boshlab 15 kun amal qiladi',
+      payText: 'Toʻlovni hisob raqamiga oʻtkazish yoki Click va Payme orqali QR-kod bilan amalga oshirish mumkin.',
+      closing: 'Hurmat bilan,',
+      signerTitle: c.directorTitle || 'Direktor',
+      captions: ['Oʻlchamlari koʻrsatilgan maket', 'Vizualizatsiya'],
+    } : {
+      city: c.city || 'г. Ташкент',
+      title: 'КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ',
+      intro: `Уважаемые господа! Компания ${brand} предлагает изготовить ${project.name}.`,
+      bullets: 'Разработка и согласование макета перед изготовлением',
+      conditions: 'Оплата: предоплата 70%, остаток 30% после сдачи работ\nСрок изготовления: 5–10 дней после утверждения макета\nПредложение действительно 15 дней с даты выдачи',
+      payText: 'Оплатить можно перечислением на расчётный счёт или по QR-коду через Click и Payme.',
+      closing: 'С уважением,',
+      signerTitle: c.directorTitle || 'Директор',
+      captions: ['Макет с размерами', 'Визуализация'],
+    };
+  }
+  const TEXT_KEYS = ['city', 'title', 'intro', 'bullets', 'conditions', 'payText', 'closing', 'signerTitle'];
+
+  // Строки стоимости из калькуляции: цена для клиента (с маржой строки; прайс — как есть)
+  function offerRowsFromCalc(project) {
+    const pm = Number(project.margin) || state.settings.margin;
+    return project.items.map((it) => {
+      const k = it.source === 'price' ? 1 : (it.margin != null ? Number(it.margin) : pm);
+      return { name: it.name, unit: it.unit, qty: it.qty, sum: Math.round(it.qty * it.price * k * 100) / 100 };
+    });
+  }
+  function defaultOffer(project, lang = 'ru') {
+    const tx = offerTexts(project, lang);
+    const { captions, ...texts } = tx;
+    return {
+      lang,
+      to: project.client_name || '',
+      date: todayRu(),
+      ...texts,
+      images: captions.map((caption) => ({ photo_id: null, caption })),
+      rows: offerRowsFromCalc(project),
+      vat: project.vat_on !== 0,
+      showPay: true,
+      signerName: state.company.director || '',
+      regNo: '',
+      executor: state.company.executor || '',
+      executorPhone: state.company.executorPhone || '',
+    };
+  }
+  const rowPrice = (r) => (Number(r.qty) ? Math.round((Number(r.sum) || 0) / Number(r.qty) * 100) / 100 : 0);
+  const offerTotals = (o) => {
+    const sum = (o.rows || []).reduce((s, r) => s + (Number(r.sum) || 0), 0);
+    const vat = o.vat ? sum * state.settings.vat / 100 : 0;
+    return { sum, vat, total: sum + vat };
+  };
+
+  // Документ КП (то, что видит клиент и что печатается)
+  function offerSheetHtml(o) {
+    const L = o.lang === 'uz' ? 'uz' : 'ru', d = (k, v) => docT(L, k, v);
+    const c = companyFor(L);
+    const tot = offerTotals(o);
+    const v = fmt(state.settings.vat);
+    const req = [
+      [c.name, c.address && `${d('address')}: ${c.address}`].filter(Boolean).join(' · '),
+      [c.account && `${d('account')}: ${c.account}`, c.bank && `${d('bank')}: ${c.bank}`, c.mfo && `${d('mfo')}: ${c.mfo}`].filter(Boolean).join(' · '),
+      [c.inn && `${d('inn')}: ${c.inn}`, c.oked && `${d('oked')}: ${c.oked}`, c.phone, c.site].filter(Boolean).join(' · '),
+    ].filter(Boolean);
+    // В документ попадают только загруженные изображения; пустые места не показываются
+    const shown = (o.images || []).filter((im) => im.photo_id);
+    const imgs = shown.map((im) => `
+      <figure class="of-img">
+        <img src="/api/photos/${im.photo_id}" alt="${esc(im.caption)}">
+        ${im.caption ? `<figcaption>${esc(im.caption)}</figcaption>` : ''}
+      </figure>`).join('');
+    return `
+      <article class="offer-sheet" lang="${L}">
+        <header class="of-head"><img src="/offer-logo.png" alt="LevelPrint by Sports Unlimited"></header>
+        <div class="of-req">${req.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
+        <div class="of-meta">
+          <div class="of-meta-left">${o.regNo ? `<div class="of-regno">№ ${esc(o.regNo)}</div>` : ''}<div>${esc([o.city, o.date].filter(Boolean).join(', '))}</div></div>
+          <div class="of-meta-right">${d('to')}: <span class="of-to">${esc(o.to) || '&nbsp;'}</span></div>
+        </div>
+        <h1 class="of-title">${esc(o.title)}</h1>
+        ${o.intro ? `<p class="of-intro">${esc(o.intro)}</p>` : ''}
+        ${lines(o.bullets).length ? `<ul class="of-list">${lines(o.bullets).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
+        ${shown.length ? `<div class="of-imgs of-imgs-${Math.min(shown.length, 3)}">${imgs}</div>` : ''}
+        <h2 class="of-h2">${d('price')}</h2>
+        <table class="of-table ${o.vat ? 'with-vat' : ''}">
+          <thead><tr>
+            <th class="c-no">${d('no')}</th><th>${d('name')}</th><th class="c-unit">${d('unit')}</th><th class="c-qty">${d('qty')}</th>
+            <th class="c-money">${d('unitPrice')}</th>
+            ${o.vat ? `<th class="c-money">${d('sumNoVat')}</th><th class="c-money">${d('vatCol', { v })}</th><th class="c-money">${d('sumVat')}</th>` : `<th class="c-money">${d('sum')}</th>`}
+          </tr></thead>
+          <tbody>
+            ${(o.rows || []).map((r, i) => {
+              const rv = o.vat ? (Number(r.sum) || 0) * state.settings.vat / 100 : 0;
+              return `<tr><td>${i + 1}</td><td>${esc(r.name)}</td><td>${esc(docUnit(L, r.unit))}</td><td class="num">${fmt(r.qty)}</td>
+                <td class="num">${fmt(rowPrice(r))}</td><td class="num">${fmt(r.sum)}</td>
+                ${o.vat ? `<td class="num">${fmt(rv)}</td><td class="num">${fmt((Number(r.sum) || 0) + rv)}</td>` : ''}</tr>`;
+            }).join('')}
+            <tr class="of-sum"><td></td><td colspan="4"><b>${d('itogo')}</b></td><td class="num"><b>${fmt(tot.sum)}</b></td>
+              ${o.vat ? `<td class="num"><b>${fmt(tot.vat)}</b></td><td class="num"><b>${fmt(tot.total)}</b></td>` : ''}</tr>
+            <tr class="of-grand"><td></td><td colspan="${o.vat ? 6 : 4}"><b>${d('totalPay')}</b>${o.vat ? ` <span class="of-note">(${d('withVat', { v })})</span>` : ` <span class="of-note">(${d('noVat')})</span>`}</td>
+              <td class="num"><b>${fmt(tot.total)} ${d('cur')}</b></td></tr>
+          </tbody>
+        </table>
+        ${lines(o.conditions).length ? `<h2 class="of-h2">${d('terms')}</h2><ul class="of-list">${lines(o.conditions).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
+        ${o.showPay ? `
+        <section class="of-paysec">
+          <h2 class="of-h2">${d('pay')}</h2>
+          ${o.payText ? `<p class="of-intro">${esc(o.payText)}</p>` : ''}
+          <div class="of-pay-grid">
+            <div class="of-bank">
+              <div class="of-pay-sub">${d('bankTitle')}</div>
+              <table>
+                ${[['payee', c.legalName || c.name], ['address', c.address], ['account', c.account], ['bank', c.bank], ['mfo', c.mfo], ['inn', c.inn], ['oked', c.oked]]
+                  .filter(([, v]) => v).map(([k, v]) => `<tr><th>${d(k)}</th><td>${esc(v)}</td></tr>`).join('')}
+              </table>
+            </div>
+            <div class="of-qr">
+              <div class="of-pay-sub">${d('qrTitle')}</div>
+              <div class="of-pay">
+                <figure><img src="/payments/qr-click.png" alt="Click QR"><figcaption><img class="pay-logo" src="/payments/logo-click.png" alt="Click"></figcaption></figure>
+                <figure><img src="/payments/qr-payme.png" alt="Payme QR"><figcaption><img class="pay-logo" src="/payments/logo-payme.png" alt="Payme"></figcaption></figure>
+              </div>
+            </div>
+          </div>
+        </section>` : ''}
+        <div class="of-sign">
+          <div>${esc(o.closing)}</div>
+          <div class="of-sign-row"><span>${esc([o.signerTitle, c.name].filter(Boolean).join(' '))}</span><span>_______________ / ${esc(o.signerName)} /&nbsp;&nbsp;${d('stamp')}</span></div>
+          ${o.executor || o.executorPhone ? `<div class="of-exec">${o.executor ? `<div>${d('executor')}: ${esc(o.executor)}</div>` : ''}${o.executorPhone ? `<div>${d('phone')}: ${esc(o.executorPhone)}</div>` : ''}</div>` : ''}
+        </div>
+      </article>`;
+  }
+
+  // Библиотеки для PDF подгружаются только при первом нажатии (лежат в /vendor, интернет не нужен)
+  const loadScript = (src) => new Promise((resolve, reject) => {
+    if (document.querySelector(`script[src="${src}"]`)) return resolve();
+    const s = document.createElement('script'); s.src = src; s.onload = resolve; s.onerror = () => reject(new Error('load ' + src));
+    document.head.appendChild(s);
+  });
+  const waitImages = (el) => Promise.all([...el.querySelectorAll('img')].map((im) => (im.complete ? null : new Promise((r) => { im.onload = im.onerror = r; }))));
+  // Во сколько раз уменьшить лист, чтобы он поместился на одну страницу A4 (297 мм ≈ 1122 px)
+  const A4_RATIO = (296.5 / 210) * 0.99;   // чуть меньше A4 — небольшой запас снизу
+  // Возвращает k ≥ 1: во сколько раз шире нужно разложить лист, чтобы он стал пропорций A4
+  function fitWidthFactor(sheet) {
+    const saved = { width: sheet.style.width, minHeight: sheet.style.minHeight };
+    sheet.style.minHeight = '0';
+    const ratioAt = (k) => { sheet.style.width = `${210 * k}mm`; return sheet.scrollHeight / sheet.offsetWidth; };
+    let k = 1;
+    if (ratioAt(1) > A4_RATIO) {
+      let lo = 1, hi = 1.25;
+      while (ratioAt(hi) > A4_RATIO && hi < 3) { lo = hi; hi = Math.min(3, hi * 1.25); }
+      for (let i = 0; i < 14; i++) { const mid = (lo + hi) / 2; if (ratioAt(mid) > A4_RATIO) lo = mid; else hi = mid; }
+      k = hi;
+    }
+    sheet.style.width = saved.width; sheet.style.minHeight = saved.minHeight;
+    return k;
+  }
+  // Раскладывает лист под A4: ширина 210·k мм, высота ровно 297·k мм
+  function layoutForA4(sheet, k) {
+    sheet.style.width = `${210 * k}mm`;
+    // 296,5 мм вместо 297 — запас на округление, чтобы не появилась пустая вторая страница
+    sheet.style.minHeight = `${296.5 * k}mm`;
+    sheet.style.height = `${296.5 * k}mm`;
+    sheet.style.overflow = 'hidden';
+  }
+  const resetLayout = (sheet) => { for (const p of ['width', 'minHeight', 'height', 'overflow', 'zoom']) sheet.style[p] = ''; };
+
+  // Рисует КП в картинку. При «на один лист» — ровно в пропорциях A4 на всю страницу.
+  async function renderOfferCanvas(o, scale = 2) {
+    await loadScript('/vendor/html2canvas.min.js');
+    const holder = document.createElement('div');
+    holder.style.cssText = 'position:fixed;left:-10000px;top:0;width:auto;background:#fff;';
+    holder.innerHTML = offerSheetHtml(o);
+    document.body.appendChild(holder);
+    try {
+      const sheet = holder.querySelector('.offer-sheet');
+      sheet.style.boxShadow = 'none';
+      sheet.style.margin = '0';
+      await waitImages(sheet);
+      if (o.fitOne !== false) layoutForA4(sheet, fitWidthFactor(sheet));
+      return await window.html2canvas(sheet, {
+        scale, backgroundColor: '#ffffff', useCORS: true, logging: false,
+        width: sheet.offsetWidth, height: sheet.offsetHeight, windowWidth: sheet.offsetWidth + 40, scrollX: 0, scrollY: 0,
+      });
+    } finally { holder.remove(); }
+  }
+  // Печать готовой страницы: картинка ровно 210 мм по ширине, без полей
+  async function printCanvasA4(canvas) {
+    const wrap = document.createElement('div');
+    wrap.id = 'print-page';
+    const img = new Image();
+    img.src = canvas.toDataURL('image/jpeg', 0.95);
+    await img.decode().catch(() => {});
+    wrap.appendChild(img);
+    document.body.appendChild(wrap);
+    document.body.classList.add('printing-page');
+    window.print();
+    document.body.classList.remove('printing-page');
+    wrap.remove();
+  }
+
+  async function offerPdfBlob(o) {
+    await loadScript('/vendor/jspdf.umd.min.js');
+    // Рисуем лист вне экрана в натуральном размере
+    {
+      const canvas = await renderOfferCanvas(o, 2.5);
+      const { jsPDF } = window.jspdf;
+      const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
+      const pageW = 210, pageH = 297;
+      const imgH = canvas.height * pageW / canvas.width;
+      if (o.fitOne !== false || imgH <= pageH + 0.5) {
+        // Один лист: лист уже разложен в пропорциях A4 — занимает всю страницу
+        pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pageW, pageH);
+      } else {
+        // Несколько листов: режем картинку по высоте страницы
+        const pxPerPage = Math.floor(canvas.width * pageH / pageW);
+        for (let y = 0, page = 0; y < canvas.height; y += pxPerPage, page++) {
+          const part = document.createElement('canvas');
+          part.width = canvas.width; part.height = Math.min(pxPerPage, canvas.height - y);
+          part.getContext('2d').drawImage(canvas, 0, y, canvas.width, part.height, 0, 0, canvas.width, part.height);
+          if (page) pdf.addPage();
+          pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pageW, part.height * pageW / canvas.width);
+        }
+      }
+      return pdf.output('blob');
+    }
+  }
+  function downloadBlob(blob, name) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a'); a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  function tabOffer(project, body) {
+    let o;
+    try {
+      const saved = project.offer ? JSON.parse(project.offer) : null;
+      o = saved ? { ...defaultOffer(project, saved.lang || 'ru'), ...saved } : defaultOffer(project, state.lang === 'uz' ? 'uz' : 'ru');
+    } catch { o = defaultOffer(project); }
+    let view = 'edit', saveTimer = null;
+    body.innerHTML = `
+      <div class="offer-bar no-print">
+        <div class="segment" style="margin:0">
+          <button data-view="edit" class="on">${t('offerEditor')}</button>
+          <button data-view="doc">${t('offerDocument')}</button>
+        </div>
+        <div class="segment doc-lang" style="margin:0" role="group" aria-label="${esc(t('ofDocLang'))}">
+          <span class="muted small" style="padding:0 6px">${t('ofDocLang')}:</span>
+          <button data-lang-doc="ru">Рус</button>
+          <button data-lang-doc="uz">Oʻzb</button>
+        </div>
+        <span class="muted small" id="of-status"></span>
+        <div class="of-actions">
+          <label class="check" title="${esc(t('ofFitHint'))}"><input type="checkbox" id="of-fit"> ${t('ofFitOne')}</label>
+          <button id="of-pdf">${t('ofSavePdf')}</button>
+          <button class="primary" id="of-print">${t('ofPrintBtn')}</button>
+        </div>
+      </div>
+      <div id="of-body"></div>`;
+    const status = body.querySelector('#of-status'), area = body.querySelector('#of-body');
+
+    const save = async () => {
+      clearTimeout(saveTimer); saveTimer = null;
+      status.textContent = t('saving');
+      try { await api('PUT', `/api/projects/${project.id}`, { offer: o }); project.offer = JSON.stringify(o); status.textContent = t('savedAt', { time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) }); }
+      catch (err) { status.textContent = ''; fail(err); }
+    };
+    const saveSoon = () => { status.textContent = t('unsaved'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); };
+
+    // Смена языка документа.
+    // Стандартные тексты заменяются готовым переводом, свои тексты (вступление, пункты, позиции…) переводятся через Google.
+    // Для каждого языка хранится своя версия: если текст не меняли, при возврате на прежний язык вернётся исходный вариант.
+    const readTexts = () => {
+      const m = {};
+      for (const k of TEXT_KEYS) m[k] = o[k] || '';
+      (o.images || []).forEach((im, i) => { m['cap' + i] = im.caption || ''; });
+      (o.rows || []).forEach((r, i) => { m['row' + i] = r.name || ''; });
+      return m;
+    };
+    const writeTexts = (m) => {
+      for (const k of TEXT_KEYS) o[k] = m[k];
+      (o.images || []).forEach((im, i) => { im.caption = m['cap' + i]; });
+      (o.rows || []).forEach((r, i) => { r.name = m['row' + i]; });
+    };
+    const defaultsMap = (lang) => {
+      const d = offerTexts(project, lang), m = {};
+      for (const k of TEXT_KEYS) m[k] = d[k];
+      d.captions.forEach((c, i) => { m['cap' + i] = c; });
+      return m;
+    };
+    let switching = false;
+    const setDocLang = async (lang) => {
+      const fromLang = o.lang || 'ru';
+      if (fromLang === lang || switching) return;
+      switching = true;
+      if (saveTimer) await save();
+      const cur = readTexts(), defFrom = defaultsMap(fromLang), defTo = defaultsMap(lang);
+      const alt = (o.alt && o.alt[lang]) || { values: {}, src: {} };
+      const next = {}, toTranslate = [];
+      for (const [k, v] of Object.entries(cur)) {
+        if (!v.trim()) next[k] = v;
+        else if (alt.src[k] === v && alt.values[k] != null) next[k] = alt.values[k]; // перевод уже есть и текст не меняли
+        else if (defFrom[k] === v) next[k] = defTo[k];                             // стандартный текст
+        else toTranslate.push(k);
+      }
+      if (toTranslate.length) {
+        status.textContent = t('ofTranslating');
+        try {
+          const { texts } = await api('POST', '/api/translate', { from: fromLang, to: lang, texts: toTranslate.map((k) => cur[k]) });
+          toTranslate.forEach((k, i) => { next[k] = texts[i]; });
+        } catch (err) {
+          switching = false; status.textContent = '';
+          toast(t('ofTranslateFailed'), true);
+          return;
+        }
+      }
+      // Запоминаем исходный вариант, чтобы вернуться к нему без повторного перевода
+      o.alt = { ...(o.alt || {}), [fromLang]: { values: cur, src: next } };
+      writeTexts(next);
+      o.lang = lang;
+      switching = false;
+      draw(); save();
+      if (toTranslate.length) toast(t('ofTranslated', { n: toTranslate.length }));
+    };
+    body.querySelectorAll('[data-lang-doc]').forEach((b) => b.addEventListener('click', () => setDocLang(b.dataset.langDoc)));
+
+    const section = (title, inner, hint = '') => `<section class="card of-sec"><h2>${title}</h2>${hint ? `<p class="muted small" style="margin:-8px 0 12px">${hint}</p>` : ''}${inner}</section>`;
+    const field = (key, label) => `<div><label for="of-${key}">${label}</label><input id="of-${key}" data-k="${key}" value="${esc(o[key])}"></div>`;
+    const area_ = (key, label, rows = 3, hint = '') => `<div class="wide"><label for="of-${key}">${label}</label><textarea id="of-${key}" data-k="${key}" rows="${rows}">${esc(o[key])}</textarea>${hint ? `<div class="muted small">${hint}</div>` : ''}</div>`;
+
+    const drawEditor = () => {
+      const L = o.lang === 'uz' ? 'uz' : 'ru', c = companyFor(L), d = (k) => docT(L, k);
+      area.innerHTML = `
+        ${section(t('ofSecHeader'), `
+          <div class="of-req-preview">
+            <img src="/offer-logo.png" alt="LevelPrint by Sports Unlimited"><div>
+            <b>${esc(c.name)}</b><br>${esc(c.address)}<br>${d('account')}: ${esc(c.account)} · ${esc(c.bank)} · ${d('mfo')}: ${esc(c.mfo)}<br>${d('inn')}: ${esc(c.inn)} · ${d('oked')}: ${esc(c.oked)}</div>
+          </div>`, isAdmin() ? t('ofHeaderHintAdmin') : t('ofHeaderHint'))}
+        ${section(t('ofSecTo'), `<div class="form-grid">${field('regNo', t('ofRegNo'))}${field('city', t('ofCity'))}${field('date', t('ofDate'))}${field('to', t('ofTo'))}</div>`)}
+        ${section(t('ofSecText'), `<div class="form-grid">${field('title', t('ofTitle'))}${area_('intro', t('ofIntro'), 3)}${area_('bullets', t('ofBullets'), 4, t('ofOnePerLine'))}</div>`)}
+        ${section(t('ofSecImages'), `<div class="of-slots" id="of-slots"></div><button type="button" id="of-add-img" style="margin-top:10px">${t('ofAddImage')}</button>`, t('ofImagesHint'))}
+        ${section(t('ofSecPrice'), `
+          <div class="table-wrap"><table class="table of-rows">
+            <thead><tr><th style="width:36px">№</th><th>${t('materialName')}</th><th style="width:100px">${t('unit')}</th><th style="width:90px" class="num">${t('colQty')}</th><th style="width:140px" class="num">${t('ofUnitPrice')}</th><th style="width:150px" class="num">${t('ofSum')}</th><th style="width:40px"></th></tr></thead>
+            <tbody id="of-rows"></tbody>
+          </table></div>
+          <div class="form-actions">
+            <button type="button" id="of-add-row">${t('ofAddRow')}</button>
+            <button type="button" id="of-from-calc">${t('ofFromCalc')}</button>
+            <label class="check"><input type="checkbox" id="of-vat" ${o.vat ? 'checked' : ''}> ${t('vatLabelShort', { v: fmt(state.settings.vat) })}</label>
+          </div>
+          <div class="totals" id="of-totals" style="margin-top:12px"></div>`)}
+        ${section(t('ofSecTerms'), `<div class="form-grid">${area_('conditions', t('ofConditions'), 4, t('ofOnePerLine'))}</div>`)}
+        ${section(t('ofSecPay'), `
+          <label class="check" style="margin:0 0 12px"><input type="checkbox" id="of-showpay" ${o.showPay ? 'checked' : ''}> ${t('ofShowPay')}</label>
+          <div class="form-grid">${area_('payText', t('ofPayText'), 2)}</div>
+          <div class="of-pay of-pay-edit">
+            <figure><img src="/payments/qr-click.png" alt="Click QR"><figcaption><img class="pay-logo" src="/payments/logo-click.png" alt="Click"></figcaption></figure>
+            <figure><img src="/payments/qr-payme.png" alt="Payme QR"><figcaption><img class="pay-logo" src="/payments/logo-payme.png" alt="Payme"></figcaption></figure>
+          </div>`, t('ofPayHint'))}
+        ${section(t('ofSecSign'), `<div class="form-grid">${field('closing', t('ofClosing'))}${field('signerTitle', t('ofSignerTitle'))}${field('signerName', t('ofSignerName'))}${field('executor', t('ofExecutor'))}${field('executorPhone', t('ofExecutorPhone'))}</div>`)}`;
+
+      // Текстовые поля
+      area.querySelectorAll('[data-k]').forEach((el) => el.addEventListener('input', () => { o[el.dataset.k] = el.value; saveSoon(); }));
+      area.querySelector('#of-showpay').addEventListener('change', (e) => { o.showPay = e.target.checked; saveSoon(); });
+
+      // Изображения
+      const drawSlots = () => {
+        area.querySelector('#of-slots').innerHTML = o.images.map((im, i) => `
+          <div class="of-slot" data-i="${i}">
+            <div class="of-slot-img">${im.photo_id ? `<img src="/api/photos/${im.photo_id}" alt="">` : `<span class="muted">${t('offerImageSpace')}</span>`}</div>
+            <input data-cap value="${esc(im.caption)}" placeholder="${esc(t('ofCaption'))}" aria-label="${esc(t('ofCaption'))}">
+            <div class="of-slot-actions">
+              <label class="upload-btn small"><input type="file" accept="image/*" hidden data-up>${t(im.photo_id ? 'ofReplace' : 'ofUpload')}</label>
+              ${im.photo_id ? `<button type="button" data-clear>${t('ofRemovePhoto')}</button>` : ''}
+              <button type="button" class="icon" data-drop title="${t('ofRemoveSlot')}" aria-label="${t('ofRemoveSlot')}">✕</button>
+            </div>
+          </div>`).join('') || `<div class="muted">${t('ofNoImages')}</div>`;
+      };
+      drawSlots();
+      const slots = area.querySelector('#of-slots');
+      const dropPhoto = (id) => { if (id) api('DELETE', `/api/photos/${id}`).catch(() => {}); };
+      slots.addEventListener('input', (e) => { if (e.target.matches('[data-cap]')) { o.images[Number(e.target.closest('.of-slot').dataset.i)].caption = e.target.value; saveSoon(); } });
+      slots.addEventListener('click', (e) => {
+        const slot = e.target.closest('.of-slot'); if (!slot) return;
+        const i = Number(slot.dataset.i);
+        if (e.target.closest('[data-clear]')) { dropPhoto(o.images[i].photo_id); o.images[i].photo_id = null; drawSlots(); save(); }
+        else if (e.target.closest('[data-drop]')) { dropPhoto(o.images[i].photo_id); o.images.splice(i, 1); drawSlots(); save(); }
+      });
+      slots.addEventListener('change', async (e) => {
+        if (!e.target.matches('[data-up]') || !e.target.files[0]) return;
+        const i = Number(e.target.closest('.of-slot').dataset.i);
+        const f = e.target.files[0];
+        status.textContent = t('uploading', { n: 1, total: 1 });
+        try {
+          const file = await shrinkImage(f);
+          const res = await fetch(`/api/projects/${project.id}/photos`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'offer' }, body: file });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) throw Object.assign(new Error(data.error || 'unknown'), { code: data.error });
+          dropPhoto(o.images[i].photo_id);
+          o.images[i].photo_id = data.id;
+          drawSlots(); save();
+        } catch (err) { status.textContent = ''; toast(errText(err), true); }
+      });
+      area.querySelector('#of-add-img').addEventListener('click', () => { o.images.push({ photo_id: null, caption: '' }); drawSlots(); saveSoon(); });
+
+      // Стоимость
+      const rowsEl = area.querySelector('#of-rows');
+      const drawTotals = () => {
+        const tt = offerTotals(o);
+        area.querySelector('#of-totals').innerHTML = `
+          <div><span>${t('ofItogo')}</span><span>${money(tt.sum)}</span></div>
+          ${o.vat ? `<div><span>${t('totalVat', { v: fmt(state.settings.vat) })}</span><span>${money(tt.vat)}</span></div>` : ''}
+          <div class="grand"><span>${t(o.vat ? 'totalAll' : 'totalAllNoVat')}</span><span>${money(tt.total)}</span></div>`;
+      };
+      const drawRows = () => {
+        rowsEl.innerHTML = o.rows.length ? o.rows.map((r, i) => `
+          <tr data-i="${i}">
+            <td class="muted">${i + 1}</td>
+            <td><input data-f="name" value="${esc(r.name)}" aria-label="${esc(t('materialName'))}"></td>
+            <td><input data-f="unit" value="${esc(r.unit)}" list="punit-list" aria-label="${esc(t('unit'))}"></td>
+            <td><input data-f="qty" class="num" inputmode="decimal" value="${fmt(r.qty)}" aria-label="${esc(t('colQty'))}"></td>
+            <td><input data-f="price" class="num" inputmode="decimal" value="${fmt(rowPrice(r))}" aria-label="${esc(t('ofUnitPrice'))}"></td>
+            <td><input data-f="sum" class="num" inputmode="decimal" value="${fmt(r.sum)}" aria-label="${esc(t('ofSum'))}"></td>
+            <td><button type="button" class="icon" data-del title="${t('delete')}" aria-label="${t('delete')}">✕</button></td>
+          </tr>`).join('') : `<tr><td colspan="7" class="empty">${t('ofNoRows')}</td></tr>`;
+        drawTotals();
+      };
+      drawRows();
+      rowsEl.addEventListener('change', (e) => {
+        const tr = e.target.closest('tr[data-i]'); if (!tr) return;
+        const r = o.rows[Number(tr.dataset.i)], f = e.target.dataset.f;
+        if (f === 'qty' || f === 'sum' || f === 'price') {
+          const val = parseNum(e.target.value);
+          if (!Number.isFinite(val) || val < 0) { toast(t('err_bad_number'), true); drawRows(); return; }
+          if (f === 'price') r.sum = Math.round(val * (Number(r.qty) || 0) * 100) / 100;
+          else if (f === 'qty') { const pr = rowPrice(r); r.qty = val; r.sum = Math.round(pr * val * 100) / 100; }
+          else r.sum = val;
+          // обновляем цену и сумму в строке
+          tr.querySelector('[data-f="qty"]').value = fmt(r.qty);
+          tr.querySelector('[data-f="price"]').value = fmt(rowPrice(r));
+          tr.querySelector('[data-f="sum"]').value = fmt(r.sum);
+        } else r[f] = e.target.value;
+        drawTotals(); saveSoon();
+      });
+      rowsEl.addEventListener('click', (e) => {
+        if (!e.target.closest('[data-del]')) return;
+        o.rows.splice(Number(e.target.closest('tr').dataset.i), 1); drawRows(); saveSoon();
+      });
+      area.querySelector('#of-add-row').addEventListener('click', () => { o.rows.push({ name: '', unit: 'шт', qty: 1, sum: 0 }); drawRows(); rowsEl.querySelector('tr:last-child [data-f="name"]')?.focus(); });
+      area.querySelector('#of-from-calc').addEventListener('click', async () => {
+        if (o.rows.length && !(await confirmBox(t('ofReplaceRows'), t('ofReplaceRowsOk')))) return;
+        const fresh = await api('GET', `/api/projects/${project.id}`);
+        project.items = fresh.items; project.margin = fresh.margin;
+        o.rows = offerRowsFromCalc(project); o.vat = fresh.vat_on !== 0;
+        area.querySelector('#of-vat').checked = o.vat;
+        drawRows(); save();
+      });
+      area.querySelector('#of-vat').addEventListener('change', (e) => { o.vat = e.target.checked; drawTotals(); saveSoon(); });
+    };
+
+    const drawDoc = () => { area.innerHTML = `<div class="offer-wrap">${offerSheetHtml(o)}</div>`; };
+    const draw = () => {
+      body.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
+      body.querySelectorAll('[data-lang-doc]').forEach((b) => b.classList.toggle('on', b.dataset.langDoc === (o.lang || 'ru')));
+      (view === 'edit' ? drawEditor : drawDoc)();
+    };
+    body.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => { view = b.dataset.view; draw(); }));
+    const fitEl = body.querySelector('#of-fit');
+    fitEl.checked = o.fitOne !== false;
+    fitEl.addEventListener('change', () => { o.fitOne = fitEl.checked; saveSoon(); });
+    body.querySelector('#of-print').addEventListener('click', async () => {
+      if (saveTimer) await save();
+      if (view !== 'doc') { view = 'doc'; draw(); }
+      const sheet = area.querySelector('.offer-sheet');
+      await waitImages(sheet);
+      if (o.fitOne !== false) {
+        const btn = body.querySelector('#of-print'), label = btn.textContent;
+        btn.disabled = true; btn.textContent = t('ofPdfMaking');
+        try { await printCanvasA4(await renderOfferCanvas(o, 3)); }
+        catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
+        finally { btn.disabled = false; btn.textContent = label; }
+        return;
+      }
+      document.body.classList.add('printing-offer');
+      window.print();
+      document.body.classList.remove('printing-offer');
+      resetLayout(sheet);
+    });
+    const pdfName = () => {
+      const slug = String(project.name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+      return `${o.lang === 'uz' ? 'TT' : 'КП'}-${project.number}${slug ? '-' + slug : ''}.pdf`;
+    };
+    const makePdf = async (btn) => {
+      if (saveTimer) await save();
+      const label = btn.textContent;
+      btn.disabled = true; btn.textContent = t('ofPdfMaking');
+      try { return await offerPdfBlob(o); }
+      catch (err) { console.error(err); toast(t('ofPdfFailed'), true); return null; }
+      finally { btn.disabled = false; btn.textContent = label; }
+    };
+    body.querySelector('#of-pdf').addEventListener('click', async (e) => {
+      const blob = await makePdf(e.currentTarget);
+      if (blob) { downloadBlob(blob, pdfName()); toast(t('ofPdfSaved')); }
+    });
+    // Список единиц для подсказок
+    if (!document.getElementById('punit-list')) {
+      const dl = document.createElement('datalist'); dl.id = 'punit-list';
+      dl.innerHTML = UNITS.map(([u]) => `<option value="${esc(u)}"></option>`).join('');
+      body.appendChild(dl);
+    }
+    draw();
   }
 
   // ---------- Материалы ----------
@@ -926,6 +1503,14 @@
     });
   }
 
+  const COMPANY_FIELDS = [
+    ['name', 'coName'], ['legalName', 'coLegalName'], ['byline', 'coByline'], ['address', 'coAddress'], ['account', 'coAccount'], ['bank', 'coBank'],
+    ['mfo', 'coMfo'], ['inn', 'coInn'], ['oked', 'coOked'], ['phone', 'coPhone'], ['site', 'coSite'],
+    ['city', 'coCity'], ['directorTitle', 'coDirectorTitle'], ['director', 'coDirector'], ['brand', 'coBrand'],
+    ['name_uz', 'coNameUz'], ['address_uz', 'coAddressUz'], ['bank_uz', 'coBankUz'], ['city_uz', 'coCityUz'], ['directorTitle_uz', 'coDirectorTitleUz'],
+    ['executor', 'coExecutor'], ['executorPhone', 'coExecutorPhone'],
+  ];
+
   // ---------- Админ-панель ----------
   async function viewAdmin() {
     if (!isAdmin()) { location.hash = '#/projects'; return; }
@@ -946,6 +1531,15 @@
           <button class="primary" type="submit">${t('save')}</button>
         </div>
         <div class="error" id="settings-error"></div>
+      </form>
+      <form class="card" id="company-form" novalidate>
+        <h2>${t('companyTitle')}</h2>
+        <p class="muted small" style="margin:-8px 0 12px">${t('companyHint')}</p>
+        <div class="form-grid">
+          ${COMPANY_FIELDS.map(([k, label]) => `<div class="${['address', 'bank', 'address_uz', 'bank_uz'].includes(k) ? 'wide' : ''}"><label for="co-${k}">${t(label)}</label><input id="co-${k}" name="${k}" value="${esc(state.company[k] || '')}"></div>`).join('')}
+        </div>
+        <div class="form-actions"><button class="primary" type="submit">${t('save')}</button></div>
+        <div class="error" id="company-error"></div>
       </form>
       <div class="card">
         <h2>${t('usersTitle')}</h2>
@@ -979,6 +1573,15 @@
         </table></div>
       </div>`);
 
+    const coForm = main.querySelector('#company-form');
+    coForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      try {
+        state.company = await api('PUT', '/api/company', Object.fromEntries(new FormData(coForm)));
+        main.querySelector('#company-error').textContent = '';
+        toast(t('saved'));
+      } catch (err) { main.querySelector('#company-error').textContent = errText(err); }
+    });
     const sForm = main.querySelector('#settings-form');
     sForm.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -1054,6 +1657,7 @@
       const me = await api('GET', '/api/me');
       state.user = me.user;
       state.settings = me.settings;
+      state.company = me.company || {};
       if (!location.hash || location.hash === '#/') location.hash = '#/projects';
       else route();
     } catch (err) {

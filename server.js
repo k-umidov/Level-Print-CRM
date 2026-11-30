@@ -85,12 +85,15 @@ if (!hasColumn('project_items', 'source')) {
   db.exec("UPDATE project_items SET source = 'manual' WHERE material_id IS NULL");
 }
 if (!hasColumn('project_items', 'price_id')) db.exec('ALTER TABLE project_items ADD COLUMN price_id INTEGER REFERENCES price_list(id) ON DELETE SET NULL');
+// Своя маржа позиции; NULL — берётся маржа проекта
+if (!hasColumn('project_items', 'margin')) db.exec('ALTER TABLE project_items ADD COLUMN margin REAL');
 
 // Проект: своя маржа, НДС вкл/выкл, данные клиента и локация
 for (const [col, def] of [
   ['margin', 'REAL'], ['vat_on', 'INTEGER NOT NULL DEFAULT 1'],
   ['client_name', "TEXT NOT NULL DEFAULT ''"], ['client_phone', "TEXT NOT NULL DEFAULT ''"], ['client_telegram', "TEXT NOT NULL DEFAULT ''"],
   ['location', "TEXT NOT NULL DEFAULT ''"], ['lat', 'REAL'], ['lng', 'REAL'], ['notes', "TEXT NOT NULL DEFAULT ''"],
+  ['offer', "TEXT NOT NULL DEFAULT ''"],
 ]) if (!hasColumn('projects', col)) db.exec(`ALTER TABLE projects ADD COLUMN ${col} ${def}`);
 db.exec(`
   CREATE TABLE IF NOT EXISTS project_photos (
@@ -103,6 +106,41 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
 `);
+if (!hasColumn('project_photos', 'purpose')) db.exec("ALTER TABLE project_photos ADD COLUMN purpose TEXT NOT NULL DEFAULT 'project'");
+
+// Реквизиты компании для документов (меняет администратор)
+const COMPANY_DEFAULT = {
+  name: 'ООО «SPORTS UNLIMITED»',
+  brand: 'LevelPrint',
+  byline: 'by SPORTS UNLIMITED',
+  legalName: '"SPORTS UNLIMITED" MCHJ XK',
+  address: 'г. Ташкент, Шайхантахурский район, ул. Фаол, 24-уй',
+  account: '2020 8000 0051 8139 0001',
+  bank: 'АТ «Капиталбанк», Головной офис, г. Ташкент',
+  mfo: '01158',
+  inn: '307148030',
+  oked: '93190',
+  phone: '',
+  site: '',
+  director: 'MUMINOV JASUR BAXTIYAROVICH',
+  directorTitle: 'Директор',
+  city: 'г. Ташкент',
+  name_uz: '«SPORTS UNLIMITED» MChJ',
+  address_uz: 'Toshkent sh., Shayxontohur tumani, Faol koʻchasi, 24-uy',
+  bank_uz: 'Toshkent sh., «Kapitalbank» AT bankining «Bosh ofisi»',
+  city_uz: 'Toshkent sh.',
+  directorTitle_uz: 'Direktor',
+  executor: 'I.Abdumutalov',
+  executorPhone: '+998 (95) 120-00-49',
+};
+const COMPANY_KEYS = Object.keys(COMPANY_DEFAULT);
+function getCompany() {
+  const row = db.prepare("SELECT value FROM settings WHERE key = 'company'").get();
+  let saved = {};
+  try { saved = row ? JSON.parse(row.value) : {}; } catch {}
+  return { ...COMPANY_DEFAULT, ...saved };
+}
+
 const UPLOADS = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOADS, { recursive: true });
 
@@ -146,8 +184,21 @@ function currentUser(req) {
   if (!row || row.expires_at < Date.now() || !row.active) return null;
   return { id: row.id, name: row.name, login: row.login, role: row.role, position: row.position, token };
 }
-function sessionCookie(token, maxAgeSec) {
-  return `lp_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSec}`;
+// На хостинге сайт работает за веб-сервером (Apache/Passenger): адрес клиента и протокол приходят в заголовках.
+// Доверяем им, только если соединение пришло с этой же машины (то есть от прокси, а не напрямую из интернета).
+const isLocalPeer = (req) => {
+  const a = req.socket.remoteAddress;
+  return !a || a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
+};
+function clientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+  return isLocalPeer(req) && fwd.length ? fwd[fwd.length - 1] : (req.socket.remoteAddress || 'local');
+}
+// Cookie с пометкой Secure (только по HTTPS): включается переменной LP_HTTPS=1 или когда прокси сообщает https
+const isHttps = (req) => process.env.LP_HTTPS === '1' || req.socket.encrypted
+  || (isLocalPeer(req) && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
+function sessionCookie(token, maxAgeSec, req) {
+  return `lp_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSec}${req && isHttps(req) ? '; Secure' : ''}`;
 }
 
 // ---------- Помощники ----------
@@ -194,11 +245,12 @@ function projectTotals(projectId, settings = getSettings()) {
   const pr = db.prepare('SELECT margin, vat_on FROM projects WHERE id = ?').get(projectId) || {};
   const margin = pr.margin ?? settings.margin;
   const vatRate = pr.vat_on === 0 ? 0 : settings.vat;
-  const { cost, retail } = db.prepare(`SELECT
+  const { cost, marked, retail } = db.prepare(`SELECT
       COALESCE(SUM(CASE WHEN source != 'price' THEN qty * price END), 0) AS cost,
+      COALESCE(SUM(CASE WHEN source != 'price' THEN qty * price * COALESCE(margin, ?) END), 0) AS marked,
       COALESCE(SUM(CASE WHEN source = 'price' THEN qty * price END), 0) AS retail
-    FROM project_items WHERE project_id = ?`).get(projectId);
-  const withMargin = cost * margin + retail;
+    FROM project_items WHERE project_id = ?`).get(margin, projectId);
+  const withMargin = marked + retail;
   const vat = withMargin * vatRate / 100;
   return { cost, retail, withMargin, vat, total: withMargin + vat };
 }
@@ -242,11 +294,11 @@ route('POST', '/api/setup', async (req, _p, res) => {
   const { lastInsertRowid } = db.prepare("INSERT INTO users (name, login, pass_hash, role, position) VALUES (?, ?, ?, 'admin', 'director')")
     .run(name, login, hashPassword(password));
   const token = createSession(Number(lastInsertRowid));
-  send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
+  send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400, req) });
 });
 
 route('POST', '/api/login', async (req, _p, res) => {
-  const ip = req.socket.remoteAddress;
+  const ip = clientIp(req);
   if (tooManyAttempts(ip)) throw new HttpError(429, 'too_many');
   const b = await readBody(req);
   const user = db.prepare('SELECT * FROM users WHERE login = ?').get(str(b.login, 50));
@@ -257,16 +309,16 @@ route('POST', '/api/login', async (req, _p, res) => {
   if (!user.active) throw new HttpError(403, 'blocked');
   failedLogins.delete(ip);
   const token = createSession(user.id);
-  send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400) });
+  send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400, req) });
 });
 route('POST', '/api/logout', (req, _p, res) => {
   const token = parseCookies(req).lp_session;
   if (token) db.prepare('DELETE FROM sessions WHERE token = ?').run(token);
-  send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0) });
+  send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie('', 0, req) });
 });
 route('GET', '/api/me', (req) => {
   const u = requireUser(req);
-  return { user: { id: u.id, name: u.name, login: u.login, role: u.role, position: u.position }, settings: getSettings() };
+  return { user: { id: u.id, name: u.name, login: u.login, role: u.role, position: u.position }, settings: getSettings(), company: getCompany() };
 });
 
 // Материалы: смотреть могут все, менять — только администратор
@@ -324,7 +376,7 @@ route('GET', '/api/projects/:id', (req, p) => {
   const project = db.prepare(`SELECT p.*, u.name AS author FROM projects p LEFT JOIN users u ON u.id = p.created_by WHERE p.id = ?`).get(p.id);
   if (!project) throw new HttpError(404, 'not_found');
   project.items = db.prepare('SELECT * FROM project_items WHERE project_id = ? ORDER BY id').all(p.id);
-  project.photos = db.prepare('SELECT id, original_name, created_at FROM project_photos WHERE project_id = ? ORDER BY id').all(p.id);
+  project.photos = db.prepare('SELECT id, original_name, created_at, purpose FROM project_photos WHERE project_id = ? ORDER BY id').all(p.id);
   if (project.margin == null) project.margin = getSettings().margin;
   return project;
 });
@@ -342,14 +394,19 @@ route('PUT', '/api/projects/:id', async (req, p) => {
   if (has('vat_on')) next.vat_on = b.vat_on ? 1 : 0;
   for (const k of ['client_name', 'client_phone', 'client_telegram', 'location']) if (has(k)) next[k] = str(b[k], 300);
   if (has('notes')) next.notes = str(b.notes, 5000);
+  if (has('offer')) {
+    const json = JSON.stringify(b.offer ?? {});
+    if (json.length > 100000) throw new HttpError(413, 'too_large');
+    next.offer = json;
+  }
   for (const k of ['lat', 'lng']) if (has(k)) {
     if (b[k] === null || b[k] === '') next[k] = null;
     else { const v = Number(b[k]); if (!Number.isFinite(v) || Math.abs(v) > 180) throw new HttpError(400, 'bad_number'); next[k] = v; }
   }
   if (db.prepare('SELECT 1 FROM projects WHERE number = ? AND id != ?').get(next.number, p.id)) throw new HttpError(409, 'number_taken');
   db.prepare(`UPDATE projects SET name = ?, number = ?, margin = ?, vat_on = ?, client_name = ?, client_phone = ?, client_telegram = ?,
-    location = ?, lat = ?, lng = ?, notes = ? WHERE id = ?`).run(next.name, next.number, next.margin, next.vat_on, next.client_name,
-    next.client_phone, next.client_telegram, next.location, next.lat, next.lng, next.notes, p.id);
+    location = ?, lat = ?, lng = ?, notes = ?, offer = ? WHERE id = ?`).run(next.name, next.number, next.margin, next.vat_on, next.client_name,
+    next.client_phone, next.client_telegram, next.location, next.lat, next.lng, next.notes, next.offer, p.id);
   return { ok: true };
 });
 route('DELETE', '/api/projects/:id', (req, p) => {
@@ -380,8 +437,9 @@ route('POST', '/api/projects/:id/photos', async (req, p) => {
   fs.writeFileSync(path.join(UPLOADS, fileName), Buffer.concat(chunks));
   let original = '';
   try { original = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch {}
-  const { lastInsertRowid } = db.prepare('INSERT INTO project_photos (project_id, file, mime, original_name, uploaded_by) VALUES (?, ?, ?, ?, ?)')
-    .run(p.id, fileName, mime, original.slice(0, 200), u.id);
+  const purpose = req.headers['x-photo-purpose'] === 'offer' ? 'offer' : 'project';
+  const { lastInsertRowid } = db.prepare('INSERT INTO project_photos (project_id, file, mime, original_name, uploaded_by, purpose) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(p.id, fileName, mime, original.slice(0, 200), u.id, purpose);
   return { id: Number(lastInsertRowid) };
 });
 route('GET', '/api/photos/:id', (req, p, res) => {
@@ -432,8 +490,20 @@ route('PUT', '/api/items/:id', async (req, p) => {
   const b = await readBody(req);
   const name = str(b.name);
   if (!name) throw new HttpError(400, 'required');
-  db.prepare('UPDATE project_items SET name = ?, unit = ?, qty = ?, price = ? WHERE id = ?')
-    .run(name, str(b.unit, 20) || 'шт', num(b.qty), num(b.price), p.id);
+  const cur = db.prepare('SELECT margin FROM project_items WHERE id = ?').get(p.id);
+  if (!cur) throw new HttpError(404, 'not_found');
+  let margin = cur.margin;
+  if (Object.prototype.hasOwnProperty.call(b, 'margin')) {
+    if (b.margin === null || b.margin === '') margin = null;
+    else { margin = num(b.margin); if (margin <= 0 || margin > 100) throw new HttpError(400, 'bad_number'); }
+  }
+  db.prepare('UPDATE project_items SET name = ?, unit = ?, qty = ?, price = ?, margin = ? WHERE id = ?')
+    .run(name, str(b.unit, 20) || 'шт', num(b.qty), num(b.price), margin, p.id);
+  return { ok: true };
+});
+route('POST', '/api/projects/:id/reset-margins', (req, p) => {
+  requireUser(req);
+  db.prepare('UPDATE project_items SET margin = NULL WHERE project_id = ?').run(p.id);
   return { ok: true };
 });
 route('DELETE', '/api/items/:id', (req, p) => {
@@ -483,6 +553,40 @@ route('DELETE', '/api/users/:id', (req, p) => {
   if (Number(p.id) === me.id) throw new HttpError(400, 'self_lock');
   db.prepare('DELETE FROM users WHERE id = ?').run(p.id);
   return { ok: true };
+});
+// Перевод текстов КП между русским и узбекским через Google Переводчик
+const TR_LANGS = ['ru', 'uz'];
+async function googleTranslate(text, from, to) {
+  const url = `https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=${from}&tl=${to}&q=${encodeURIComponent(text)}`;
+  const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
+  if (!res.ok) throw new Error('translate http ' + res.status);
+  const data = await res.json();
+  return (data[0] || []).map((seg) => seg[0]).join('');
+}
+route('POST', '/api/translate', async (req) => {
+  requireUser(req);
+  const b = await readBody(req);
+  if (!TR_LANGS.includes(b.from) || !TR_LANGS.includes(b.to) || !Array.isArray(b.texts) || b.texts.length > 100) throw new HttpError(400, 'bad_request');
+  const texts = b.texts.map((x) => String(x ?? '').slice(0, 4000));
+  try {
+    const out = [];
+    for (let i = 0; i < texts.length; i += 5) {               // по 5 запросов одновременно
+      out.push(...await Promise.all(texts.slice(i, i + 5).map((x) => (x.trim() ? googleTranslate(x, b.from, b.to) : x))));
+    }
+    return { texts: out };
+  } catch (err) {
+    console.error('translate:', err.message);
+    throw new HttpError(502, 'translate_failed');
+  }
+});
+
+route('PUT', '/api/company', async (req) => {
+  requireAdmin(req);
+  const b = await readBody(req);
+  const next = {};
+  for (const k of COMPANY_KEYS) next[k] = str(b[k] ?? COMPANY_DEFAULT[k], 300);
+  db.prepare("INSERT INTO settings (key, value) VALUES ('company', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(next));
+  return getCompany();
 });
 route('PUT', '/api/settings', async (req) => {
   requireAdmin(req);

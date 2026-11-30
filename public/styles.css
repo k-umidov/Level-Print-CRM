@@ -296,3 +296,171 @@ textarea:focus { outline: none; border-color: var(--red); box-shadow: 0 0 0 3px 
   .page-head { flex-wrap: wrap; }
 }
 .tabs { overflow-y: hidden; scrollbar-width: thin; }
+
+/* Маржа каждой позиции */
+#items { min-width: 880px; }
+#items th:nth-child(7) { width: 92px; }
+#items th:nth-child(8) { width: 120px; }
+#items th:nth-child(9) { width: 44px; }
+.item-margin { display: inline-flex; align-items: center; gap: 3px; }
+.item-margin span { color: var(--text-3); }
+.item-margin input { width: 58px; text-align: center; padding: 0 4px; }
+.item-margin.own input { border-color: var(--red); background: var(--red-soft); font-weight: 600; }
+.calc-setting button.link { align-self: flex-start; font-size: 12px; margin-top: 2px; }
+@media print { .item-margin input { width: auto; background: none !important; border: none; } }
+
+/* ---------- Коммерческое предложение: редактор ---------- */
+.offer-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 8px 0; }
+.offer-bar .primary { margin-left: auto; }
+.of-sec h2 { margin-bottom: 14px; }
+.of-req-preview { display: flex; gap: 16px; align-items: center; font-size: 13px; line-height: 1.6; color: var(--text-2); }
+.of-req-preview img { width: 110px; background: #262626; padding: 8px 10px; border-radius: 8px; }
+.of-slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 12px; }
+.of-slot { border: 1px solid var(--line); border-radius: 12px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.of-slot-img { aspect-ratio: 16 / 10; border: 2px dashed var(--line); border-radius: 8px; display: flex; align-items: center; justify-content: center; overflow: hidden; background: var(--bg); }
+.of-slot-img img { width: 100%; height: 100%; object-fit: contain; }
+.of-slot-actions { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.of-slot-actions .icon { margin-left: auto; }
+.upload-btn.small { height: 32px; font-size: 13px; padding: 0 10px; }
+.of-rows input { height: 32px; }
+label.check { display: inline-flex; align-items: center; gap: 8px; margin: 0 0 0 8px; font-size: 14px; color: var(--text); cursor: pointer; }
+label.check input { width: 18px; height: 18px; accent-color: var(--red); }
+
+/* ---------- Коммерческое предложение: документ (A4) ---------- */
+.offer-wrap { overflow-x: auto; padding-bottom: 8px; }
+.offer-sheet {
+  width: 210mm; min-height: 297mm; margin: 0 auto; background: #fff; color: #1c1c1e;
+  box-shadow: 0 2px 14px rgba(0,0,0,.12); padding: 0 16mm 14mm; box-sizing: border-box;
+  font-family: "Segoe UI", Arial, sans-serif; font-size: 11pt; line-height: 1.45;
+  -webkit-print-color-adjust: exact; print-color-adjust: exact;
+}
+.of-head { background: #262626; margin: 0 -16mm; padding: 9mm 0 6mm; text-align: center; }
+.of-head img { width: 64mm; display: block; margin: 0 auto; }
+.of-byline { color: #e9e7e1; font-size: 10pt; letter-spacing: .06em; margin-top: 1mm; font-weight: 600; }
+.of-req { text-align: center; font-size: 8.5pt; color: #444; border-bottom: 1px solid #d0cec8; padding: 4mm 0 3mm; line-height: 1.5; }
+.of-meta { display: flex; justify-content: space-between; align-items: flex-end; margin: 5mm 0 4mm; font-size: 10.5pt; }
+.of-to { display: inline-block; min-width: 60mm; border-bottom: 1px solid #555; padding: 0 2mm; }
+.of-title { text-align: center; color: #b71c1c; font-size: 15pt; font-weight: 700; margin: 2mm 0 4mm; letter-spacing: .02em; }
+.of-intro { white-space: pre-wrap; margin: 0 0 3mm; }
+.of-list { margin: 0 0 4mm; padding-left: 7mm; }
+.of-list li { margin-bottom: 1mm; }
+.of-imgs { display: grid; gap: 6mm; margin: 4mm 0 5mm; }
+.of-imgs-1 { grid-template-columns: 1fr; }
+.of-imgs-2 { grid-template-columns: 1fr 1fr; }
+.of-imgs-3 { grid-template-columns: 1fr 1fr 1fr; }
+.of-img { margin: 0; text-align: center; break-inside: avoid; }
+.of-img img { width: 100%; max-height: 60mm; object-fit: contain; display: block; margin: 0 auto; }
+.of-img-empty { height: 45mm; border: 1.5px dashed #b8b6b0; border-radius: 2mm; display: flex; align-items: center; justify-content: center; color: #9a9893; font-size: 9pt; }
+.of-img figcaption { font-size: 9pt; color: #555; margin-top: 2mm; }
+.of-h2 { color: #b71c1c; font-size: 12.5pt; font-weight: 700; margin: 5mm 0 2.5mm; }
+.of-table { width: 100%; border-collapse: collapse; font-size: 10pt; break-inside: avoid; }
+.of-table th { background: #ecebe7; font-weight: 600; text-align: left; }
+.of-table th, .of-table td { border: 1px solid #bdbbb5; padding: 2mm 2.5mm; vertical-align: top; }
+.of-table td.num { text-align: right; white-space: nowrap; }
+.of-table .of-sum td { background: #f6f5f2; }
+.of-total { margin: 4mm 0 2mm; font-size: 11pt; }
+.of-sign { margin-top: 9mm; break-inside: avoid; }
+.of-sign-row { display: flex; justify-content: space-between; gap: 8mm; margin-top: 5mm; flex-wrap: wrap; }
+
+@media print {
+  @page { size: A4; margin: 0; }
+  body.printing-offer .sidebar, body.printing-offer .page-head, body.printing-offer .tabs,
+  body.printing-offer .offer-bar, body.printing-offer .print-head, body.printing-offer .toast { display: none !important; }
+  body.printing-offer .layout { display: block; }
+  body.printing-offer .main { padding: 0; max-width: none; }
+  body.printing-offer .offer-wrap { overflow: visible; padding: 0; }
+  body.printing-offer .offer-sheet { box-shadow: none; margin: 0; }
+}
+.form-grid > div:has(#of-title) { grid-column: 1 / -1; }
+.of-table th { white-space: nowrap; }
+
+/* КП: новый логотип (фон #121212) и способы оплаты */
+.of-head { background: #121212; padding: 7mm 0 6mm; }
+.of-head img { width: 70mm; }
+.of-req-preview img { background: #121212; width: 130px; padding: 6px; }
+.of-paysec { break-inside: avoid; }
+.of-pay { display: flex; gap: 14mm; margin: 2mm 0 2mm; }
+.of-pay figure { margin: 0; text-align: center; }
+.of-pay img { width: 34mm; height: 34mm; display: block; image-rendering: pixelated; border: 1px solid #e2e0da; padding: 1.5mm; background: #fff; }
+.of-pay figcaption { margin-top: 2mm; font-weight: 700; font-size: 11pt; }
+.of-pay-edit { gap: 24px; margin-top: 12px; }
+.of-pay-edit img { width: 120px; height: 120px; }
+.doc-lang { align-items: center; }
+/* Логотипы Click и Payme под QR-кодами */
+.of-pay figcaption { display: flex; justify-content: center; }
+.of-pay img.pay-logo { width: auto; height: 7mm; max-width: 34mm; border: none; padding: 0; background: none; image-rendering: auto; object-fit: contain; }
+.of-pay-edit img.pay-logo { height: 26px; max-width: 120px; }
+
+/* КП: кнопки сохранения и отправки */
+.of-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-left: auto; }
+.offer-bar .of-actions .primary { margin-left: 0; }
+.of-actions label.check { margin: 0 6px 0 0; font-size: 13px; }
+.send-dlg h2 { margin-bottom: 4px; }
+.send-list { display: flex; flex-direction: column; gap: 8px; margin: 12px 0; }
+.send-list button { width: 100%; text-align: left; height: auto; min-height: 40px; white-space: normal; padding: 8px 14px; }
+.send-dlg textarea { margin-bottom: 4px; }
+.send-dlg .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
+@media print { body.printing-offer #dialog, body.printing-offer #toast { display: none !important; } }
+/* КП компактнее, чтобы обычное предложение помещалось на один лист без уменьшения */
+.offer-sheet { font-size: 10.5pt; line-height: 1.4; padding: 0 14mm 10mm; }
+.of-head { margin: 0 -14mm; padding: 5mm 0 4mm; }
+.of-head img { width: 56mm; }
+.of-req { padding: 2.5mm 0 2mm; font-size: 8pt; }
+.of-meta { margin: 3.5mm 0 2.5mm; }
+.of-title { font-size: 14pt; margin: 1mm 0 3mm; }
+.of-imgs { gap: 5mm; margin: 3mm 0 3mm; }
+.of-img img { max-height: 50mm; }
+.of-img-empty { height: 34mm; }
+.of-img figcaption { margin-top: 1mm; font-size: 8.5pt; }
+.of-h2 { font-size: 12pt; margin: 3.5mm 0 2mm; }
+.of-table { font-size: 9.5pt; }
+.of-table th, .of-table td { padding: 1.3mm 2.2mm; }
+.of-total { margin: 3mm 0 1mm; }
+.of-list { margin-bottom: 2.5mm; }
+.of-list li { margin-bottom: .5mm; }
+.of-pay img { width: 28mm; height: 28mm; }
+.of-pay img.pay-logo { height: 6mm; }
+.of-sign { margin-top: 6mm; }
+.of-sign-row { margin-top: 4mm; }
+
+/* КП: банковские реквизиты рядом с QR-кодами */
+.of-pay-grid { display: flex; gap: 6mm; align-items: stretch; margin-top: 1.5mm; }
+.of-bank { flex: 1 1 auto; border: 1px solid #d6d4ce; border-radius: 2mm; padding: 2.5mm 3.5mm; }
+.of-qr { flex: none; border: 1px solid #d6d4ce; border-radius: 2mm; padding: 2.5mm 3.5mm; }
+.of-pay-sub { font-weight: 700; font-size: 9.5pt; margin-bottom: 1.5mm; color: #1c1c1e; }
+.of-bank table { border-collapse: collapse; width: 100%; font-size: 9pt; }
+.of-bank th { text-align: left; font-weight: 400; color: #6b6a66; padding: .6mm 3mm .6mm 0; white-space: nowrap; vertical-align: top; width: 1%; }
+.of-bank td { padding: .6mm 0; color: #1c1c1e; }
+.of-qr .of-pay { gap: 6mm; margin: 0; }
+.of-qr .of-pay img:not(.pay-logo) { width: 26mm; height: 26mm; }
+
+/* КП: № и дата слева, «Кому» справа; исполнитель под подписью */
+.of-meta { align-items: flex-start; }
+.of-meta-left { line-height: 1.5; }
+.of-regno { font-weight: 600; }
+.of-meta-right { text-align: right; padding-top: 1mm; }
+.of-exec { margin-top: 5mm; font-size: 9pt; color: #444; line-height: 1.5; }
+
+/* КП: таблица с ценой за единицу и НДС по строкам */
+.of-table { table-layout: auto; font-size: 9pt; }
+.of-table th { white-space: normal; line-height: 1.25; vertical-align: bottom; }
+.of-table .c-no { width: 7mm; }
+.of-table .c-unit { width: 13mm; }
+.of-table .c-qty { width: 13mm; }
+.of-table .c-money { width: 22mm; text-align: right; }
+.of-table.with-vat .c-money { width: 21mm; }
+.of-table td.num { text-align: right; white-space: nowrap; }
+.of-table .of-grand td { background: #262626; color: #fff; border-color: #262626; font-size: 10pt; padding-top: 2mm; padding-bottom: 2mm; }
+.of-table .of-grand .of-note { font-weight: 400; color: #d3d1c7; font-size: 8.5pt; }
+/* «Кому»: название клиента сразу после слова, без большого отступа */
+.of-meta-right { text-align: left; max-width: 95mm; }
+.of-to { min-width: 0; display: inline; padding: 0 1mm; border-bottom: 1px solid #555; }
+
+/* Печать готовой страницы A4 (то же, что в PDF) */
+#print-page { display: none; }
+@media print {
+  body.printing-page > *:not(#print-page) { display: none !important; }
+  body.printing-page { margin: 0; padding: 0; background: #fff; }
+  body.printing-page #print-page { display: block; margin: 0; padding: 0; }
+  body.printing-page #print-page img { display: block; width: 210mm; height: 297mm; object-fit: fill; margin: 0; }
+}
