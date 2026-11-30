@@ -191,7 +191,20 @@ db.exec(`
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   CREATE INDEX IF NOT EXISTS lead_receipts_lead ON lead_receipts(lead_id);
+  CREATE TABLE IF NOT EXISTS lead_photos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    file TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    original_name TEXT NOT NULL DEFAULT '',
+    uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
 `);
+// КП и способ оплаты хранятся в заявке
+if (!hasColumn('leads', 'offer')) db.exec("ALTER TABLE leads ADD COLUMN offer TEXT NOT NULL DEFAULT ''");
+if (!hasColumn('leads', 'pay_method')) db.exec("ALTER TABLE leads ADD COLUMN pay_method TEXT NOT NULL DEFAULT ''");
+const PAY_METHODS = ['transfer', 'click', 'payme'];
 // Калькуляция внутри заявки: своя маржа, НДС и позиции. При создании проекта переносится в проект.
 if (!hasColumn('leads', 'margin')) db.exec('ALTER TABLE leads ADD COLUMN margin REAL');
 if (!hasColumn('leads', 'vat_on')) db.exec('ALTER TABLE leads ADD COLUMN vat_on INTEGER NOT NULL DEFAULT 1');
@@ -497,6 +510,7 @@ route('GET', '/api/projects/:id', (req, p) => {
   project.items = db.prepare('SELECT * FROM project_items WHERE project_id = ? ORDER BY id').all(p.id);
   project.photos = db.prepare('SELECT id, original_name, created_at, purpose FROM project_photos WHERE project_id = ? ORDER BY id').all(p.id);
   project.receipts = project.lead_id ? receiptsOf(project.lead_id) : [];
+  project.pay_method = project.lead_id ? (db.prepare('SELECT pay_method FROM leads WHERE id = ?').get(project.lead_id)?.pay_method || '') : '';
   if (project.margin == null) project.margin = getSettings().margin;
   return project;
 });
@@ -840,6 +854,7 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
   // Только одобренная заявка: клиент согласен и готов заказывать
   if (lead.status !== 'agreed') throw new HttpError(409, 'lead_not_agreed');
+  if (!PAY_METHODS.includes(lead.pay_method)) throw new HttpError(409, 'pay_method_required');
   if (!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(lead.id)) throw new HttpError(409, 'receipt_required');
   const b = await readBody(req);
   const name = str(b.name) || lead.service || lead.company || lead.client_name;
@@ -912,6 +927,7 @@ function receiptLead(req, leadId) {
 }
 route('POST', '/api/leads/:id/receipts', async (req, p) => {
   const u = receiptLead(req, p.id);
+  if (!PAY_METHODS.includes(getLead(p.id).pay_method)) throw new HttpError(409, 'pay_method_required');
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = RECEIPT_TYPES[mime];
   if (!ext) throw new HttpError(415, 'bad_receipt');
@@ -933,6 +949,71 @@ route('POST', '/api/leads/:id/receipts', async (req, p) => {
     .run(p.id, file, mime, original.slice(0, 200), u.id);
   leadEvent(p.id, u.id, 'receipt', original.slice(0, 200));
   return { id: Number(lastInsertRowid) };
+});
+route('PUT', '/api/leads/:id/pay-method', async (req, p) => {
+  const u = receiptLead(req, p.id);
+  const b = await readBody(req);
+  if (!PAY_METHODS.includes(b.pay_method)) throw new HttpError(400, 'pay_method_required');
+  if (getLead(p.id).pay_method !== b.pay_method) {
+    db.prepare('UPDATE leads SET pay_method = ? WHERE id = ?').run(b.pay_method, p.id);
+    leadEvent(p.id, u.id, 'pay_method', b.pay_method);
+  }
+  return { ok: true };
+});
+// КП по заявке: готовит менеджер до оплаты
+function offerLead(req, leadId) {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const lead = getLead(leadId);
+  if (lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  return u;
+}
+route('PUT', '/api/leads/:id/offer', async (req, p) => {
+  offerLead(req, p.id);
+  const b = await readBody(req);
+  const json = JSON.stringify(b.offer ?? {});
+  if (json.length > 100000) throw new HttpError(413, 'too_large');
+  db.prepare('UPDATE leads SET offer = ? WHERE id = ?').run(json, p.id);
+  return { ok: true };
+});
+route('POST', '/api/leads/:id/photos', async (req, p) => {
+  const u = offerLead(req, p.id);
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const ext = PHOTO_TYPES[mime];
+  if (!ext) throw new HttpError(415, 'bad_image');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 15 * 1024 * 1024) throw new HttpError(413, 'too_large');
+    chunks.push(chunk);
+  }
+  if (!size) throw new HttpError(400, 'bad_image');
+  const file = `l${p.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOADS, file), Buffer.concat(chunks));
+  let original = '';
+  try { original = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch {}
+  const { lastInsertRowid } = db.prepare('INSERT INTO lead_photos (lead_id, file, mime, original_name, uploaded_by) VALUES (?, ?, ?, ?, ?)')
+    .run(p.id, file, mime, original.slice(0, 200), u.id);
+  return { id: Number(lastInsertRowid) };
+});
+route('GET', '/api/lead-photos/:id', (req, p, res) => {
+  const u = requireUser(req);
+  if (!canSection(u, 'leads') && !canSection(u, 'projects')) throw new HttpError(403, 'forbidden');
+  const ph = db.prepare('SELECT * FROM lead_photos WHERE id = ?').get(p.id);
+  if (!ph) throw new HttpError(404, 'not_found');
+  const full = path.join(UPLOADS, ph.file);
+  if (!fs.existsSync(full)) throw new HttpError(404, 'not_found');
+  res.writeHead(200, { 'Content-Type': ph.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+  fs.createReadStream(full).pipe(res);
+});
+route('DELETE', '/api/lead-photos/:id', (req, p) => {
+  const ph = db.prepare('SELECT * FROM lead_photos WHERE id = ?').get(p.id);
+  if (!ph) throw new HttpError(404, 'not_found');
+  offerLead(req, ph.lead_id);
+  db.prepare('DELETE FROM lead_photos WHERE id = ?').run(p.id);
+  fs.rm(path.join(UPLOADS, ph.file), { force: true }, () => {});
+  return { ok: true };
 });
 route('GET', '/api/receipts/:id', (req, p, res) => {
   const u = requireUser(req);
@@ -957,7 +1038,7 @@ route('DELETE', '/api/receipts/:id', (req, p) => {
 
 route('DELETE', '/api/leads/:id', (req, p) => {
   requireAdmin(req);
-  for (const r of db.prepare('SELECT file FROM lead_receipts WHERE lead_id = ?').all(p.id)) fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
+  for (const r of db.prepare('SELECT file FROM lead_receipts WHERE lead_id = ? UNION ALL SELECT file FROM lead_photos WHERE lead_id = ?').all(p.id, p.id)) fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
   db.prepare('DELETE FROM leads WHERE id = ?').run(p.id);
   return { ok: true };
 });
@@ -1109,7 +1190,7 @@ const server = http.createServer(async (req, res) => {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (!pathname.startsWith('/api/')) return serveStatic(req, res);
   // Запросы, меняющие данные, принимаем только как JSON — это защищает от подделки форм с чужих сайтов
-  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/photos$/.test(pathname) || /^\/api\/leads\/\d+\/receipts$/.test(pathname) || pathname === '/api/profile/avatar');
+  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/photos$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos)$/.test(pathname) || pathname === '/api/profile/avatar');
   if (req.method !== 'GET' && !isPhotoUpload && !(req.headers['content-type'] || '').includes('application/json')) {
     return send(res, 415, { error: 'json_only' });
   }

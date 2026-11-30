@@ -181,6 +181,10 @@
       <div class="layout">
         <aside class="sidebar">
           <a class="logo" href="${homeHash()}"><img src="/logo.png" alt="LevelPrint"></a>
+          <button type="button" class="burger" id="burger" aria-label="${esc(t('menu'))}" aria-expanded="false" aria-controls="drawer">
+            <span class="burger-box" aria-hidden="true"><i></i><i></i><i></i></span><span class="burger-dot" id="burger-dot" hidden></span>
+          </button>
+          <div class="drawer" id="drawer">
           <nav class="nav">
             ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
@@ -196,12 +200,29 @@
             <div class="prefs">${langSwitch()}${themeButton()}</div>
             <div><button class="link" id="logout">${t('logout')}</button></div>
           </div>
+          </div>
         </aside>
+        <div class="nav-backdrop" id="nav-backdrop"></div>
         <main class="main" id="main">${content}</main>
       </div>`;
     bindLang(app, route);
     bindTheme(app);
     refreshBadge();
+    // Открыть/закрыть меню на телефоне
+    const burger = document.getElementById('burger');
+    const setMenu = (open) => {
+      document.body.classList.toggle('menu-open', open);
+      burger.setAttribute('aria-expanded', String(open));
+      burger.setAttribute('aria-label', t(open ? 'menuClose' : 'menu'));
+    };
+    document.body.classList.remove('menu-open');
+    burger.addEventListener('click', () => setMenu(!document.body.classList.contains('menu-open')));
+    document.getElementById('nav-backdrop').addEventListener('click', () => setMenu(false));
+    document.querySelectorAll('#drawer .nav a, #drawer .user').forEach((a) => a.addEventListener('click', () => setMenu(false)));
+    if (!window.__menuEsc) {
+      window.__menuEsc = true;
+      document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('menu-open')) document.getElementById('burger')?.click(); });
+    }
     document.getElementById('logout').addEventListener('click', async () => {
       await api('POST', '/api/logout').catch(() => {});
       state.user = null;
@@ -424,7 +445,7 @@
   }
 
   // ---------- Проект: вкладки ----------
-  const PROJECT_TABS = [['calc', 'tabCalc'], ['client', 'tabClient'], ['info', 'tabInfo'], ['offer', 'tabOffer']];
+  const PROJECT_TABS = [['calc', 'tabCalc'], ['client', 'tabClient'], ['info', 'tabInfo']];
   async function viewProject(id, tab = 'calc') {
     if (!PROJECT_TABS.some(([k]) => k === tab)) tab = 'calc';
     const project = await api('GET', `/api/projects/${id}`);
@@ -461,8 +482,7 @@
     const body = main.querySelector('#tab-body');
     if (tab === 'calc') await tabCalc(project, body);
     else if (tab === 'client') tabClient(project, body);
-    else if (tab === 'info') tabInfo(project, body);
-    else tabOffer(project, body);
+    else tabInfo(project, body);
   }
 
   async function deleteProject(project) {
@@ -773,7 +793,7 @@
       </form>
       ${project.receipts && project.receipts.length ? `
       <div class="card">
-        <div class="photos-head"><h2>${t('receiptTitle')}</h2>${project.lead_id && has('leads') ? `<a class="btn-link" href="#/lead/${project.lead_id}">${t('receiptFromLead', { n: leadNo(project.lead_id) })}</a>` : ''}</div>
+        <div class="photos-head"><h2>${t('receiptTitle')}${project.pay_method ? ` <span class="tag">${esc(payName(project.pay_method))}</span>` : ''}</h2>${project.lead_id && has('leads') ? `<a class="btn-link" href="#/lead/${project.lead_id}">${t('receiptFromLead', { n: leadNo(project.lead_id) })}</a>` : ''}</div>
         ${receiptsHtml(project.receipts, false)}
       </div>` : ''}
       <div class="card">
@@ -825,7 +845,7 @@
         status.textContent = t('uploading', { n: done + 1, total: files.length });
         try {
           const file = await shrinkImage(f);
-          const res = await fetch(`/api/projects/${project.id}/photos`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name) }, body: file });
+          const res = await fetch(cfg.uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name) }, body: file });
           if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'unknown');
           done++;
         } catch { failed++; }
@@ -962,6 +982,8 @@
   };
 
   // Документ КП (то, что видит клиент и что печатается)
+  // Адрес изображений КП (у заявки — свои изображения)
+  let offerPhotoUrl = (id) => `/api/photos/${id}`;
   function offerSheetHtml(o) {
     const L = o.lang === 'uz' ? 'uz' : 'ru', d = (k, v) => docT(L, k, v);
     const c = companyFor(L), fx = fixedOffer(L);
@@ -976,7 +998,7 @@
     const shown = (o.images || []).filter((im) => im.photo_id);
     const imgs = shown.map((im) => `
       <figure class="of-img">
-        <img src="/api/photos/${im.photo_id}" alt="${esc(im.caption)}">
+        <img src="${offerPhotoUrl(im.photo_id)}" alt="${esc(im.caption)}">
         ${im.caption ? `<figcaption>${esc(im.caption)}</figcaption>` : ''}
       </figure>`).join('');
     return `
@@ -1140,7 +1162,9 @@
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   }
-  function tabOffer(project, body) {
+  // cfg: куда сохранять КП и изображения (КП готовится в заявке)
+  function tabOffer(project, body, cfg) {
+    offerPhotoUrl = cfg.photoUrl;
     let o;
     try {
       const saved = project.offer ? JSON.parse(project.offer) : null;
@@ -1171,7 +1195,7 @@
     const save = async () => {
       clearTimeout(saveTimer); saveTimer = null;
       status.textContent = t('saving');
-      try { await api('PUT', `/api/projects/${project.id}`, { offer: o }); project.offer = JSON.stringify(o); status.textContent = t('savedAt', { time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) }); }
+      try { await cfg.saveOffer(o); project.offer = JSON.stringify(o); status.textContent = t('savedAt', { time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) }); }
       catch (err) { status.textContent = ''; fail(err); }
     };
     const saveSoon = () => { status.textContent = t('unsaved'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); };
@@ -1278,7 +1302,7 @@
       const drawSlots = () => {
         area.querySelector('#of-slots').innerHTML = o.images.map((im, i) => `
           <div class="of-slot" data-i="${i}">
-            <div class="of-slot-img">${im.photo_id ? `<img src="/api/photos/${im.photo_id}" alt="">` : `<span class="muted">${t('offerImageSpace')}</span>`}</div>
+            <div class="of-slot-img">${im.photo_id ? `<img src="${cfg.photoUrl(im.photo_id)}" alt="">` : `<span class="muted">${t('offerImageSpace')}</span>`}</div>
             <input data-cap value="${esc(im.caption)}" placeholder="${esc(t('ofCaption'))}" aria-label="${esc(t('ofCaption'))}">
             <div class="of-slot-actions">
               <label class="upload-btn small"><input type="file" accept="image/*" hidden data-up>${t(im.photo_id ? 'ofReplace' : 'ofUpload')}</label>
@@ -1289,7 +1313,7 @@
       };
       drawSlots();
       const slots = area.querySelector('#of-slots');
-      const dropPhoto = (id) => { if (id) api('DELETE', `/api/photos/${id}`).catch(() => {}); };
+      const dropPhoto = (id) => { if (id) cfg.deletePhoto(id).catch(() => {}); };
       slots.addEventListener('input', (e) => { if (e.target.matches('[data-cap]')) { o.images[Number(e.target.closest('.of-slot').dataset.i)].caption = e.target.value; saveSoon(); } });
       slots.addEventListener('click', (e) => {
         const slot = e.target.closest('.of-slot'); if (!slot) return;
@@ -1360,7 +1384,7 @@
       area.querySelector('#of-add-row').addEventListener('click', () => { o.rows.push({ name: '', unit: 'шт', qty: 1, sum: 0 }); drawRows(); rowsEl.querySelector('tr:last-child [data-f="name"]')?.focus(); });
       area.querySelector('#of-from-calc').addEventListener('click', async () => {
         if (o.rows.length && !(await confirmBox(t('ofReplaceRows'), t('ofReplaceRowsOk')))) return;
-        const fresh = await api('GET', `/api/projects/${project.id}`);
+        const fresh = await cfg.reload();
         project.items = fresh.items; project.margin = fresh.margin;
         o.rows = offerRowsFromCalc(project); o.vat = fresh.vat_on !== 0;
         area.querySelector('#of-vat').checked = o.vat;
@@ -1445,6 +1469,8 @@
       const { new: n } = await api('GET', '/api/leads/counts');
       el.textContent = n;
       el.hidden = !n;
+      const dot = document.getElementById('burger-dot');
+      if (dot) dot.hidden = !n;
     } catch {}
   }
 
@@ -1637,6 +1663,7 @@
     else if (e.kind === 'status') text = t('ev_status', { s: `<b>${t('lead_' + e.text)}</b>` });
     else if (e.kind === 'assigned') text = e.text ? t('ev_assigned', { name: `<b>${esc(e.text)}</b>` }) : t('ev_unassigned');
     else if (e.kind === 'edited') text = t('ev_edited');
+    else if (e.kind === 'pay_method') text = t('ev_pay_method', { m: `<b>${esc(payName(e.text))}</b>` });
     else if (e.kind === 'receipt') text = t('ev_receipt') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'receipt_del') text = t('ev_receipt_del') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'won') text = t('ev_won', { n: `<b>${esc(e.text)}</b>` });
@@ -1661,7 +1688,12 @@
     }
   }
 
-  // ---------- Чек об оплате ----------
+  // ---------- Способ оплаты и чек ----------
+  const PAY_METHODS = ['transfer', 'click', 'payme'];
+  const payLabel = (m) => (m === 'click' ? '<img class="pm-logo" src="/payments/logo-click.png" alt="Click">'
+    : m === 'payme' ? '<img class="pm-logo" src="/payments/logo-payme.png" alt="Payme">'
+      : `<span class="pm-text">${t('pay_transfer')}</span>`);
+  const payName = (m) => (m ? t('pay_' + m) : '');
   function receiptsHtml(list, canDel) {
     if (!list.length) return `<div class="receipt-empty">${t('receiptNone')}</div>`;
     return `<div class="receipts">${list.map((r) => {
@@ -1677,8 +1709,8 @@
   }
 
   async function convertLead(lead) {
-    if (!lead.receipts || !lead.receipts.length) {
-      toast(t('err_receipt_required'), true);
+    if (!PAY_METHODS.includes(lead.pay_method) || !lead.receipts || !lead.receipts.length) {
+      toast(t(PAY_METHODS.includes(lead.pay_method) ? 'err_receipt_required' : 'err_pay_method_required'), true);
       document.getElementById('receipt-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
@@ -1693,7 +1725,7 @@
   }
 
   async function viewLead(id, tab = 'main') {
-    if (!['main', 'calc'].includes(tab)) tab = 'main';
+    if (!['main', 'calc', 'offer'].includes(tab)) tab = 'main';
     const [lead, managers] = await Promise.all([api('GET', `/api/leads/${id}`), api('GET', '/api/leads/managers')]);
     const can = canProcessLeads();
     const closed = lead.status === 'won' || lead.status === 'lost';
@@ -1709,6 +1741,9 @@
       lost: [btn('data-st="in_work"', 'act_reopen')],
     }[lead.status];
     const dis = work ? '' : 'disabled';
+    // КП готовится до оплаты: с этапа «В работе»
+    const offerTab = can && (['in_work', 'agreed', 'won'].includes(lead.status) || !!lead.offer);
+    if (tab === 'offer' && !offerTab) tab = 'main';
     const main = shell('leads', `
       <div class="page-head">
         <div>
@@ -1727,8 +1762,9 @@
       <nav class="tabs" role="tablist">
         <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
         <a role="tab" href="#/lead/${id}/calc" class="${tab === 'calc' ? 'on' : ''}" aria-selected="${tab === 'calc'}">${t('tabCalc')} <span class="count" id="lead-total">${lead.total ? money(lead.total) : lead.items.length}</span></a>
+        ${offerTab ? `<a role="tab" href="#/lead/${id}/offer" class="${tab === 'offer' ? 'on' : ''}" aria-selected="${tab === 'offer'}">${t('tabOffer')}${lead.offer ? ' <span class="count">✓</span>' : ''}</a>` : ''}
       </nav>
-      ${tab === 'calc' ? `<div id="lead-calc"></div>` : `
+      ${tab === 'calc' ? `<div id="lead-calc"></div>` : tab === 'offer' ? `<div id="lead-offer"></div>` : `
       <div class="lead-grid">
         <div class="card">
           <h2>${t('clientCard')}</h2>
@@ -1759,19 +1795,40 @@
       </div>
       ${['in_work', 'agreed', 'won'].includes(lead.status) || lead.receipts.length ? `
       <div class="card receipt-card ${lead.status === 'agreed' && !lead.receipts.length ? 'need' : ''}" id="receipt-card">
-        <div class="photos-head">
-          <h2>${t('receiptTitle')} ${lead.receipts.length ? '<span class="tag ok">✓</span>' : ''}</h2>
-          ${work && ['in_work', 'agreed'].includes(lead.status) ? `<label class="upload-btn"><input type="file" id="rc-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptUpload')}</label>` : ''}
+        <h2>${t('paymentTitle')} ${lead.pay_method && lead.receipts.length ? '<span class="tag ok">✓</span>' : ''}</h2>
+        ${lead.status !== 'won' ? `<p class="muted small" style="margin:-4px 0 12px">${t('receiptHint')}</p>` : ''}
+        <div class="pay-step">
+          <div class="pay-step-title"><span class="step-no">1</span>${t('payMethod')}</div>
+          <div class="pay-methods" role="radiogroup" aria-label="${esc(t('payMethod'))}">
+            ${PAY_METHODS.map((m) => `<button type="button" class="pay-method ${lead.pay_method === m ? 'on' : ''}" data-pm="${m}" role="radio" aria-checked="${lead.pay_method === m}" aria-label="${esc(t('pay_' + m))}" ${work && ['in_work', 'agreed'].includes(lead.status) ? '' : 'disabled'}>${payLabel(m)}</button>`).join('')}
+          </div>
         </div>
-        ${lead.status !== 'won' ? `<p class="muted small" style="margin:-4px 0 10px">${t('receiptHint')}</p>` : ''}
+        <div class="pay-step ${lead.pay_method ? '' : 'locked'}">
+          <div class="photos-head">
+            <div class="pay-step-title"><span class="step-no">2</span>${t('receiptTitle')}</div>
+            ${work && ['in_work', 'agreed'].includes(lead.status) && lead.pay_method ? `<label class="upload-btn"><input type="file" id="rc-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptUpload')}</label>` : ''}
+          </div>
+          ${lead.pay_method ? '' : `<div class="muted small" style="margin-bottom:8px">${t('payMethodFirst')}</div>`}
         <div class="muted small" id="rc-status"></div>
         ${receiptsHtml(lead.receipts, work && ['in_work', 'agreed'].includes(lead.status))}
+        </div>
       </div>` : ''}
       <div class="card">
         <h2>${t('history')}</h2>
         <form id="cm-form" class="cm-form" novalidate><input name="text" placeholder="${esc(t('commentPh'))}" autocomplete="off" aria-label="${esc(t('commentPh'))}"><button type="submit">${t('addComment')}</button></form>
         <ul class="timeline">${lead.events.map(eventHtml).join('')}</ul>
       </div>`}`);
+
+    if (tab === 'offer') {
+      const doc = { id: lead.id, name: lead.service, number: leadNo(lead.id), client_name: leadClient(lead), items: lead.items, margin: lead.margin, vat_on: lead.vat_on, offer: lead.offer };
+      tabOffer(doc, main.querySelector('#lead-offer'), {
+        saveOffer: (o) => api('PUT', `/api/leads/${id}/offer`, { offer: o }),
+        uploadUrl: `/api/leads/${id}/photos`,
+        photoUrl: (pid) => `/api/lead-photos/${pid}`,
+        deletePhoto: (pid) => api('DELETE', `/api/lead-photos/${pid}`),
+        reload: () => api('GET', `/api/leads/${id}`),
+      });
+    }
 
     if (tab === 'calc') {
       const totalEl = main.querySelector('#lead-total');
@@ -1859,6 +1916,11 @@
       route();
     });
     main.querySelector('#receipt-card')?.addEventListener('click', async (e) => {
+      const pm = e.target.closest('[data-pm]');
+      if (pm && !pm.disabled) {
+        try { await api('PUT', `/api/leads/${id}/pay-method`, { pay_method: pm.dataset.pm }); toast(t('saved')); route(); } catch (err) { fail(err); }
+        return;
+      }
       const b = e.target.closest('[data-del-receipt]');
       if (!b) return;
       if (!(await confirmBox(t('confirmDeleteReceipt')))) return;
