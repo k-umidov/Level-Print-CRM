@@ -935,7 +935,6 @@
           </tbody>
         </table>
         ${lines(o.conditions).length ? `<h2 class="of-h2">${d('terms')}</h2><ul class="of-list">${lines(o.conditions).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
-        ${o.showPay ? `
         <section class="of-paysec">
           <h2 class="of-h2">${d('pay')}</h2>
           <p class="of-intro">${esc(fx.payText)}</p>
@@ -955,7 +954,7 @@
               </div>
             </div>
           </div>
-        </section>` : ''}
+        </section>
         <div class="of-sign">
           <div>${esc(o.closing)}</div>
           <div class="of-sign-row"><span>${esc([fx.signerTitle, c.name].filter(Boolean).join(' '))}</span><span>_______________ / ${esc(fx.signerName)} /&nbsp;&nbsp;${d('stamp')}</span></div>
@@ -1185,7 +1184,6 @@
           <div class="totals" id="of-totals" style="margin-top:12px"></div>`)}
         ${section(t('ofSecTerms'), `<div class="form-grid">${area_('conditions', t('ofConditions'), 4, t('ofOnePerLine'))}</div>`)}
         ${section(t('ofSecPay'), `
-          <label class="check" style="margin:0 0 12px"><input type="checkbox" id="of-showpay" ${o.showPay ? 'checked' : ''}> ${t('ofShowPay')}</label>
           <div class="form-grid"><div class="wide"><span class="label">${t('ofPayText')}</span><div class="static fixed">${esc(fixedOffer(L).payText)}</div></div></div>
           <div class="of-pay of-pay-edit">
             <figure><img src="/payments/qr-click.png" alt="Click QR"><figcaption><img class="pay-logo" src="/payments/logo-click.png" alt="Click"></figcaption></figure>
@@ -1198,7 +1196,6 @@
 
       // Текстовые поля
       area.querySelectorAll('[data-k]').forEach((el) => el.addEventListener('input', () => { o[el.dataset.k] = el.value; saveSoon(); }));
-      area.querySelector('#of-showpay').addEventListener('change', (e) => { o.showPay = e.target.checked; saveSoon(); });
 
       // Изображения
       const drawSlots = () => {
