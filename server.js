@@ -536,7 +536,7 @@ route('GET', '/api/projects/:id', (req, p) => {
   const project = db.prepare(`SELECT p.*, u.name AS author FROM projects p LEFT JOIN users u ON u.id = p.created_by WHERE p.id = ?`).get(p.id);
   if (!project) throw new HttpError(404, 'not_found');
   project.items = db.prepare('SELECT * FROM project_items WHERE project_id = ? ORDER BY id').all(p.id);
-  project.photos = db.prepare('SELECT id, original_name, created_at, purpose FROM project_photos WHERE project_id = ? ORDER BY id').all(p.id);
+  project.photos = db.prepare('SELECT id, original_name, created_at, purpose, mime FROM project_photos WHERE project_id = ? ORDER BY id').all(p.id);
   project.receipts = project.lead_id ? receiptsOf(project.lead_id) : [];
   project.events = db.prepare(`SELECT e.*, u.name AS user_name FROM project_events e LEFT JOIN users u ON u.id = e.user_id
     WHERE e.project_id = ? ORDER BY e.id DESC`).all(p.id);
@@ -604,6 +604,8 @@ route('POST', '/api/projects/:id/complete', (req, p) => {
   if (pr.stage === 'done') throw new HttpError(409, 'project_done');
   const leadId = db.prepare('SELECT lead_id FROM projects WHERE id = ?').get(p.id).lead_id;
   if (leadId && !paidInFull(leadId)) throw new HttpError(409, 'final_payment_required');
+  // Без загруженного дизайна (макета) проект закрыть нельзя
+  if (!db.prepare("SELECT 1 FROM project_photos WHERE project_id = ? AND purpose = 'design'").get(p.id)) throw new HttpError(409, 'design_required');
   if (!db.prepare("SELECT 1 FROM project_photos WHERE project_id = ? AND purpose = 'result'").get(p.id)) throw new HttpError(409, 'result_photo_required');
   db.prepare("UPDATE projects SET stage = 'done', done_at = datetime('now') WHERE id = ?").run(p.id);
   projectEvent(p.id, u.id, 'done');
@@ -630,12 +632,18 @@ route('DELETE', '/api/projects/:id', (req, p) => {
 
 // Фото проекта: загрузка отдельным запросом с типом image/*, до 15 МБ
 const PHOTO_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/heic': '.heic', 'image/heif': '.heif' };
+// Дизайн проекта (макет): картинка или PDF. Остальные назначения — только картинки.
+const DESIGN_TYPES = { ...PHOTO_TYPES, 'application/pdf': '.pdf' };
 route('POST', '/api/projects/:id/photos', async (req, p) => {
   const u = requireSection(req, 'projects');
-  if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(p.id)) throw new HttpError(404, 'not_found');
+  const pr = db.prepare('SELECT stage FROM projects WHERE id = ?').get(p.id);
+  if (!pr) throw new HttpError(404, 'not_found');
+  const purpose = ['offer', 'result', 'design'].includes(req.headers['x-photo-purpose']) ? req.headers['x-photo-purpose'] : 'project';
+  // В завершённый проект дизайн и результат может добавлять только руководство
+  if ((purpose === 'design' || purpose === 'result') && pr.stage === 'done' && !isFull(u)) throw new HttpError(409, 'project_done');
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-  const ext = PHOTO_TYPES[mime];
-  if (!ext) throw new HttpError(415, 'bad_image');
+  const ext = (purpose === 'design' ? DESIGN_TYPES : PHOTO_TYPES)[mime];
+  if (!ext) throw new HttpError(415, purpose === 'design' ? 'bad_design' : 'bad_image');
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -644,11 +652,13 @@ route('POST', '/api/projects/:id/photos', async (req, p) => {
     chunks.push(chunk);
   }
   if (!size) throw new HttpError(400, 'bad_image');
+  const data = Buffer.concat(chunks);
+  if (mime === 'application/pdf' && data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(415, 'bad_design');
   const fileName = `p${p.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
-  fs.writeFileSync(path.join(UPLOADS, fileName), Buffer.concat(chunks));
+  fs.writeFileSync(path.join(UPLOADS, fileName), data);
   let original = '';
   try { original = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch {}
-  const purpose = ['offer', 'result'].includes(req.headers['x-photo-purpose']) ? req.headers['x-photo-purpose'] : 'project';
+  if (purpose === 'design') projectEvent(p.id, u.id, 'design', original.slice(0, 200));
   const { lastInsertRowid } = db.prepare('INSERT INTO project_photos (project_id, file, mime, original_name, uploaded_by, purpose) VALUES (?, ?, ?, ?, ?, ?)')
     .run(p.id, fileName, mime, original.slice(0, 200), u.id, purpose);
   return { id: Number(lastInsertRowid) };
@@ -695,18 +705,21 @@ route('GET', '/api/photos/:id', (req, p, res) => {
   if (!ph) throw new HttpError(404, 'not_found');
   const full = path.join(UPLOADS, ph.file);
   if (!fs.existsSync(full)) throw new HttpError(404, 'not_found');
-  res.writeHead(200, { 'Content-Type': ph.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
+  // PDF открывается в «песочнице»: даже если в файле есть скрипты, они не выполнятся
+  res.writeHead(200, { 'Content-Type': ph.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff',
+    ...(ph.mime === 'application/pdf' ? { 'Content-Disposition': 'inline', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" } : {}) });
   fs.createReadStream(full).pipe(res);
 });
 route('DELETE', '/api/photos/:id', (req, p) => {
   const u = requireSection(req, 'projects');
   const ph = db.prepare('SELECT * FROM project_photos WHERE id = ?').get(p.id);
   if (!ph) throw new HttpError(404, 'not_found');
-  if (ph.purpose === 'result') {
-    if (!canProduce(u)) throw new HttpError(403, 'forbidden');
+  if (ph.purpose === 'result' || ph.purpose === 'design') {
+    if (ph.purpose === 'result' && !canProduce(u)) throw new HttpError(403, 'forbidden');
     const pr = db.prepare('SELECT stage FROM projects WHERE id = ?').get(ph.project_id);
     if (pr && pr.stage === 'done' && !isFull(u)) throw new HttpError(409, 'project_done');
   }
+  if (ph.purpose === 'design') projectEvent(ph.project_id, u.id, 'design_del', ph.original_name);
   db.prepare('DELETE FROM project_photos WHERE id = ?').run(p.id);
   fs.rm(path.join(UPLOADS, ph.file), { force: true }, () => {});
   return { ok: true };

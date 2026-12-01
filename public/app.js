@@ -340,6 +340,8 @@
       : e.kind === 'stage' ? t('pev_stage', { s: `<b>${t('stage_' + e.text)}</b>` })
         : e.kind === 'receipt_final' ? t('pev_receipt_final') + (e.text ? ` <span class="muted small">${esc(e.text)}</span>` : '')
         : e.kind === 'receipt_final_del' ? t('pev_receipt_final_del')
+        : e.kind === 'design' ? t('pev_design') + (e.text ? ` <span class="muted small">${esc(e.text)}</span>` : '')
+        : e.kind === 'design_del' ? t('pev_design_del') + (e.text ? ` <span class="muted small">${esc(e.text)}</span>` : '')
         : e.kind === 'done' ? `<b>${t('pev_done')}</b>` : e.kind === 'reopen' ? t('pev_reopen') : esc(e.text);
     return `<li class="ev"><div class="ev-head"><b>${esc(e.user_name || '—')}</b> <span class="muted small">${when(e.created_at)}</span></div><div>${text}</div></li>`;
   }
@@ -347,6 +349,26 @@
     const done = project.stage === 'done';
     const can = canProduce() && !done;
     const results = project.results || [];
+    const designs = project.designs || [];
+    // Дизайн загружают все, у кого есть проекты; в готовом проекте — только руководство
+    const canDesign = has('projects') && (!done || isAdmin());
+    const designHtml = `
+      <div class="design-block ${project.stage === 'design' ? 'is-current' : ''} ${designs.length ? 'has-design' : 'no-design'}">
+        <div class="photos-head"><h3>${t('designTitle')} ${designs.length ? `<span class="tag ok">✓ ${designs.length}</span>` : `<span class="tag red">${t('designMissing')}</span>`}</h3>
+          ${canDesign ? `<label class="upload-btn"><input type="file" id="ds-input" accept="image/*,application/pdf,.pdf" multiple hidden>${t('designUpload')}</label>` : ''}</div>
+        ${done ? '' : `<p class="muted small" style="margin:-4px 0 10px">${t(project.stage === 'design' ? 'designHintNow' : 'designHint')}</p>`}
+        <div class="muted small" id="ds-status"></div>
+        ${designs.length ? `<div class="receipts design-files">${designs.map((d) => {
+          const isPdf = d.mime === 'application/pdf';
+          return `<figure class="receipt" data-id="${d.id}">
+            <a href="/api/photos/${d.id}" target="_blank" rel="noopener" class="receipt-view" title="${esc(t('designOpen'))}">
+              ${isPdf ? '<span class="receipt-pdf">PDF</span>' : `<img src="/api/photos/${d.id}" alt="${esc(d.original_name || t('designTitle'))}" loading="lazy">`}
+            </a>
+            <figcaption><span class="receipt-name">${esc(d.original_name || t('designTitle'))}</span><span class="muted small">${when(d.created_at)}</span></figcaption>
+            ${canDesign ? `<button type="button" class="icon receipt-del" data-del-design title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
+          </figure>`;
+        }).join('')}</div>` : `<div class="receipt-empty">${t('designNone')}</div>`}
+      </div>`;
     return `<div class="card stage-card no-print ${done ? 'is-done' : ''}">
       ${done ? `<div class="stage-done"><span class="done-badge">✓ ${t('stage_done')}</span><span>${t('projectDoneAt', { d: when(project.done_at) })}</span>
           ${isAdmin() ? `<button type="button" id="pj-reopen">${t('reopenProject')}</button>` : ''}</div>` : `
@@ -354,6 +376,7 @@
         <div class="stage-pick" role="radiogroup" aria-label="${esc(t('stageTitle'))}">
           ${STAGES.map((st, i) => `<button type="button" class="stage-btn ${st === project.stage ? 'on' : ''}" data-stage="${st}" role="radio" aria-checked="${st === project.stage}" ${can ? '' : 'disabled'}><span class="stage-no">${i + 1}</span><span>${t('stage_' + st)}</span></button>`).join('')}
         </div>`}
+      ${designHtml}
       <div class="result-block">
         <div class="photos-head"><h3>${t('resultTitle')}</h3>${can ? `<label class="upload-btn"><input type="file" id="rs-input" accept="image/*" multiple hidden>${t('resultUpload')}</label>` : ''}</div>
         ${done ? '' : `<p class="muted small" style="margin:-4px 0 10px">${t('resultHint')}</p>`}
@@ -390,6 +413,30 @@
       if (ok) toast(t('photosUploaded', { n: ok }));
       route();
     });
+    main.querySelector('#ds-input')?.addEventListener('change', async (e) => {
+      const files = [...e.target.files];
+      e.target.value = '';
+      const st = main.querySelector('#ds-status');
+      let ok = 0;
+      for (const [i, f] of files.entries()) {
+        st.textContent = t('uploading', { n: i + 1, total: files.length });
+        try {
+          const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+          const file = isPdf ? f : await shrinkImage(f);
+          const res = await fetch(`/api/projects/${id}/photos`, { method: 'POST', headers: { 'Content-Type': isPdf ? 'application/pdf' : (file.type || 'application/octet-stream'), 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'design' }, body: file });
+          if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
+          ok++;
+        } catch (err) { toast(errText(err), true); }
+      }
+      if (ok) toast(t('designUploaded', { n: ok }));
+      route();
+    });
+    main.querySelector('.design-files')?.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-del-design]');
+      if (!b) return;
+      if (!(await confirmBox(t('confirmDeleteDesign')))) return;
+      try { await api('DELETE', `/api/photos/${b.closest('figure').dataset.id}`); route(); } catch (err) { fail(err); }
+    });
     main.querySelector('.result-gallery')?.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-del-result]');
       if (!b) return;
@@ -400,6 +447,11 @@
       if (!project.paid_full) {
         toast(t('err_final_payment_required'), true);
         location.hash = `#/project/${id}/payment`;
+        return;
+      }
+      if (!(project.designs || []).length) {
+        toast(t('err_design_required'), true);
+        main.querySelector('.design-block')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
       }
       if (!(project.results || []).length) {
@@ -661,6 +713,7 @@
     if (!PROJECT_TABS.some(([k]) => k === tab) && tab !== 'offer') tab = 'calc';
     const project = await api('GET', `/api/projects/${id}`);
     project.results = project.photos.filter((p) => p.purpose === 'result');
+    project.designs = project.photos.filter((p) => p.purpose === 'design');
     project.photos = project.photos.filter((p) => p.purpose === 'project');
     // КП из заявки — отдельная вкладка (только просмотр)
     const tabsList = project.lead_offer ? [...PROJECT_TABS, ['offer', 'tabOffer']] : PROJECT_TABS;
