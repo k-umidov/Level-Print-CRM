@@ -355,13 +355,13 @@ const FULL_POSITIONS = ['director', 'cfo', 'administrator'];
 // Права определяются должностью: приводим поле role в соответствие (старые записи)
 db.prepare(`UPDATE users SET role = CASE WHEN position IN (${FULL_POSITIONS.map(() => '?').join(', ')}) THEN 'admin' ELSE 'employee' END`).run(...FULL_POSITIONS);
 const SECTIONS = {
-  sales: ['leads', 'projects'],
+  sales: ['leads', 'projects', 'clients'],
   callcenter: ['callcenter', 'leads'],
   supply: ['projects', 'materials', 'pricelist'],
   printer: ['projects', 'materials', 'pricelist'],
   worker: ['projects', 'materials', 'pricelist'],
 };
-const ALL_SECTIONS = ['callcenter', 'leads', 'projects', 'materials', 'pricelist', 'admin'];
+const ALL_SECTIONS = ['callcenter', 'leads', 'projects', 'clients', 'materials', 'pricelist', 'admin'];
 const isFull = (u) => FULL_POSITIONS.includes(u.position);
 const sectionsOf = (u) => (isFull(u) ? ALL_SECTIONS : SECTIONS[u.position] || []);
 const canSection = (u, sec) => sectionsOf(u).includes(sec);
@@ -1251,6 +1251,41 @@ route('DELETE', '/api/leads/:id', (req, p) => {
   for (const r of db.prepare('SELECT file FROM lead_receipts WHERE lead_id = ? UNION ALL SELECT file FROM lead_photos WHERE lead_id = ?').all(p.id, p.id)) fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
   db.prepare('DELETE FROM leads WHERE id = ?').run(p.id);
   return { ok: true };
+});
+
+// ---------- База клиентов ----------
+// Клиенты, у которых есть хотя бы один завершённый проект. Один клиент = один номер телефона
+// (последние 9 цифр); если телефона нет — объединяем по имени. Данные берём из заявки, а если её нет — из проекта.
+route('GET', '/api/clients', (req) => {
+  requireSection(req, 'clients');
+  const settings = getSettings();
+  const rows = db.prepare(`
+    SELECT p.id, p.number, p.name, p.client_name, p.client_phone, p.client_telegram, p.done_at,
+      l.client_name AS lead_name, l.company AS lead_company, l.phone AS lead_phone
+    FROM projects p LEFT JOIN leads l ON l.id = p.lead_id
+    WHERE p.stage = 'done' ORDER BY p.done_at, p.id`).all();
+  const clients = new Map();
+  for (const r of rows) {
+    const phone = r.lead_phone || r.client_phone || '';
+    // Из заявки: имя и компания раздельно. Старый проект без заявки: всё в поле «Клиент»
+    const name = r.lead_name || (r.lead_company ? '' : r.client_name) || '';
+    const company = r.lead_company || '';
+    const key = phoneKey(phone).length >= 7 ? 'p' + phoneKey(phone) : 'n' + String(name || company || r.client_name).trim().toLowerCase();
+    const c = clients.get(key) || { key, name: '', company: '', phone: '', telegram: '', orders: 0, total: 0, first_at: r.done_at, last_at: '', projects: [] };
+    // Новые данные (более поздний заказ) заменяют старые, пустые — не затирают
+    if (name) c.name = name;
+    if (company) c.company = company;
+    if (!c.name && !c.company) c.name = r.client_name || '';
+    // Телефон: берём последний, но запись с «+» (полный формат) не меняем на сокращённую
+    if (phone && (!c.phone || phone.includes('+') || !c.phone.includes('+'))) c.phone = phone;
+    if (r.client_telegram) c.telegram = r.client_telegram;
+    const total = projectTotals(r.id, settings).total;
+    c.orders++; c.total += total; c.last_at = r.done_at;
+    c.projects.push({ id: r.id, number: r.number, name: r.name, done_at: r.done_at, total });
+    clients.set(key, c);
+  }
+  return [...clients.values()].map((c) => ({ ...c, type: c.company ? 'company' : 'private', projects: c.projects.reverse() }))
+    .sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
 });
 
 // Админ-панель: сотрудники и настройки

@@ -119,6 +119,7 @@
   }
 
   const ICONS = {
+    users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
     tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
@@ -191,6 +192,7 @@
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
             ${has('projects') ? `<a href="#/projects" class="${active === 'projects' ? 'active' : ''}" title="${esc(t('navProjects'))}">${icon('folder')}<span>${t('navProjects')}</span><span class="nav-badge" id="project-badge" hidden title="${esc(t('badgeNewProjects'))}"></span></a>` : ''}
             ${has('projects') ? link('done', 'done', 'check', 'navDone') : ''}
+            ${has('clients') ? link('clients', 'clients', 'users', 'navClients') : ''}
             ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
             ${has('pricelist') ? link('pricelist', 'pricelist', 'tag', 'navPrice') : ''}
             ${isAdmin() ? link('admin', 'admin', 'settings', 'navAdmin') : ''}
@@ -2489,6 +2491,72 @@
     ['executor', 'coExecutor'], ['executorPhone', 'coExecutorPhone'],
   ];
 
+  // ---------- База клиентов: кто уже заказывал (из готовых проектов) ----------
+  const clientsView = { q: '', type: '' };
+  async function viewClients() {
+    const clients = await api('GET', '/api/clients');
+    const companies = clients.filter((c) => c.type === 'company').length;
+    const revenue = clients.reduce((s, c) => s + c.total, 0);
+    const title = (c) => c.company || c.name || c.phone || '—';
+    const tgUser = (v) => String(v || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@/, '');
+    const main = shell('clients', `
+      <div class="page-head"><div><h1>${t('clientsTitle')}</h1><div class="muted">${t('clientsHint')}</div></div></div>
+      <div class="stats stats-4">
+        <div class="stat"><span class="muted">${t('statClients')}</span><b>${clients.length}</b></div>
+        <div class="stat"><span class="muted">${t('statCompanies')}</span><b>${companies}</b></div>
+        <div class="stat"><span class="muted">${t('statPrivate')}</span><b>${clients.length - companies}</b></div>
+        <div class="stat"><span class="muted">${t('statRevenue')}</span><b class="stat-money">${money(revenue)}</b></div>
+      </div>
+      <div class="card">
+        <div class="toolbar">
+          <input id="search" type="search" placeholder="${esc(t('searchClients'))}" value="${esc(clientsView.q)}" aria-label="${esc(t('search'))}">
+          <select id="f-type" aria-label="${esc(t('clientType'))}">
+            ${[['', 'clientsAll'], ['company', 'clientType_company'], ['private', 'clientType_private']].map(([v, k]) => `<option value="${v}" ${clientsView.type === v ? 'selected' : ''}>${t(k)}</option>`).join('')}
+          </select>
+        </div>
+        <div class="muted small" id="count" style="margin-bottom:6px"></div>
+        <div class="table-wrap"><table class="table m-cards clients-table">
+          <thead><tr><th>${t('client')}</th><th>${t('clientType')}</th><th>${t('clientPhone')}</th><th class="num">${t('colOrders')}</th><th class="num">${t('colTotal')}</th><th>${t('colLastOrder')}</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table></div>
+      </div>`);
+    const rows = main.querySelector('#rows');
+    const draw = () => {
+      let list = clientsView.type ? clients.filter((c) => c.type === clientsView.type) : clients;
+      list = searchList(list, clientsView.q, (c) => `${c.name} ${c.company} ${c.phone} ${telHref(c.phone)} ${c.projects.map((p) => `${p.number} ${p.name}`).join(' ')}`);
+      main.querySelector('#count').textContent = t('found', { n: list.length });
+      rows.innerHTML = list.length ? list.map((c, i) => {
+        const tg = tgUser(c.telegram);
+        return `
+        <tr class="click" data-i="${i}">
+          <td class="m-title"><b>${esc(title(c))}</b>${c.company && c.name ? `<div class="muted small">${esc(c.name)}</div>` : ''}</td>
+          <td class="m-status"><span class="tag ${c.type === 'company' ? 'type-company' : ''}">${t('clientType_' + c.type)}</span></td>
+          <td data-label="${esc(t('clientPhone'))}" class="nowrap">${c.phone ? `<a href="tel:${esc(telHref(c.phone))}">${esc(c.phone)}</a>` : '<span class="muted">—</span>'}${/^[A-Za-z0-9_]{3,64}$/.test(tg) ? ` · <a href="https://t.me/${esc(tg)}" target="_blank" rel="noopener">Telegram</a>` : ''}</td>
+          <td class="num" data-label="${esc(t('colOrders'))}">${c.orders}</td>
+          <td class="num" data-label="${esc(t('colTotal'))}"><b>${money(c.total)}</b></td>
+          <td data-label="${esc(t('colLastOrder'))}" class="muted small">${when(c.last_at)}</td>
+        </tr>
+        <tr class="client-detail" data-for="${i}" hidden><td colspan="6">
+          <div class="muted small">${t('clientOrders')}</div>
+          <ul class="client-projects">${c.projects.map((p) => `<li>${has('projects') ? `<a href="#/project/${Number(p.id)}">№${esc(p.number)} — ${esc(p.name)}</a>` : `№${esc(p.number)} — ${esc(p.name)}`}
+            <span class="muted small">${when(p.done_at)} · ${money(p.total)}</span></li>`).join('')}</ul>
+        </td></tr>`;
+      }).join('') : `<tr><td colspan="6" class="empty">${clients.length ? t('noResults') : t('noClients')}</td></tr>`;
+    };
+    draw();
+    main.querySelector('#search').addEventListener('input', (e) => { clientsView.q = e.target.value; draw(); });
+    main.querySelector('#f-type').addEventListener('change', (e) => { clientsView.type = e.target.value; draw(); });
+    // Нажатие на клиента раскрывает список его заказов
+    rows.addEventListener('click', (e) => {
+      if (e.target.closest('a')) return;
+      const tr = e.target.closest('tr[data-i]');
+      if (!tr) return;
+      const d = rows.querySelector(`tr[data-for="${tr.dataset.i}"]`);
+      d.hidden = !d.hidden;
+      tr.classList.toggle('open', !d.hidden);
+    });
+  }
+
   // ---------- Профиль ----------
   async function viewProfile() {
     const u = state.user;
@@ -2694,7 +2762,7 @@
   // ---------- Маршрутизация ----------
   // Какой раздел нужен для страницы
   const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
-    : h === 'callcenter' ? 'callcenter' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
+    : h === 'callcenter' ? 'callcenter' : h === 'clients' ? 'clients' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
@@ -2713,6 +2781,7 @@
       else if (ls) await viewLeads(ls[1]);
       else if (h === 'callcenter') await viewCallCenter();
       else if (h === 'done') await viewDone();
+      else if (h === 'clients') await viewClients();
       else if (/^projects\/\w+$/.test(h)) await viewProjects(h.split('/')[1]);
       else if (h === 'new') await viewNew();
       else if (h === 'materials') await viewMaterials();

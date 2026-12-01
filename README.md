@@ -1,138 +1,255 @@
 # LevelPrint CRM
 
-Материалы, проекты и калькуляция проектов (маржа ×3 + НДС 12%). Интерфейс на русском и узбекском.
+A lightweight CRM for **LevelPrint**, an advertising production company in Tashkent (signage, banners, 3D letters, lightboxes, printing, installation). It covers the whole path of an order: a client calls, the call center registers a request, a sales manager calculates the price and sends a commercial offer, the client pays, and production takes the project through design, printing, assembly and installation until it is finished and the client goes into the client base.
 
-## Запуск
+The interface is available in **Russian** and **Uzbek (Latin)**, has light and dark themes, and works on phones, tablets and laptops.
 
-Нужен Node.js версии 22.5 или новее (https://nodejs.org). Других установок не нужно.
+---
 
-- Windows: дважды щёлкните `start.bat`, или в этой папке выполните `npm.cmd start`.
-- Откройте в браузере http://localhost:3000
+## Contents
 
-При первом запуске сайт попросит создать администратора. Остальных сотрудников
-администратор добавляет в разделе «Админ-панель». Регистрации нет.
+- [Features](#features)
+- [Order workflow](#order-workflow)
+- [Roles and access](#roles-and-access)
+- [Price calculation](#price-calculation)
+- [Tech stack](#tech-stack)
+- [Project structure](#project-structure)
+- [Running locally](#running-locally)
+- [Configuration](#configuration)
+- [Deployment](#deployment)
+- [Data and backups](#data-and-backups)
+- [Importing materials and the price list](#importing-materials-and-the-price-list)
+- [Security](#security)
+- [Development notes](#development-notes)
 
-## Права
+---
 
-| | Администратор | Сотрудник |
-|---|---|---|
-| Создавать и редактировать проекты | да | да |
-| Удалять проекты | да | нет |
-| Смотреть материалы | да | да |
-| Добавлять и менять материалы | да | нет |
-| Админ-панель (сотрудники, маржа, НДС) | да | нет |
+## Features
 
-## Расчёт
+### Call center
+- A form for incoming calls: phone, client name and/or company, requested service (grouped drop-down with search), source (call, Telegram, Instagram, website, walk-in, other), operator comment and the responsible sales manager.
+- **Duplicate check:** when a phone number is typed, the form shows earlier requests and projects for that number and fills in the client's name.
+- The operator sees only a short list of requests: no prices, offers or payments.
 
-- Сумма строки = количество × цена
-- Маржа = сумма × 3 (коэффициент меняется в админ-панели)
-- НДС = сумма с маржой × 12%
-- Итого = сумма с маржой + НДС
+### Requests (leads)
+- A list with status tabs, a search, day/calendar filters, sorting by date, the "only mine" switch and the conversion rate.
+- A request card with:
+  - progress steps: *New → Manager called back → Offer sent → Client agreed, awaiting payment → Paid, project created*, or *Lost*;
+  - client details with a one-tap **Call** button;
+  - the manager's notes: order details, sizes and a call-back reminder (overdue reminders are highlighted);
+  - a separate **Calculation** tab: materials from the database, items from the price list or manual lines, with a margin per project and per line and a VAT switch;
+  - a **Commercial offer** tab (see below);
+  - payment: method (bank transfer, Click, Payme), prepaid percentage (50%, 100% or custom) and the payment receipt (photo or PDF);
+  - a history of every action and free comments.
+- Closing a request as **Lost** requires a reason (too expensive, chose a competitor, timing, no longer relevant, unreachable, other) and a comment.
 
-## Данные
+### Commercial offer (KP)
+- Generated from the request's calculation and the company's details.
+- Editable texts, images with captions, terms, executor and signature.
+- Russian and Uzbek versions; texts can be translated automatically through Google Translate.
+- Export to **PDF** or print, fitted onto a single A4 page.
+- Payment block with bank details and Click/Payme QR codes.
 
-Вся база хранится в одном файле `data/levelprint.db`. Чтобы сделать резервную копию,
-скопируйте этот файл (лучше при остановленном сервере).
+### Projects
+- A project is created **only from an approved request**: the offer has been sent, the client agreed, the payment method and percentage are set and the first receipt is uploaded. The manager enters a unique project code and name.
+- The request's calculation, margin and VAT are copied into the project and **locked**, so the price cannot change after the client paid.
+- Tabs: calculation (read-only), client, project info (address, map link, current location, description, photos), commercial offer and payment.
+- **Work stages:** Order accepted → Design → Print → Assembly → Installation → Done.
+- **Project design:** layouts are uploaded as images, PDF or **CorelDRAW (.cdr)** files, up to 50 MB. CorelDRAW files download under their original name.
+- **Completion rules.** A project can be finished only when all three are in place:
+  1. a design file is uploaded;
+  2. at least one photo of the finished result is uploaded;
+  3. the project is paid in full (if the client prepaid less than 100%, the final receipt is uploaded in the project).
+- Finished projects move to **Finished projects**, a gallery with result photos. Management can reopen a finished project.
+- Menu badges show new requests and new projects and refresh every 30 seconds.
 
-## Импорт материалов
+### Client base
+- Every client with at least one finished project.
+- Name, phone (tap to call), Telegram, and the type: **company** or **private person**.
+- Number of orders, total amount, date of the last order, and the list of the client's orders with links to the projects.
+- Clients are merged by phone number (the last 9 digits), so repeat orders appear under one client even if the number was typed differently.
+- Search by name, company, phone or project code; filter by client type.
 
-Материалы из Excel-базы (11.09.2025) лежат в `import/materials-2025-09-11.json`.
-Импорт в базу (повторный запуск безопасен — дублей не будет):
+### Materials and price list
+- **Materials and services:** cost prices with categories, units, a category filter and sorting.
+- **Price list:** ready-made client prices. No margin is added to them in calculations; VAT is.
+- Smart search that understands both Cyrillic and Latin and forgives vowel typos ("аракал" finds "Orakal").
 
-    node scripts/import-materials.js import/materials-2025-09-11.json
+### Administration
+- Employees: first and last name, phone, login, password, position, active/blocked status.
+- Default margin and VAT rate.
+- Company details used in documents (name, address, bank account, MFO, INN, OKED, director, executor), including Uzbek variants.
+- Statistics.
 
-Если материал с таким названием уже есть, остаётся более высокая цена.
-Копия базы перед первым импортом: `data/backup/levelprint-before-import-2026-11-25.db`.
+### Profile
+- On first login every employee must fill in their profile (first name, last name, phone) before using the system.
+- Profile photo and password change. The position is set only by management.
 
-## Сотрудники
+---
 
-Должность (Директор, Финансовый директор, Снабженец, Печатник, Менеджер по продажам, Работник)
-и доступ (Администратор / Сотрудник) задаются отдельно. При выборе директора или финансового
-директора доступ «Администратор» подставляется автоматически, его можно поменять.
+## Order workflow
 
-## Тема
+```
+Client calls
+   │
+   ▼
+Call center ── creates a request and assigns a sales manager
+   │
+   ▼
+Request: New ──► In work ──► Offer sent ──► Awaiting payment ──► Paid ──► Project
+                    │                             │
+                    └──────────► Lost (reason + comment) ◄────────┘
 
-Кнопка с луной/солнцем внизу меню переключает светлую и тёмную тему. Печать всегда светлая.
+Project: Order accepted ─► Design ─► Print ─► Assembly ─► Installation ─► Done
+                           (design file)                    (result photo + full payment)
+   │
+   ▼
+Client base
+```
 
-## Прайс-лист
+---
 
-Раздел «Прайс-лист» — готовые цены для клиента (перенесены с бумажного прайса, `import/pricelist.json`).
-В калькуляции позиции из прайс-листа добавляются через «Из прайс-листа»: маржа ×3 к ним **не** применяется,
-НДС добавляется. Позиции без цены («по запросу») добавляются с ценой 0 — цену нужно вписать в строке.
+## Roles and access
 
-    node scripts/import-pricelist.js import/pricelist.json
+Access is checked on the **server**. A closed section does not open even by a direct link, and the API returns `403`.
 
-## Поиск и категории
-
-Поиск понимает кириллицу и латиницу и прощает ошибки в гласных: «аракал» найдёт Orakal, «фомекс» — Fomiks.
-На странице «Материалы» есть фильтр по категориям и сортировка (по категориям, по названию, по цене).
-
-## Проект: вкладки
-
-- **Калькуляция** — у каждого проекта своя маржа (по умолчанию ×3, задаётся в админ-панели) и переключатель НДС 12%.
-- **О клиенте** — имя, телефон, Telegram; кнопки «Позвонить» и «Написать в Telegram».
-- **О проекте** — адрес объекта, описание, «Моё местоположение», ссылка на карту и фото (JPG/PNG/WEBP/HEIC до 15 МБ;
-  большие фото уменьшаются до 2000 px). Фото хранятся в `data/uploads/` и видны только после входа.
-- **Коммерческое предложение** — раздел в разработке.
-
-Удалить проект может администратор: кнопка «Удалить проект» в проекте или ✕ в списке проектов. Фото удаляются вместе с проектом.
-
-## Call-центр и заявки
-
-Путь клиента от звонка до проекта (как «Лиды» в Битрикс24):
-
-1. **Call-центр** (`#/callcenter`) — оператор принимает звонок и заполняет форму: телефон, имя или компания,
-   услуга, откуда клиент, комментарий. Можно сразу выбрать менеджера или оставить «Любой свободный».
-   Если номер уже звонил, форма покажет прошлые заявки и проекты и подставит имя.
-2. **Заявки** (`#/leads`) — менеджер видит новые заявки (красный значок в меню обновляется раз в минуту),
-   нажимает «Взять в работу», перезванивает клиенту и записывает детали, размеры, сумму, когда перезвонить.
-   Во вкладке **«Калькуляция»** заявки менеджер считает сумму заказа так же, как в проекте: материалы из базы,
-   позиции из прайс-листа или вручную, своя маржа и НДС. Сумма видна в списке заявок.
-3. Клиент согласен → «Клиент согласен — ждём оплату».
-4. Оплата пришла → «Оплата получена — создать проект». Проект создаётся с данными клиента, деталями и калькуляцией заявки.
-
-**Проект создаётся только из одобренной заявки** (статус «Ждёт оплаты»). Раздел «Создать проект» показывает такие заявки;
-создать пустой проект без заявки нельзя.
-5. Клиент отказался → «Заказ не принят»: обязательно выбрать причину и написать комментарий.
-
-Статусы: Новая → В работе → Ждёт оплаты → Заказ принят, или Отказ. На странице заявок видна конверсия.
-У каждой заявки есть история: кто и когда что сделал, плюс комментарии («звонил, не ответил»).
-
-| | Оператор call-центра | Менеджер по продажам | Администратор |
-|---|---|---|---|
-| Создавать заявки | да | да | да |
-| Менять свою заявку, пока она новая | да | да | да |
-| Брать в работу, менять статус, создавать проект, отказ | нет | да | да |
-| Удалять заявки | нет | нет | да |
-
-Должность «Оператор call-центра» назначается в админ-панели.
-
-## Телефон, планшет, ноутбук
-
-- Телефон: меню сверху листается вбок, заявки и проекты — карточками, калькуляция — карточка на каждую позицию,
-  диалоги открываются снизу экрана. Поля 16px, чтобы iPhone не увеличивал страницу при вводе.
-- Планшет вертикально: меню сверху. Планшет горизонтально и маленький ноутбук (801–1100 px): узкое меню из иконок.
-- Ноутбук и большой экран: обычное меню слева, на широких экранах страница шире.
-
-## Профиль и доступ по должностям
-
-При первом входе каждый сотрудник видит свой профиль: имя, фамилия, телефон, должность. Пока профиль не сохранён,
-другие разделы не открываются. Потом профиль доступен в меню «Мой профиль» (там же смена пароля).
-Должность и доступ меняет только администратор. При добавлении сотрудника в админ-панели можно сразу указать
-имя, фамилию и телефон.
-
-| Должность | Разделы |
+| Position | Sections |
 |---|---|
-| Администратор, Директор, Финансовый директор | Все разделы, включая админ-панель |
-| Менеджер по продажам | Заявки и проекты (создание проекта из одобренной заявки) |
-| Оператор call-центра | Call-центр и заявки (заявки только смотреть и создавать) |
-| Снабженец, Печатник, Работник | Проекты, материалы, прайс-лист |
+| Director, Financial director, Administrator | Everything, including the admin panel; deleting requests and projects; reopening finished projects |
+| Sales manager | Requests, projects, finished projects, client base; calculations, offers, payments, project creation |
+| Call center operator | Call center and a short list of requests (no prices, offers or payments) |
+| Supply manager, Printer, Worker | Projects, finished projects, materials, price list; changing work stages, uploading design and result photos |
 
-Доступ проверяется и на сервере — закрытый раздел не откроется даже по прямой ссылке.
+---
 
-## Дизайн проекта
+## Price calculation
 
-В карточке проекта есть блок «Дизайн проекта»: туда загружают макет — картинки JPG/PNG/WEBP/HEIC, PDF или CorelDRAW (.cdr), до 50 МБ.
-Файлы CorelDRAW скачиваются по нажатию (браузер их не показывает), имя файла сохраняется.
-**Без дизайна проект нельзя завершить** — сервер не даст закрыть проект, даже если есть фото результата и оплата.
-Для завершения нужны: дизайн, фото готового результата и полная оплата. PDF открывается в защищённом режиме.
+For each line:
+
+- `sum = quantity × price`
+- `with margin = sum × margin` (the line's own margin, otherwise the project margin, ×3 by default)
+- price-list items already contain the markup, so they are added **without** a margin
+
+For the whole order:
+
+- `VAT = (with margin) × VAT rate` (12% by default, can be switched off per request or project)
+- `total = with margin + VAT`
+
+---
+
+## Tech stack
+
+- **Node.js 22.13+** with **no external dependencies**. `npm install` is not needed.
+- Built-in `node:http` server and the built-in **SQLite** database (`node:sqlite`).
+- Frontend: plain JavaScript, HTML and CSS, without frameworks or a build step.
+- PDF generation in the browser with `html2canvas` and `jsPDF`, stored locally in `public/vendor/`.
+- Passwords are hashed with `scrypt`; sessions use random tokens in `HttpOnly`, `SameSite=Strict` cookies.
+
+---
+
+## Project structure
+
+```
+levelprint-crm/
+├── server.js            # The whole backend: database schema and migrations, API routes, static files
+├── package.json         # Start script and required Node.js version
+├── start.bat            # Windows: start the server and open the browser
+├── public/              # Frontend
+│   ├── index.html
+│   ├── app.js           # All screens: one view…() function per section, routing by location.hash
+│   ├── i18n.js          # Russian and Uzbek texts
+│   ├── styles.css       # Styles, dark theme, responsive layout
+│   ├── payments/        # Click and Payme logos and QR codes
+│   └── vendor/          # html2canvas, jsPDF
+├── scripts/             # Import of materials and the price list
+├── import/              # Source data for the import (JSON)
+├── DEPLOY.md            # Step-by-step deployment to the ahost (cPanel) hosting, in Russian
+└── data/                # Created automatically, not in git: database and uploaded files
+```
+
+---
+
+## Running locally
+
+1. Install **Node.js 22.13 or newer** from https://nodejs.org.
+2. Start the server:
+   - Windows: double-click `start.bat`, or run `npm.cmd start` in the project folder;
+   - macOS / Linux: `npm start`.
+3. Open http://localhost:3000.
+
+On the first start, with an empty database, the site asks to create the first user, who becomes the director with full access. All other employees are added by management in the admin panel; there is no public registration.
+
+---
+
+## Configuration
+
+Environment variables (all optional):
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `PORT` | `3000` | Port of the web server |
+| `LP_DATA_DIR` | `./data` | Folder for the database and uploaded files |
+| `LP_HTTPS` | — | Set to `1` when the site runs behind HTTPS: the session cookie gets the `Secure` flag |
+
+Test run on an empty database:
+
+```bash
+LP_DATA_DIR=/tmp/lp-test PORT=3123 node server.js
+```
+
+---
+
+## Deployment
+
+Production runs on **ahost.uz** shared hosting (cPanel, *Setup Node.js App*) at https://levelprintcrm.uz. Step-by-step instructions in Russian are in [DEPLOY.md](DEPLOY.md).
+
+To update the site:
+1. Upload an archive with `server.js`, `package.json` and the `public/` folder into the application folder.
+2. Extract it; the `data/` folder is not touched.
+3. Press **Restart** in *Setup Node.js App*.
+
+Browsers pick up the new version automatically. The page is never cached, and `app.js`, `styles.css` and `i18n.js` are loaded with a content hash in the URL.
+
+---
+
+## Data and backups
+
+- Everything is stored in `data/levelprint.db` (SQLite). Uploaded photos, receipts and design files are in `data/uploads/`.
+- The `data/` folder is excluded from git. It contains employee logins and password hashes, so never publish it.
+- **Backup:** stop the application, copy the whole `data/` folder, then start the application again.
+- The database schema updates itself on start. New tables and columns are added; existing ones are never removed.
+
+---
+
+## Importing materials and the price list
+
+Both imports can be run repeatedly without creating duplicates:
+
+```bash
+node scripts/import-materials.js import/materials-2025-09-11.json
+node scripts/import-pricelist.js import/pricelist.json
+```
+
+If a material with the same name already exists, the higher price is kept.
+
+---
+
+## Security
+
+- Role-based access is checked on the server for every request.
+- Requests that change data are accepted only as JSON (or as file uploads with a strict content type), which together with `SameSite=Strict` cookies protects against cross-site request forgery.
+- Login brute-force protection: 10 failed attempts per 15 minutes per IP address, with the same response time for unknown and known logins.
+- Uploaded files are checked by type and content (for example, PDF and CorelDRAW signatures). PDFs open in a sandbox; CorelDRAW files are only downloaded.
+- All user data is escaped before it is inserted into the page.
+- Security headers: `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`.
+- Static files are served only from `public/`; malformed URLs return `400` instead of stopping the server.
+
+---
+
+## Development notes
+
+- **Backend:** add an API route with `route(method, '/api/...', handler)` in `server.js`. Schema changes are migrations at the top of the file (`hasColumn` + `ALTER TABLE`).
+- **Access:** sections per position are defined in `SECTIONS` and `isFull()` in `server.js`, and in `has(section)` and `sectionOf()` in `public/app.js`. A new section must be added in both places.
+- **Frontend:** each screen is a `view…()` function in `public/app.js`. Always escape data with `esc()`.
+- **Texts:** add every new text to both `ru` and `uz` in `public/i18n.js`.
+- **Layout breakpoints:** 1100 / 800 / 640 px. Tables with the `m-cards` class turn into cards on phones, with labels taken from `data-label`.

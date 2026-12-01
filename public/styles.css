@@ -915,3 +915,21 @@ a.user:hover { background: var(--brand-2); }
 @media (max-width: 640px) { .design-files { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .receipt-pdf.cdr { display: flex; flex-direction: column; align-items: center; gap: 4px; color: #1f7a3a; }
 .receipt-pdf.cdr small { font-size: 12px; font-weight: 500; color: var(--text-2); }
+
+/* База клиентов */
+.stats-4 { grid-template-columns: repeat(4, 1fr); }
+.stat-money { font-size: 20px !important; }
+.tag.type-company { background: #e6effc; color: #1f5fbf; }
+[data-theme="dark"] .tag.type-company { background: #1b2b45; color: #8db6f5; }
+.clients-table tr.open td { background: var(--hover); }
+.clients-table tr.client-detail td { background: var(--hover); }
+.clients-table a { color: inherit; }
+.client-projects { margin: 6px 0 0; padding-left: 18px; }
+.client-projects li { margin: 4px 0; }
+.client-projects a { color: var(--text); font-weight: 500; }
+.m-cards tr[hidden] { display: none !important; }
+@media (max-width: 1100px) { .stats-4 { grid-template-columns: repeat(2, 1fr); } }
+@media screen and (max-width: 640px) {
+  .clients-table tr.client-detail { margin-top: -14px; border-top: none; border-radius: 0 0 10px 10px; background: var(--hover); }
+  .clients-table tr.client-detail td { grid-column: 1 / -1; background: none; }
+}
