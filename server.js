@@ -633,7 +633,13 @@ route('DELETE', '/api/projects/:id', (req, p) => {
 // Фото проекта: загрузка отдельным запросом с типом image/*, до 15 МБ
 const PHOTO_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif', 'image/heic': '.heic', 'image/heif': '.heif' };
 // Дизайн проекта (макет): картинка или PDF. Остальные назначения — только картинки.
-const DESIGN_TYPES = { ...PHOTO_TYPES, 'application/pdf': '.pdf' };
+// CorelDRAW (.cdr): клиент присылает тип application/x-coreldraw, файл проверяется по содержимому
+const CDR_MIME = 'application/x-coreldraw';
+const DESIGN_TYPES = { ...PHOTO_TYPES, 'application/pdf': '.pdf', [CDR_MIME]: '.cdr' };
+// Настоящий CDR: старые версии — контейнер RIFF с меткой CDR, новые (X4 и выше) — ZIP-архив
+const isCdr = (buf) => (buf.subarray(0, 4).toString('latin1') === 'RIFF' && /^cdr/i.test(buf.subarray(8, 11).toString('latin1')))
+  || buf.subarray(0, 4).toString('latin1') === 'PK\x03\x04';
+const DESIGN_MAX = 50 * 1024 * 1024;   // файлы CorelDRAW бывают большими
 route('POST', '/api/projects/:id/photos', async (req, p) => {
   const u = requireSection(req, 'projects');
   const pr = db.prepare('SELECT stage FROM projects WHERE id = ?').get(p.id);
@@ -644,16 +650,18 @@ route('POST', '/api/projects/:id/photos', async (req, p) => {
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = (purpose === 'design' ? DESIGN_TYPES : PHOTO_TYPES)[mime];
   if (!ext) throw new HttpError(415, purpose === 'design' ? 'bad_design' : 'bad_image');
+  const maxSize = purpose === 'design' ? DESIGN_MAX : 15 * 1024 * 1024;
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > 15 * 1024 * 1024) throw new HttpError(413, 'too_large');
+    if (size > maxSize) throw new HttpError(413, purpose === 'design' ? 'design_too_large' : 'too_large');
     chunks.push(chunk);
   }
   if (!size) throw new HttpError(400, 'bad_image');
   const data = Buffer.concat(chunks);
   if (mime === 'application/pdf' && data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(415, 'bad_design');
+  if (mime === CDR_MIME && !isCdr(data)) throw new HttpError(415, 'bad_design');
   const fileName = `p${p.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
   fs.writeFileSync(path.join(UPLOADS, fileName), data);
   let original = '';
@@ -707,7 +715,10 @@ route('GET', '/api/photos/:id', (req, p, res) => {
   if (!fs.existsSync(full)) throw new HttpError(404, 'not_found');
   // PDF открывается в «песочнице»: даже если в файле есть скрипты, они не выполнятся
   res.writeHead(200, { 'Content-Type': ph.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff',
-    ...(ph.mime === 'application/pdf' ? { 'Content-Disposition': 'inline', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" } : {}) });
+    ...(ph.mime === 'application/pdf' ? { 'Content-Disposition': 'inline', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" } : {}),
+    // CorelDRAW браузер не показывает — файл скачивается под исходным именем
+    ...(ph.mime === CDR_MIME ? { 'Content-Type': 'application/octet-stream', 'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Content-Disposition': `attachment; filename="design-${ph.id}.cdr"; filename*=UTF-8''${encodeURIComponent((ph.original_name || `design-${ph.id}`).replace(/\.cdr$/i, '') + '.cdr')}` } : {}) });
   fs.createReadStream(full).pipe(res);
 });
 route('DELETE', '/api/photos/:id', (req, p) => {
