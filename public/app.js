@@ -983,7 +983,9 @@
 
   // Документ КП (то, что видит клиент и что печатается)
   // Адрес изображений КП (у заявки — свои изображения)
-  let offerPhotoUrl = (id) => `/api/photos/${id}`;
+  // Номер изображения — только число: в КП нельзя подложить HTML через photo_id
+  const photoNo = (id) => Math.max(0, parseInt(id, 10) || 0);
+  let offerPhotoUrl = (id) => `/api/photos/${photoNo(id)}`;
   function offerSheetHtml(o) {
     const L = o.lang === 'uz' ? 'uz' : 'ru', d = (k, v) => docT(L, k, v);
     const c = companyFor(L), fx = fixedOffer(L);
@@ -998,7 +1000,7 @@
     const shown = (o.images || []).filter((im) => im.photo_id);
     const imgs = shown.map((im) => `
       <figure class="of-img">
-        <img src="${offerPhotoUrl(im.photo_id)}" alt="${esc(im.caption)}">
+        <img src="${esc(offerPhotoUrl(im.photo_id))}" alt="${esc(im.caption)}">
         ${im.caption ? `<figcaption>${esc(im.caption)}</figcaption>` : ''}
       </figure>`).join('');
     return `
@@ -1164,7 +1166,7 @@
   }
   // cfg: куда сохранять КП и изображения (КП готовится в заявке)
   function tabOffer(project, body, cfg) {
-    offerPhotoUrl = cfg.photoUrl;
+    offerPhotoUrl = (id) => cfg.photoUrl(photoNo(id));
     let o;
     try {
       const saved = project.offer ? JSON.parse(project.offer) : null;
@@ -1309,7 +1311,7 @@
       const drawSlots = () => {
         area.querySelector('#of-slots').innerHTML = o.images.map((im, i) => `
           <div class="of-slot" data-i="${i}">
-            <div class="of-slot-img">${im.photo_id ? `<img src="${cfg.photoUrl(im.photo_id)}" alt="">` : `<span class="muted">${t('offerImageSpace')}</span>`}</div>
+            <div class="of-slot-img">${im.photo_id ? `<img src="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" alt="">` : `<span class="muted">${t('offerImageSpace')}</span>`}</div>
             <input data-cap value="${esc(im.caption)}" placeholder="${esc(t('ofCaption'))}" aria-label="${esc(t('ofCaption'))}">
             <div class="of-slot-actions">
               <label class="upload-btn small"><input type="file" accept="image/*" hidden data-up>${t(im.photo_id ? 'ofReplace' : 'ofUpload')}</label>

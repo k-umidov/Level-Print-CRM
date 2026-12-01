@@ -264,7 +264,8 @@ function parseCookies(req) {
   const out = {};
   (req.headers.cookie || '').split(';').forEach((part) => {
     const i = part.indexOf('=');
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i <= 0) return;
+    try { out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim()); } catch {}
   });
   return out;
 }
@@ -386,6 +387,9 @@ function adminCount() {
 
 // Простая защита от подбора пароля: 10 неудачных попыток за 15 минут с одного адреса
 const failedLogins = new Map();
+const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString('hex'));
+// Старые записи о неудачных входах чистим раз в 15 минут, чтобы память не росла
+setInterval(() => { const now = Date.now(); for (const [ip, r] of failedLogins) if (now - r.first > 15 * 60e3) failedLogins.delete(ip); }, 15 * 60e3).unref();
 function tooManyAttempts(ip) {
   const rec = failedLogins.get(ip);
   return rec && rec.count >= 10 && Date.now() - rec.first < 15 * 60e3;
@@ -423,7 +427,9 @@ route('POST', '/api/login', async (req, _p, res) => {
   if (tooManyAttempts(ip)) throw new HttpError(429, 'too_many');
   const b = await readBody(req);
   const user = db.prepare('SELECT * FROM users WHERE login = ?').get(str(b.login, 50));
-  if (!user || !checkPassword(String(b.password || ''), user.pass_hash)) {
+  // Для несуществующего логина тоже считаем хеш — по времени ответа нельзя узнать, есть ли такой сотрудник
+  const passOk = checkPassword(String(b.password || ''), user ? user.pass_hash : DUMMY_HASH);
+  if (!user || !passOk) {
     noteFailure(ip);
     throw new HttpError(401, 'bad_credentials');
   }
@@ -530,7 +536,7 @@ route('PUT', '/api/projects/:id', async (req, p) => {
   for (const k of ['client_name', 'client_phone', 'client_telegram', 'location']) if (has(k)) next[k] = str(b[k], 300);
   if (has('notes')) next.notes = str(b.notes, 5000);
   if (has('offer')) {
-    const json = JSON.stringify(b.offer ?? {});
+    const json = JSON.stringify(cleanOffer(b.offer));
     if (json.length > 100000) throw new HttpError(413, 'too_large');
     next.offer = json;
   }
@@ -859,13 +865,14 @@ route('POST', '/api/leads/:id/comment', async (req, p) => {
 route('POST', '/api/leads/:id/convert', async (req, p) => {
   const u = requireSection(req, 'leads');
   if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const b = await readBody(req);
+  // Проверяем после чтения запроса: дальше код идёт без пауз, поэтому двойное нажатие не создаст два проекта
   const lead = getLead(p.id);
   if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
   // Только одобренная заявка: клиент согласен и готов заказывать
   if (lead.status !== 'agreed') throw new HttpError(409, 'lead_not_agreed');
   if (!PAY_METHODS.includes(lead.pay_method)) throw new HttpError(409, 'pay_method_required');
   if (!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(lead.id)) throw new HttpError(409, 'receipt_required');
-  const b = await readBody(req);
   const name = str(b.name) || lead.service || lead.company || lead.client_name;
   const number = nextProjectNumber();
   const client = lead.company && lead.client_name ? `${lead.company} (${lead.client_name})` : (lead.company || lead.client_name);
@@ -969,6 +976,17 @@ route('PUT', '/api/leads/:id/pay-method', async (req, p) => {
   }
   return { ok: true };
 });
+// КП: номера изображений — только целые числа, иначе в документ можно было бы подложить HTML/скрипт
+function cleanOffer(offer) {
+  const o = offer && typeof offer === 'object' && !Array.isArray(offer) ? offer : {};
+  if (Array.isArray(o.images)) {
+    o.images = o.images.slice(0, 20).map((im) => ({
+      photo_id: Number.isInteger(Number(im && im.photo_id)) && Number(im.photo_id) > 0 ? Number(im.photo_id) : null,
+      caption: String((im && im.caption) ?? '').slice(0, 300),
+    }));
+  } else delete o.images;
+  return o;
+}
 // КП по заявке: готовит менеджер до оплаты
 function offerLead(req, leadId) {
   const u = requireSection(req, 'leads');
@@ -989,7 +1007,7 @@ route('POST', '/api/leads/:id/offer-sent', (req, p) => {
 route('PUT', '/api/leads/:id/offer', async (req, p) => {
   offerLead(req, p.id);
   const b = await readBody(req);
-  const json = JSON.stringify(b.offer ?? {});
+  const json = JSON.stringify(cleanOffer(b.offer));
   if (json.length > 100000) throw new HttpError(413, 'too_large');
   db.prepare('UPDATE leads SET offer = ? WHERE id = ?').run(json, p.id);
   return { ok: true };
@@ -1015,9 +1033,11 @@ route('POST', '/api/leads/:id/photos', async (req, p) => {
     .run(p.id, file, mime, original.slice(0, 200), u.id);
   return { id: Number(lastInsertRowid) };
 });
+// Чеки и изображения КП видят менеджеры заявок и те, у кого есть проекты (оператор call-центра — нет)
+const canSeeLeadFiles = (u) => canProcessLeads(u) || canSection(u, 'projects');
 route('GET', '/api/lead-photos/:id', (req, p, res) => {
   const u = requireUser(req);
-  if (!canSection(u, 'leads') && !canSection(u, 'projects')) throw new HttpError(403, 'forbidden');
+  if (!canSeeLeadFiles(u)) throw new HttpError(403, 'forbidden');
   const ph = db.prepare('SELECT * FROM lead_photos WHERE id = ?').get(p.id);
   if (!ph) throw new HttpError(404, 'not_found');
   const full = path.join(UPLOADS, ph.file);
@@ -1035,7 +1055,7 @@ route('DELETE', '/api/lead-photos/:id', (req, p) => {
 });
 route('GET', '/api/receipts/:id', (req, p, res) => {
   const u = requireUser(req);
-  if (!canSection(u, 'leads') && !canSection(u, 'projects')) throw new HttpError(403, 'forbidden');
+  if (!canSeeLeadFiles(u)) throw new HttpError(403, 'forbidden');
   const r = db.prepare('SELECT * FROM lead_receipts WHERE id = ?').get(p.id);
   if (!r) throw new HttpError(404, 'not_found');
   const full = path.join(UPLOADS, r.file);
@@ -1201,9 +1221,11 @@ const INDEX = path.join(PUBLIC, 'index.html');
 const fileHash = (file) => crypto.createHash('sha1').update(fs.readFileSync(file)).digest('hex').slice(0, 10);
 function serveStatic(req, res) {
   const url = new URL(req.url, 'http://x');
-  const urlPath = decodeURIComponent(url.pathname);
+  let urlPath;
+  try { urlPath = decodeURIComponent(url.pathname); } catch { res.writeHead(400); return res.end(); }
   let file = path.normalize(path.join(PUBLIC, urlPath === '/' ? 'index.html' : urlPath));
-  if (!file.startsWith(PUBLIC)) { res.writeHead(403); return res.end(); }
+  // Только файлы внутри public (с разделителем — чтобы не пускать в соседние папки вроде public_html)
+  if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) { res.writeHead(403); return res.end(); }
   if (!fs.existsSync(file) || fs.statSync(file).isDirectory()) file = INDEX;
   const type = MIME[path.extname(file)] || 'application/octet-stream';
   if (file === INDEX) {
@@ -1227,7 +1249,23 @@ function serveStatic(req, res) {
 }
 
 // ---------- Сервер ----------
+// Заголовки безопасности для всех ответов: сайт нельзя встроить в чужую страницу (защита от «кликджекинга»),
+// браузер не угадывает тип файлов, адрес страницы не уходит на сторонние сайты
+const SECURITY_HEADERS = {
+  'X-Frame-Options': 'DENY',
+  'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+  'X-Content-Type-Options': 'nosniff',
+  'Referrer-Policy': 'same-origin',
+};
 const server = http.createServer(async (req, res) => {
+  for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+  // Любая ошибка в обработке одного запроса не должна останавливать весь сайт
+  try { await handle(req, res); } catch (err) {
+    console.error(err);
+    if (!res.headersSent) send(res, 400, { error: 'bad_request' }); else res.destroy();
+  }
+});
+async function handle(req, res) {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (!pathname.startsWith('/api/')) return serveStatic(req, res);
   // Запросы, меняющие данные, принимаем только как JSON — это защищает от подделки форм с чужих сайтов
@@ -1245,9 +1283,9 @@ const server = http.createServer(async (req, res) => {
   } catch (err) {
     if (err instanceof HttpError) return send(res, err.status, { error: err.code });
     console.error(err);
-    send(res, 500, { error: 'server_error' });
+    if (!res.headersSent) send(res, 500, { error: 'server_error' }); else res.destroy();
   }
-});
+}
 
 db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
 server.listen(PORT, () => console.log(`LevelPrint CRM: http://localhost:${PORT}`));
