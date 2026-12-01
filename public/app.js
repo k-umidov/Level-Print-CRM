@@ -189,7 +189,7 @@
           <nav class="nav">
             ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
-            ${has('projects') ? link('projects', 'projects', 'folder', 'navProjects') : ''}
+            ${has('projects') ? `<a href="#/projects" class="${active === 'projects' ? 'active' : ''}" title="${esc(t('navProjects'))}">${icon('folder')}<span>${t('navProjects')}</span><span class="nav-badge" id="project-badge" hidden title="${esc(t('badgeNewProjects'))}"></span></a>` : ''}
             ${has('projects') ? link('done', 'done', 'check', 'navDone') : ''}
             ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
             ${has('pricelist') ? link('pricelist', 'pricelist', 'tag', 'navPrice') : ''}
@@ -1686,17 +1686,24 @@
   const statusTag = (s) => `<span class="tag lead-${s}">${t('lead_' + s)}</span>`;
   const leadClient = (l) => [l.company, l.client_name].filter(Boolean).join(' · ');
 
+  // Значки в меню: новые заявки и новые проекты. Обновляются сами раз в 30 секунд.
   async function refreshBadge() {
-    const el = document.getElementById('lead-badge');
-    if (!el || !canProcessLeads()) return;
+    if (!state.user) return;
+    const leadEl = document.getElementById('lead-badge'), projEl = document.getElementById('project-badge');
+    if (!leadEl && !projEl) return;
     try {
-      const { new: n } = await api('GET', '/api/leads/counts');
-      el.textContent = n;
-      el.hidden = !n;
+      const c = await api('GET', '/api/leads/counts');
+      const set = (el, n) => { if (!el) return; el.textContent = n > 99 ? '99+' : n; el.hidden = !n; };
+      const leads = canProcessLeads() ? c.new : 0;
+      set(leadEl, leads);
+      set(projEl, c.projects || 0);
       const dot = document.getElementById('burger-dot');
-      if (dot) dot.hidden = !n;
+      if (dot) dot.hidden = !(leads || c.projects);
+      document.title = (leads + (c.projects || 0) ? `(${leads + (c.projects || 0)}) ` : '') + 'LevelPrint CRM';
     } catch {}
   }
+  if (!window.__badgeTimer) window.__badgeTimer = setInterval(() => { if (!document.hidden) refreshBadge(); }, 30000);
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBadge(); });
 
   function leadTable(list, emptyText) {
     return `<div class="table-wrap"><table class="table leads-table m-cards">

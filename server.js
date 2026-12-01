@@ -823,10 +823,13 @@ route('GET', '/api/leads', (req) => {
 // Число новых заявок для значка в меню: свои и ещё не назначенные
 route('GET', '/api/leads/counts', (req) => {
   const u = requireUser(req);
-  const n = canProcessLeads(u)
-    ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE status = 'new' AND (manager_id IS NULL OR manager_id = ?)").get(u.id).c
-    : 0;
-  return { new: n };
+  // Новые заявки: менеджеру — переданные ему, руководству — все новые
+  const n = !canProcessLeads(u) ? 0 : isFull(u)
+    ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE status = 'new'").get().c
+    : db.prepare("SELECT COUNT(*) AS c FROM leads WHERE status = 'new' AND (manager_id IS NULL OR manager_id = ?)").get(u.id).c;
+  // Новые проекты: созданы из заявки и ещё не начаты (этап «Заказ принят»)
+  const projects = canSection(u, 'projects') ? db.prepare("SELECT COUNT(*) AS c FROM projects WHERE stage = 'accepted'").get().c : 0;
+  return { new: n, projects };
 });
 // Менеджеры, которым call-центр может передать заявку
 route('GET', '/api/leads/managers', (req) => {
