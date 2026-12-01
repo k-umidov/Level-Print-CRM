@@ -1015,7 +1015,8 @@ route('DELETE', '/api/lead-items/:id', (req, p) => {
 const RECEIPT_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'application/pdf': '.pdf' };
 function paidInFull(leadId) {
   const l = db.prepare('SELECT pay_percent FROM leads WHERE id = ?').get(leadId);
-  if (!l) return true;
+  // Старые проекты (до процента оплаты) считаем оплаченными полностью
+  if (!l || l.pay_percent == null) return true;
   return l.pay_percent >= 100 || !!db.prepare("SELECT 1 FROM lead_receipts WHERE lead_id = ? AND kind = 'final'").get(leadId);
 }
 function receiptsOf(leadId) {
