@@ -959,8 +959,10 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   if (!PAY_METHODS.includes(lead.pay_method)) throw new HttpError(409, 'pay_method_required');
   if (!(lead.pay_percent > 0)) throw new HttpError(409, 'pay_percent_required');
   if (!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(lead.id)) throw new HttpError(409, 'receipt_required');
-  const name = str(b.name) || lead.service || lead.company || lead.client_name;
-  const number = nextProjectNumber();
+  // Код и название проекта вводит менеджер
+  const name = str(b.name), number = str(b.number, 30);
+  if (!name || !number) throw new HttpError(400, 'project_required');
+  if (db.prepare('SELECT 1 FROM projects WHERE number = ?').get(number)) throw new HttpError(409, 'number_taken');
   const client = lead.company && lead.client_name ? `${lead.company} (${lead.client_name})` : (lead.company || lead.client_name);
   const notes = [lead.details, lead.sizes && `Размеры: ${lead.sizes}`].filter(Boolean).join('\n');
   const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, vat_on, client_name, client_phone, notes, lead_id)

@@ -96,7 +96,7 @@
               ? `<textarea id="dlg-${f.name}" name="${f.name}" rows="${f.rows || 4}" ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''}>${esc(f.value ?? '')}</textarea>`
               : f.options
               ? `<select id="dlg-${f.name}" name="${f.name}">${f.options.map((o) => `<option value="${esc(o.value)}" ${o.value === f.value ? 'selected' : ''}>${esc(o.label)}</option>`).join('')}</select>`
-              : `<input id="dlg-${f.name}" name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" ${f.list ? `list="${f.list}"` : ''} ${f.inputmode ? `inputmode="${f.inputmode}"` : ''} autocomplete="off">`}
+              : `<input id="dlg-${f.name}" name="${f.name}" type="${f.type || 'text'}" value="${esc(f.value ?? '')}" ${f.list ? `list="${f.list}"` : ''} ${f.inputmode ? `inputmode="${f.inputmode}"` : ''} ${f.placeholder ? `placeholder="${esc(f.placeholder)}"` : ''} autocomplete="off">`}
           </div>`).join('')}
         <div class="buttons">
           <button value="cancel" formnovalidate>${t('cancel')}</button>
@@ -1952,13 +1952,25 @@
       return;
     }
     const client = leadClient(lead);
-    const r = await ask({ title: t('convertTitle'), intro: t('convertIntro'), okText: t('convertBtn'), fields: [
-      { name: 'name', label: t('projectName'), value: client ? `${lead.service} — ${client}` : lead.service },
-    ] });
-    if (!r) return;
-    const { project_id, number } = await api('POST', `/api/leads/${lead.id}/convert`, r);
-    toast(t('projectCreated', { n: number }));
-    location.hash = `#/project/${project_id}`;
+    let values = { number: '', name: '' };
+    for (;;) {
+      const r = await ask({ title: t('convertTitle'), intro: t('convertIntro'), okText: t('convertBtn'), fields: [
+        { name: 'number', label: `${t('projectCode')} *`, value: values.number, placeholder: t('projectCodePh') },
+        { name: 'name', label: `${t('projectName')} *`, value: values.name, placeholder: client ? `${lead.service} — ${client}` : lead.service },
+      ] });
+      if (!r) return;
+      values = { number: r.number.trim(), name: r.name.trim() };
+      if (!values.number || !values.name) { toast(t('err_project_required'), true); continue; }
+      try {
+        const { project_id, number } = await api('POST', `/api/leads/${lead.id}/convert`, values);
+        toast(t('projectCreated', { n: number }));
+        location.hash = `#/project/${project_id}`;
+        return;
+      } catch (err) {
+        if (['number_taken', 'project_required'].includes(err.code)) { toast(errText(err), true); continue; }
+        throw err;
+      }
+    }
   }
 
   async function viewLead(id, tab = 'main') {
