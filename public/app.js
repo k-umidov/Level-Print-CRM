@@ -845,7 +845,7 @@
         status.textContent = t('uploading', { n: done + 1, total: files.length });
         try {
           const file = await shrinkImage(f);
-          const res = await fetch(cfg.uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name) }, body: file });
+          const res = await fetch(`/api/projects/${project.id}/photos`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name) }, body: file });
           if (!res.ok) throw new Error((await res.json().catch(() => ({}))).error || 'unknown');
           done++;
         } catch { failed++; }
@@ -1337,7 +1337,7 @@
         status.textContent = t('uploading', { n: 1, total: 1 });
         try {
           const file = await shrinkImage(f);
-          const res = await fetch(`/api/projects/${project.id}/photos`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'offer' }, body: file });
+          const res = await fetch(cfg.uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'offer' }, body: file });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) throw Object.assign(new Error(data.error || 'unknown'), { code: data.error });
           dropPhoto(o.images[i].photo_id);
