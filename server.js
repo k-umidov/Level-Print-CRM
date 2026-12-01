@@ -224,6 +224,23 @@ db.exec(`
 `);
 if (!hasColumn('lead_items', 'margin')) db.exec('ALTER TABLE lead_items ADD COLUMN margin REAL');
 if (!hasColumn('projects', 'lead_id')) db.exec('ALTER TABLE projects ADD COLUMN lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL');
+// Этап работы над проектом и дата завершения
+if (!hasColumn('projects', 'stage')) db.exec("ALTER TABLE projects ADD COLUMN stage TEXT NOT NULL DEFAULT 'accepted'");
+if (!hasColumn('projects', 'done_at')) db.exec("ALTER TABLE projects ADD COLUMN done_at TEXT NOT NULL DEFAULT ''");
+db.exec(`
+  CREATE TABLE IF NOT EXISTS project_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    kind TEXT NOT NULL,
+    text TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS project_events_project ON project_events(project_id);
+`);
+const STAGES = ['accepted', 'design', 'print', 'assembly', 'install'];
+const projectEvent = (projectId, userId, kind, text = '') =>
+  db.prepare('INSERT INTO project_events (project_id, user_id, kind, text) VALUES (?, ?, ?, ?)').run(projectId, userId, kind, String(text).slice(0, 500));
 
 // Профиль сотрудника: имя, фамилия, телефон. profile_done = 0 — при входе сначала откроется профиль.
 if (!hasColumn('users', 'first_name')) {
@@ -502,8 +519,9 @@ route('GET', '/api/projects', (req) => {
   requireSection(req, 'projects');
   const settings = getSettings();
   const rows = db.prepare(`
-    SELECT p.id, p.number, p.name, p.client_name, u.name AS author,
-      (SELECT COUNT(*) FROM project_items i WHERE i.project_id = p.id) AS items
+    SELECT p.id, p.number, p.name, p.client_name, p.stage, p.done_at, u.name AS author,
+      (SELECT COUNT(*) FROM project_items i WHERE i.project_id = p.id) AS items,
+      (SELECT ph.id FROM project_photos ph WHERE ph.project_id = p.id AND ph.purpose = 'result' ORDER BY ph.id LIMIT 1) AS cover
     FROM projects p LEFT JOIN users u ON u.id = p.created_by
     ORDER BY p.id DESC`).all();
   return rows.map((r) => ({ ...r, total: projectTotals(r.id, settings).total }));
@@ -517,6 +535,9 @@ route('GET', '/api/projects/:id', (req, p) => {
   project.items = db.prepare('SELECT * FROM project_items WHERE project_id = ? ORDER BY id').all(p.id);
   project.photos = db.prepare('SELECT id, original_name, created_at, purpose FROM project_photos WHERE project_id = ? ORDER BY id').all(p.id);
   project.receipts = project.lead_id ? receiptsOf(project.lead_id) : [];
+  project.events = db.prepare(`SELECT e.*, u.name AS user_name FROM project_events e LEFT JOIN users u ON u.id = e.user_id
+    WHERE e.project_id = ? ORDER BY e.id DESC`).all(p.id);
+  project.lead_offer = project.lead_id ? (db.prepare('SELECT offer FROM leads WHERE id = ?').get(project.lead_id)?.offer || '') : '';
   project.pay_method = project.lead_id ? (db.prepare('SELECT pay_method FROM leads WHERE id = ?').get(project.lead_id)?.pay_method || '') : '';
   if (project.margin == null) project.margin = getSettings().margin;
   return project;
@@ -550,6 +571,47 @@ route('PUT', '/api/projects/:id', async (req, p) => {
     next.client_phone, next.client_telegram, next.location, next.lat, next.lng, next.notes, next.offer, p.id);
   return { ok: true };
 });
+// ---------- Этапы работы ----------
+// Этап меняют производство (снабженец, печатник, работник) и руководство
+const canProduce = (u) => isFull(u) || ['supply', 'printer', 'worker'].includes(u.position);
+function productionProject(req, id) {
+  const u = requireSection(req, 'projects');
+  if (!canProduce(u)) throw new HttpError(403, 'forbidden');
+  const pr = db.prepare('SELECT id, stage FROM projects WHERE id = ?').get(id);
+  if (!pr) throw new HttpError(404, 'not_found');
+  return { u, pr };
+}
+route('PUT', '/api/projects/:id/stage', async (req, p) => {
+  const { u, pr } = productionProject(req, p.id);
+  const b = await readBody(req);
+  if (!STAGES.includes(b.stage)) throw new HttpError(400, 'bad_stage');
+  if (pr.stage === 'done') throw new HttpError(409, 'project_done');
+  if (pr.stage !== b.stage) {
+    db.prepare('UPDATE projects SET stage = ? WHERE id = ?').run(b.stage, p.id);
+    projectEvent(p.id, u.id, 'stage', b.stage);
+  }
+  return { ok: true };
+});
+// Завершить можно только с фото готового результата
+route('POST', '/api/projects/:id/complete', (req, p) => {
+  const { u, pr } = productionProject(req, p.id);
+  if (pr.stage === 'done') throw new HttpError(409, 'project_done');
+  if (!db.prepare("SELECT 1 FROM project_photos WHERE project_id = ? AND purpose = 'result'").get(p.id)) throw new HttpError(409, 'result_photo_required');
+  db.prepare("UPDATE projects SET stage = 'done', done_at = datetime('now') WHERE id = ?").run(p.id);
+  projectEvent(p.id, u.id, 'done');
+  return { ok: true };
+});
+// Вернуть готовый проект в работу — только руководство
+route('POST', '/api/projects/:id/reopen', (req, p) => {
+  const u = requireAdmin(req);
+  const pr = db.prepare('SELECT stage FROM projects WHERE id = ?').get(p.id);
+  if (!pr) throw new HttpError(404, 'not_found');
+  if (pr.stage !== 'done') return { ok: true };
+  db.prepare("UPDATE projects SET stage = 'install', done_at = '' WHERE id = ?").run(p.id);
+  projectEvent(p.id, u.id, 'reopen');
+  return { ok: true };
+});
+
 route('DELETE', '/api/projects/:id', (req, p) => {
   requireAdmin(req);
   const files = db.prepare('SELECT file FROM project_photos WHERE project_id = ?').all(p.id);
@@ -578,7 +640,7 @@ route('POST', '/api/projects/:id/photos', async (req, p) => {
   fs.writeFileSync(path.join(UPLOADS, fileName), Buffer.concat(chunks));
   let original = '';
   try { original = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch {}
-  const purpose = req.headers['x-photo-purpose'] === 'offer' ? 'offer' : 'project';
+  const purpose = ['offer', 'result'].includes(req.headers['x-photo-purpose']) ? req.headers['x-photo-purpose'] : 'project';
   const { lastInsertRowid } = db.prepare('INSERT INTO project_photos (project_id, file, mime, original_name, uploaded_by, purpose) VALUES (?, ?, ?, ?, ?, ?)')
     .run(p.id, fileName, mime, original.slice(0, 200), u.id, purpose);
   return { id: Number(lastInsertRowid) };
@@ -629,9 +691,14 @@ route('GET', '/api/photos/:id', (req, p, res) => {
   fs.createReadStream(full).pipe(res);
 });
 route('DELETE', '/api/photos/:id', (req, p) => {
-  requireSection(req, 'projects');
+  const u = requireSection(req, 'projects');
   const ph = db.prepare('SELECT * FROM project_photos WHERE id = ?').get(p.id);
   if (!ph) throw new HttpError(404, 'not_found');
+  if (ph.purpose === 'result') {
+    if (!canProduce(u)) throw new HttpError(403, 'forbidden');
+    const pr = db.prepare('SELECT stage FROM projects WHERE id = ?').get(ph.project_id);
+    if (pr && pr.stage === 'done' && !isFull(u)) throw new HttpError(409, 'project_done');
+  }
   db.prepare('DELETE FROM project_photos WHERE id = ?').run(p.id);
   fs.rm(path.join(UPLOADS, ph.file), { force: true }, () => {});
   return { ok: true };
@@ -885,6 +952,7 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
     SELECT ?, material_id, price_id, source, name, unit, qty, price, margin FROM lead_items WHERE lead_id = ? ORDER BY id`).run(projectId, lead.id);
   db.prepare("UPDATE leads SET status = 'won', project_id = ?, manager_id = COALESCE(manager_id, ?), closed_at = datetime('now') WHERE id = ?").run(projectId, u.id, lead.id);
   leadEvent(lead.id, u.id, 'won', number);
+  projectEvent(projectId, u.id, 'created', String(lead.id));
   return { project_id: projectId, number };
 });
 // Калькуляция заявки: менять может менеджер, пока заявка не закрыта

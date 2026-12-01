@@ -120,6 +120,7 @@
 
   const ICONS = {
     plus: '<path d="M12 5v14M5 12h14"/>',
+    check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
     tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     folder: '<path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2"/>',
     box: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
@@ -190,6 +191,7 @@
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
             ${has('projects') && canProcessLeads() ? link('new', 'new', 'plus', 'navNew') : ''}
             ${has('projects') ? link('projects', 'projects', 'folder', 'navProjects') : ''}
+            ${has('projects') ? link('done', 'done', 'check', 'navDone') : ''}
             ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
             ${has('pricelist') ? link('pricelist', 'pricelist', 'tag', 'navPrice') : ''}
             ${isAdmin() ? link('admin', 'admin', 'settings', 'navAdmin') : ''}
@@ -260,35 +262,187 @@
   }
 
   // ---------- Список проектов ----------
-  async function viewProjects() {
-    const projects = await api('GET', '/api/projects');
+  // ---------- Этапы работы над проектом ----------
+  const STAGES = ['accepted', 'design', 'print', 'assembly', 'install'];
+  const canProduce = () => isAdmin() || ['supply', 'printer', 'worker'].includes(state.user.position);
+  const stageTag = (st) => `<span class="tag stage-tag st-${esc(st)}">${t('stage_' + st)}</span>`;
+
+  async function viewProjects(filter = 'all') {
+    if (!['all', ...STAGES].includes(filter)) filter = 'all';
+    const all = await api('GET', '/api/projects');
+    const projects = all.filter((p) => p.stage !== 'done');
+    const doneCount = all.length - projects.length;
+    const tabs = ['all', ...STAGES].map((f) => {
+      const n = f === 'all' ? projects.length : projects.filter((p) => p.stage === f).length;
+      return `<a role="tab" href="#/projects/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${f === 'all' ? t('allStages') : t('stage_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`;
+    }).join('');
     const main = shell('projects', `
       <div class="page-head">
         <h1>${t('projectsTitle')}</h1>
         <div class="actions">${canProcessLeads() ? `<button class="primary" onclick="location.hash='#/new'">+ ${t('navNew')}</button>` : ''}</div>
       </div>
+      <nav class="tabs" role="tablist">${tabs}<a href="#/done" class="tab-done">✓ ${t('navDone')}${doneCount ? ` <span class="count">${doneCount}</span>` : ''}</a></nav>
       <div class="card">
         ${projects.length ? `<input id="search" placeholder="${t('search')}" style="max-width:320px;margin-bottom:12px">` : ''}
         <div class="table-wrap"><table class="table m-cards">
-          <thead><tr><th style="width:90px">${t('colNumber')}</th><th>${t('colName')}</th><th>${t('client')}</th><th>${t('colAuthor')}</th><th class="num">${t('colItems')}</th><th class="num">${t('colTotal')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
+          <thead><tr><th style="width:90px">${t('colNumber')}</th><th>${t('colName')}</th><th>${t('client')}</th><th>${t('colStage')}</th><th class="num">${t('colItems')}</th><th class="num">${t('colTotal')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
           <tbody id="rows"></tbody>
         </table></div>
       </div>`);
     const rows = main.querySelector('#rows');
+    const base = filter === 'all' ? projects : projects.filter((p) => p.stage === filter);
     const draw = (q = '') => {
-      const list = searchList(projects, q, (p) => `${p.number} ${p.name} ${p.client_name || ''} ${p.author || ''}`);
+      const list = searchList(base, q, (p) => `${p.number} ${p.name} ${p.client_name || ''} ${p.author || ''}`);
       rows.innerHTML = list.length
-        ? list.map((p) => `<tr class="click" data-id="${p.id}"><td class="m-no"><b>${esc(p.number)}</b></td><td class="m-title">${esc(p.name)}</td><td data-label="${esc(t('client'))}">${esc(p.client_name || '—')}</td><td class="muted" data-label="${esc(t('colAuthor'))}">${esc(p.author || '—')}</td><td class="num" data-label="${esc(t('colItems'))}">${p.items}</td><td class="num" data-label="${esc(t('colTotal'))}"><b>${money(p.total)}</b></td>${isAdmin() ? `<td class="num m-del"><button class="icon" data-del title="${t('deleteProject')}" aria-label="${t('deleteProject')}">✕</button></td>` : ''}</tr>`).join('')
-        : `<tr><td colspan="7" class="empty">${projects.length ? t('noResults') : t('noProjects')}</td></tr>`;
+        ? list.map((p) => `<tr class="click" data-id="${p.id}"><td class="m-no"><b>${esc(p.number)}</b></td><td class="m-title">${esc(p.name)}</td><td data-label="${esc(t('client'))}">${esc(p.client_name || '—')}</td><td class="m-status">${stageTag(p.stage)}</td><td class="num" data-label="${esc(t('colItems'))}">${p.items}</td><td class="num" data-label="${esc(t('colTotal'))}"><b>${money(p.total)}</b></td>${isAdmin() ? `<td class="num m-del"><button class="icon" data-del title="${t('deleteProject')}" aria-label="${t('deleteProject')}">✕</button></td>` : ''}</tr>`).join('')
+        : `<tr><td colspan="7" class="empty">${projects.length ? (q ? t('noResults') : t('noProjectsStage')) : t('noProjects')}</td></tr>`;
     };
     draw();
     main.querySelector('#search')?.addEventListener('input', (e) => draw(e.target.value));
     rows.addEventListener('click', (e) => {
       const tr = e.target.closest('tr[data-id]');
       if (!tr) return;
-      const p = projects.find((x) => x.id === Number(tr.dataset.id));
+      const p = all.find((x) => x.id === Number(tr.dataset.id));
       if (e.target.closest('[data-del]')) { deleteProject(p); return; }
       location.hash = `#/project/${tr.dataset.id}`;
+    });
+  }
+
+  // ---------- Готовые проекты: галерея с фото результата ----------
+  async function viewDone() {
+    const all = await api('GET', '/api/projects');
+    const done = all.filter((p) => p.stage === 'done').sort((x, y) => String(y.done_at).localeCompare(String(x.done_at)) || y.id - x.id);
+    const main = shell('done', `
+      <div class="page-head"><div><h1>${t('doneTitle')}</h1><div class="muted">${t('doneSubtitle', { n: done.length })}</div></div></div>
+      <div class="card">
+        ${done.length ? `<input id="search" placeholder="${t('search')}" style="max-width:320px;margin-bottom:14px">` : ''}
+        <div class="done-grid" id="done-grid"></div>
+      </div>`);
+    const grid = main.querySelector('#done-grid');
+    const draw = (q = '') => {
+      const list = searchList(done, q, (p) => `${p.number} ${p.name} ${p.client_name || ''}`);
+      grid.innerHTML = list.length ? list.map((p) => `
+        <a class="done-card" href="#/project/${p.id}">
+          <div class="done-img">${p.cover ? `<img src="/api/photos/${Number(p.cover)}" alt="${esc(p.name)}" loading="lazy">` : `<span class="muted small">${t('resultNone')}</span>`}</div>
+          <div class="done-body">
+            <div class="muted small">№${esc(p.number)} · ${when(p.done_at)}</div>
+            <b>${esc(p.name)}</b>
+            ${p.client_name ? `<div class="muted small">${esc(p.client_name)}</div>` : ''}
+          </div>
+        </a>`).join('') : `<div class="empty">${done.length ? t('noResults') : t('noDone')}</div>`;
+    };
+    draw();
+    main.querySelector('#search')?.addEventListener('input', (e) => draw(e.target.value));
+  }
+
+  // Блок «Этап работы» и «Готовый результат» в карточке проекта
+  function pevHtml(e) {
+    const text = e.kind === 'created' ? t('pev_created', { n: leadNo(e.text) })
+      : e.kind === 'stage' ? t('pev_stage', { s: `<b>${t('stage_' + e.text)}</b>` })
+        : e.kind === 'done' ? `<b>${t('pev_done')}</b>` : e.kind === 'reopen' ? t('pev_reopen') : esc(e.text);
+    return `<li class="ev"><div class="ev-head"><b>${esc(e.user_name || '—')}</b> <span class="muted small">${when(e.created_at)}</span></div><div>${text}</div></li>`;
+  }
+  function stageCardHtml(project) {
+    const done = project.stage === 'done';
+    const can = canProduce() && !done;
+    const results = project.results || [];
+    return `<div class="card stage-card no-print ${done ? 'is-done' : ''}">
+      ${done ? `<div class="stage-done"><span class="done-badge">✓ ${t('stage_done')}</span><span>${t('projectDoneAt', { d: when(project.done_at) })}</span>
+          ${isAdmin() ? `<button type="button" id="pj-reopen">${t('reopenProject')}</button>` : ''}</div>` : `
+        <div class="stage-head"><h2>${t('stageTitle')}</h2><span class="muted small">${t(canProduce() ? 'stageHint' : 'stageHintView')}</span></div>
+        <div class="stage-pick" role="radiogroup" aria-label="${esc(t('stageTitle'))}">
+          ${STAGES.map((st, i) => `<button type="button" class="stage-btn ${st === project.stage ? 'on' : ''}" data-stage="${st}" role="radio" aria-checked="${st === project.stage}" ${can ? '' : 'disabled'}><span class="stage-no">${i + 1}</span><span>${t('stage_' + st)}</span></button>`).join('')}
+        </div>`}
+      <div class="result-block">
+        <div class="photos-head"><h3>${t('resultTitle')}</h3>${can ? `<label class="upload-btn"><input type="file" id="rs-input" accept="image/*" multiple hidden>${t('resultUpload')}</label>` : ''}</div>
+        ${done ? '' : `<p class="muted small" style="margin:-4px 0 10px">${t('resultHint')}</p>`}
+        <div class="muted small" id="rs-status"></div>
+        ${results.length ? `<div class="gallery result-gallery">${results.map((p) => `
+          <figure data-id="${p.id}">
+            <a href="/api/photos/${p.id}" target="_blank" rel="noopener"><img src="/api/photos/${p.id}" alt="${esc(p.original_name || t('resultTitle'))}" loading="lazy"></a>
+            ${can || (done && isAdmin()) ? `<button class="icon ph-del" data-del-result title="${t('delete')}" aria-label="${t('delete')}">✕</button>` : ''}
+          </figure>`).join('')}</div>` : `<div class="receipt-empty">${t('resultNone')}</div>`}
+        ${can ? `<div class="form-actions"><button type="button" class="primary" id="pj-complete">✓ ${t('completeProject')}</button></div>` : ''}
+      </div>
+      ${(project.events || []).length ? `<details class="pj-history"><summary>${t('history')} (${project.events.length})</summary><ul class="timeline">${project.events.map(pevHtml).join('')}</ul></details>` : ''}
+    </div>`;
+  }
+  function bindStageCard(main, project) {
+    const id = project.id;
+    main.querySelectorAll('.stage-btn').forEach((b) => b.addEventListener('click', async () => {
+      if (b.classList.contains('on')) return;
+      try { await api('PUT', `/api/projects/${id}/stage`, { stage: b.dataset.stage }); toast(t('stageSaved', { s: t('stage_' + b.dataset.stage) })); route(); } catch (err) { fail(err); }
+    }));
+    main.querySelector('#rs-input')?.addEventListener('change', async (e) => {
+      const files = [...e.target.files];
+      const st = main.querySelector('#rs-status');
+      let ok = 0;
+      for (const [i, f] of files.entries()) {
+        st.textContent = t('uploading', { n: i + 1, total: files.length });
+        try {
+          const file = await shrinkImage(f);
+          const res = await fetch(`/api/projects/${id}/photos`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'result' }, body: file });
+          if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
+          ok++;
+        } catch (err) { toast(errText(err), true); }
+      }
+      if (ok) toast(t('photosUploaded', { n: ok }));
+      route();
+    });
+    main.querySelector('.result-gallery')?.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-del-result]');
+      if (!b) return;
+      if (!(await confirmBox(t('confirmDeletePhoto')))) return;
+      try { await api('DELETE', `/api/photos/${b.closest('figure').dataset.id}`); route(); } catch (err) { fail(err); }
+    });
+    main.querySelector('#pj-complete')?.addEventListener('click', async () => {
+      if (!(project.results || []).length) {
+        toast(t('err_result_photo_required'), true);
+        main.querySelector('.result-block')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      if (!(await confirmBox(t('confirmComplete', { n: project.number })))) return;
+      try { await api('POST', `/api/projects/${id}/complete`); toast(t('projectCompleted')); location.hash = '#/done'; } catch (err) { fail(err); }
+    });
+    main.querySelector('#pj-reopen')?.addEventListener('click', async () => {
+      if (!(await confirmBox(t('confirmReopen')))) return;
+      try { await api('POST', `/api/projects/${id}/reopen`); toast(t('saved')); route(); } catch (err) { fail(err); }
+    });
+  }
+
+  // КП из заявки внутри проекта: только просмотр, PDF и печать
+  function projectOfferView(project, body) {
+    let saved = {};
+    try { saved = JSON.parse(project.lead_offer) || {}; } catch {}
+    const o = { ...defaultOffer(project, saved.lang || 'ru'), ...saved };
+    offerPhotoUrl = (pid) => `/api/lead-photos/${photoNo(pid)}`;
+    body.innerHTML = `
+      <div class="offer-bar no-print">
+        <span class="muted small">${t('projectOfferNote', { n: leadNo(project.lead_id) })}${has('leads') && canProcessLeads() ? ` · <a href="#/lead/${project.lead_id}/offer">${t('openInLead')}</a>` : ''}</span>
+        <div class="of-actions">
+          <button id="of-pdf">${t('ofSavePdf')}</button>
+          <button class="primary" id="of-print">${t('ofPrintBtn')}</button>
+        </div>
+      </div>
+      <div class="offer-wrap">${offerSheetHtml(o)}</div>`;
+    const busy = async (btn, fn) => {
+      const label = btn.textContent;
+      btn.disabled = true; btn.textContent = t('ofPdfMaking');
+      try { await fn(); } catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
+      finally { btn.disabled = false; btn.textContent = label; }
+    };
+    body.querySelector('#of-pdf').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const slug = String(project.name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+      downloadBlob(await offerPdfBlob(o), `${o.lang === 'uz' ? 'TT' : 'КП'}-${project.number}${slug ? '-' + slug : ''}.pdf`);
+      toast(t('ofPdfSaved'));
+    }));
+    body.querySelector('#of-print').addEventListener('click', async (e) => {
+      const sheet = body.querySelector('.offer-sheet');
+      await waitImages(sheet);
+      if (o.fitOne !== false) return busy(e.currentTarget, async () => printCanvasA4(await renderOfferCanvas(o, 3)));
+      document.body.classList.add('printing-offer');
+      window.print();
+      document.body.classList.remove('printing-offer');
     });
   }
 
@@ -447,9 +601,13 @@
   // ---------- Проект: вкладки ----------
   const PROJECT_TABS = [['calc', 'tabCalc'], ['client', 'tabClient'], ['info', 'tabInfo']];
   async function viewProject(id, tab = 'calc') {
-    if (!PROJECT_TABS.some(([k]) => k === tab)) tab = 'calc';
+    if (!PROJECT_TABS.some(([k]) => k === tab) && tab !== 'offer') tab = 'calc';
     const project = await api('GET', `/api/projects/${id}`);
-    project.photos = project.photos.filter((p) => p.purpose !== 'offer');
+    project.results = project.photos.filter((p) => p.purpose === 'result');
+    project.photos = project.photos.filter((p) => p.purpose === 'project');
+    // КП из заявки — отдельная вкладка (только просмотр)
+    const tabsList = project.lead_offer ? [...PROJECT_TABS, ['offer', 'tabOffer']] : PROJECT_TABS;
+    if (tab === 'offer' && !project.lead_offer) tab = 'calc';
     const main = shell('projects', `
       <div class="print-head"><img src="/logo.png" alt="LevelPrint"></div>
       <div class="page-head">
@@ -463,8 +621,9 @@
           ${isAdmin() ? `<button id="del-project" class="danger">${t('deleteProject')}</button>` : ''}
         </div>
       </div>
+      ${stageCardHtml(project)}
       <nav class="tabs no-print" role="tablist">
-        ${PROJECT_TABS.map(([k, label]) => `<a role="tab" href="#/project/${id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${t(label)}${k === 'info' && project.photos.length ? ` <span class="count">${project.photos.length}</span>` : ''}</a>`).join('')}
+        ${tabsList.map(([k, label]) => `<a role="tab" href="#/project/${id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${t(label)}${k === 'info' && project.photos.length ? ` <span class="count">${project.photos.length}</span>` : ''}</a>`).join('')}
       </nav>
       <div id="tab-body"></div>`);
 
@@ -478,10 +637,12 @@
     });
     main.querySelector('#del-project')?.addEventListener('click', () => deleteProject(project));
     main.querySelector('#print')?.addEventListener('click', () => window.print());
+    bindStageCard(main, project);
 
     const body = main.querySelector('#tab-body');
     if (tab === 'calc') await tabCalc(project, body);
     else if (tab === 'client') tabClient(project, body);
+    else if (tab === 'offer') projectOfferView(project, body);
     else tabInfo(project, body);
   }
 
@@ -850,7 +1011,7 @@
           done++;
         } catch { failed++; }
       }
-      project.photos = (await api('GET', `/api/projects/${project.id}`)).photos.filter((p) => p.purpose !== 'offer');
+      project.photos = (await api('GET', `/api/projects/${project.id}`)).photos.filter((p) => p.purpose === 'project');
       drawGallery();
       const countEl = document.querySelector('.tabs a[href$="/info"]');
       if (countEl) countEl.innerHTML = `${t('tabInfo')}${project.photos.length ? ` <span class="count">${project.photos.length}</span>` : ''}`;
@@ -2369,7 +2530,7 @@
 
   // ---------- Маршрутизация ----------
   // Какой раздел нужен для страницы
-  const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^(project\/|projects$|new$)/.test(h) ? 'projects'
+  const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
     : h === 'callcenter' ? 'callcenter' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
@@ -2388,6 +2549,8 @@
       else if (lm) await viewLead(Number(lm[1]), lm[2]);
       else if (ls) await viewLeads(ls[1]);
       else if (h === 'callcenter') await viewCallCenter();
+      else if (h === 'done') await viewDone();
+      else if (/^projects\/\w+$/.test(h)) await viewProjects(h.split('/')[1]);
       else if (h === 'new') await viewNew();
       else if (h === 'materials') await viewMaterials();
       else if (h === 'pricelist') await viewPriceList();
