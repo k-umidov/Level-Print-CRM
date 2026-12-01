@@ -879,3 +879,25 @@ a.user:hover { background: var(--brand-2); }
   .done-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
 }
 @media (max-width: 420px) { .done-grid { grid-template-columns: 1fr; } }
+
+/* Процент оплаты */
+.pay-percents { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.pay-method.pct { font-weight: 600; font-size: 16px; color: var(--text); }
+[data-theme="dark"] .pay-method.pct { color: #262626; }
+.pct-other { margin-top: 10px; }
+.pct-other[hidden] { display: none; }
+.pct-row { display: flex; align-items: center; gap: 8px; max-width: 320px; }
+.pct-row input { width: 110px; }
+.pay-amount { margin-top: 10px; padding: 8px 12px; border-radius: 8px; background: var(--ok-bg); color: var(--ok); font-weight: 600; display: inline-block; }
+.pay-kv .pm-logo { height: 22px; }
+.pay-receipts-title { margin: 16px 0 10px; font-size: 15px; }
+.calc-lock { margin-bottom: 12px; padding: 10px 14px; border-radius: 10px; background: var(--tag-bg); color: var(--text-2); font-size: 14px; }
+
+/* Вторая оплата в проекте */
+.pay-status { margin: 4px 0 6px; padding: 10px 14px; border-radius: 10px; font-weight: 600; }
+.pay-status.ok { background: var(--ok-bg); color: var(--ok); }
+.pay-status.wait { background: #fdf0dc; color: #9a5b0a; }
+[data-theme="dark"] .pay-status.wait { background: #3a2c17; color: #f0c07a; }
+.final-pay { margin-top: 18px; padding: 14px; border: 1px solid var(--line); border-radius: 12px; }
+.final-pay.need { border-color: var(--red); box-shadow: 0 0 0 3px var(--red-soft); }
+.tabs .count.warn { background: var(--red); color: #fff; }

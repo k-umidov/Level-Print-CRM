@@ -204,6 +204,9 @@ db.exec(`
 // КП и способ оплаты хранятся в заявке
 if (!hasColumn('leads', 'offer')) db.exec("ALTER TABLE leads ADD COLUMN offer TEXT NOT NULL DEFAULT ''");
 if (!hasColumn('leads', 'offer_sent_at')) db.exec("ALTER TABLE leads ADD COLUMN offer_sent_at TEXT NOT NULL DEFAULT ''");
+// Чек первой оплаты (заявка) или второй оплаты — остатка (проект)
+if (!hasColumn('lead_receipts', 'kind')) db.exec("ALTER TABLE lead_receipts ADD COLUMN kind TEXT NOT NULL DEFAULT 'first'");
+if (!hasColumn('leads', 'pay_percent')) db.exec('ALTER TABLE leads ADD COLUMN pay_percent REAL');
 if (!hasColumn('leads', 'pay_method')) db.exec("ALTER TABLE leads ADD COLUMN pay_method TEXT NOT NULL DEFAULT ''");
 const PAY_METHODS = ['transfer', 'click', 'payme'];
 // Калькуляция внутри заявки: своя маржа, НДС и позиции. При создании проекта переносится в проект.
@@ -538,8 +541,12 @@ route('GET', '/api/projects/:id', (req, p) => {
   project.events = db.prepare(`SELECT e.*, u.name AS user_name FROM project_events e LEFT JOIN users u ON u.id = e.user_id
     WHERE e.project_id = ? ORDER BY e.id DESC`).all(p.id);
   project.lead_offer = project.lead_id ? (db.prepare('SELECT offer FROM leads WHERE id = ?').get(project.lead_id)?.offer || '') : '';
-  project.pay_method = project.lead_id ? (db.prepare('SELECT pay_method FROM leads WHERE id = ?').get(project.lead_id)?.pay_method || '') : '';
+  const payRow = project.lead_id ? db.prepare('SELECT pay_method, pay_percent FROM leads WHERE id = ?').get(project.lead_id) : null;
+  project.pay_method = payRow?.pay_method || '';
+  project.pay_percent = payRow?.pay_percent ?? null;
+  project.paid_full = project.lead_id ? paidInFull(project.lead_id) : true;
   if (project.margin == null) project.margin = getSettings().margin;
+  project.total = projectTotals(project.id).total;
   return project;
 });
 route('PUT', '/api/projects/:id', async (req, p) => {
@@ -552,8 +559,7 @@ route('PUT', '/api/projects/:id', async (req, p) => {
   if (has('name')) next.name = str(b.name);
   if (has('number')) next.number = str(b.number, 30);
   if (!next.name || !next.number) throw new HttpError(400, 'required');
-  if (has('margin')) { next.margin = num(b.margin); if (next.margin <= 0 || next.margin > 100) throw new HttpError(400, 'bad_number'); }
-  if (has('vat_on')) next.vat_on = b.vat_on ? 1 : 0;
+  // Маржа и НДС проекта берутся из заявки и не меняются
   for (const k of ['client_name', 'client_phone', 'client_telegram', 'location']) if (has(k)) next[k] = str(b[k], 300);
   if (has('notes')) next.notes = str(b.notes, 5000);
   if (has('offer')) {
@@ -596,6 +602,8 @@ route('PUT', '/api/projects/:id/stage', async (req, p) => {
 route('POST', '/api/projects/:id/complete', (req, p) => {
   const { u, pr } = productionProject(req, p.id);
   if (pr.stage === 'done') throw new HttpError(409, 'project_done');
+  const leadId = db.prepare('SELECT lead_id FROM projects WHERE id = ?').get(p.id).lead_id;
+  if (leadId && !paidInFull(leadId)) throw new HttpError(409, 'final_payment_required');
   if (!db.prepare("SELECT 1 FROM project_photos WHERE project_id = ? AND purpose = 'result'").get(p.id)) throw new HttpError(409, 'result_photo_required');
   db.prepare("UPDATE projects SET stage = 'done', done_at = datetime('now') WHERE id = ?").run(p.id);
   projectEvent(p.id, u.id, 'done');
@@ -725,7 +733,9 @@ function itemFrom(b) {
   item.qty = num(b.qty ?? 1);
   return item;
 }
+const calcLocked = () => { throw new HttpError(409, 'calc_locked'); };
 route('POST', '/api/projects/:id/items', async (req, p) => {
+  requireSection(req, 'projects'); calcLocked();
   requireSection(req, 'projects');
   if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(p.id)) throw new HttpError(404, 'not_found');
   const item = itemFrom(await readBody(req));
@@ -741,6 +751,7 @@ function itemMargin(b, current) {
   return m;
 }
 route('PUT', '/api/items/:id', async (req, p) => {
+  requireSection(req, 'projects'); calcLocked();
   requireSection(req, 'projects');
   const b = await readBody(req);
   const name = str(b.name);
@@ -753,11 +764,13 @@ route('PUT', '/api/items/:id', async (req, p) => {
   return { ok: true };
 });
 route('POST', '/api/projects/:id/reset-margins', (req, p) => {
+  requireSection(req, 'projects'); calcLocked();
   requireSection(req, 'projects');
   db.prepare('UPDATE project_items SET margin = NULL WHERE project_id = ?').run(p.id);
   return { ok: true };
 });
 route('DELETE', '/api/items/:id', (req, p) => {
+  requireSection(req, 'projects'); calcLocked();
   requireSection(req, 'projects');
   db.prepare('DELETE FROM project_items WHERE id = ?').run(p.id);
   return { ok: true };
@@ -839,6 +852,7 @@ route('POST', '/api/leads', async (req) => {
     source: LEAD_SOURCES.includes(b.source) ? b.source : 'call', operator_note: str(b.operator_note, 3000),
     manager_id: managerIdFrom(b.manager_id),
   };
+  if (!lead.manager_id) throw new HttpError(400, 'manager_required');
   if (!lead.phone || phoneKey(lead.phone).length < 7) throw new HttpError(400, 'bad_phone');
   if ((!lead.client_name && !lead.company) || !lead.service) throw new HttpError(400, 'required');
   const { lastInsertRowid } = db.prepare(`INSERT INTO leads (client_name, company, phone, service, source, operator_note, manager_id, created_by)
@@ -938,7 +952,9 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
   // Только одобренная заявка: клиент согласен и готов заказывать
   if (lead.status !== 'agreed') throw new HttpError(409, 'lead_not_agreed');
+  if (!lead.offer_sent_at) throw new HttpError(409, 'offer_required');
   if (!PAY_METHODS.includes(lead.pay_method)) throw new HttpError(409, 'pay_method_required');
+  if (!(lead.pay_percent > 0)) throw new HttpError(409, 'pay_percent_required');
   if (!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(lead.id)) throw new HttpError(409, 'receipt_required');
   const name = str(b.name) || lead.service || lead.company || lead.client_name;
   const number = nextProjectNumber();
@@ -997,8 +1013,13 @@ route('DELETE', '/api/lead-items/:id', (req, p) => {
 });
 // ---------- Чеки об оплате ----------
 const RECEIPT_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'application/pdf': '.pdf' };
+function paidInFull(leadId) {
+  const l = db.prepare('SELECT pay_percent FROM leads WHERE id = ?').get(leadId);
+  if (!l) return true;
+  return l.pay_percent >= 100 || !!db.prepare("SELECT 1 FROM lead_receipts WHERE lead_id = ? AND kind = 'final'").get(leadId);
+}
 function receiptsOf(leadId) {
-  return db.prepare(`SELECT r.id, r.mime, r.original_name, r.created_at, u.name AS user_name
+  return db.prepare(`SELECT r.id, r.mime, r.original_name, r.created_at, r.kind, u.name AS user_name
     FROM lead_receipts r LEFT JOIN users u ON u.id = r.uploaded_by WHERE r.lead_id = ? ORDER BY r.id`).all(leadId);
 }
 // Чек добавляет менеджер, пока заявка в работе или ждёт оплаты
@@ -1011,7 +1032,9 @@ function receiptLead(req, leadId) {
 }
 route('POST', '/api/leads/:id/receipts', async (req, p) => {
   const u = receiptLead(req, p.id);
-  if (!PAY_METHODS.includes(getLead(p.id).pay_method)) throw new HttpError(409, 'pay_method_required');
+  const pl = getLead(p.id);
+  if (!PAY_METHODS.includes(pl.pay_method)) throw new HttpError(409, 'pay_method_required');
+  if (!(pl.pay_percent > 0)) throw new HttpError(409, 'pay_percent_required');
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = RECEIPT_TYPES[mime];
   if (!ext) throw new HttpError(415, 'bad_receipt');
@@ -1033,6 +1056,18 @@ route('POST', '/api/leads/:id/receipts', async (req, p) => {
     .run(p.id, file, mime, original.slice(0, 200), u.id);
   leadEvent(p.id, u.id, 'receipt', original.slice(0, 200));
   return { id: Number(lastInsertRowid) };
+});
+route('PUT', '/api/leads/:id/pay-percent', async (req, p) => {
+  const u = receiptLead(req, p.id);
+  const b = await readBody(req);
+  const v = Number(String(b.percent ?? '').replace(',', '.'));
+  if (!Number.isFinite(v) || v <= 0 || v > 100) throw new HttpError(400, 'bad_percent');
+  const pct = Math.round(v * 100) / 100;
+  if (getLead(p.id).pay_percent !== pct) {
+    db.prepare('UPDATE leads SET pay_percent = ? WHERE id = ?').run(pct, p.id);
+    leadEvent(p.id, u.id, 'pay_percent', String(pct));
+  }
+  return { ok: true };
 });
 route('PUT', '/api/leads/:id/pay-method', async (req, p) => {
   const u = receiptLead(req, p.id);
@@ -1121,6 +1156,38 @@ route('DELETE', '/api/lead-photos/:id', (req, p) => {
   fs.rm(path.join(UPLOADS, ph.file), { force: true }, () => {});
   return { ok: true };
 });
+route('POST', '/api/projects/:id/receipts', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const pr = db.prepare('SELECT id, lead_id, stage FROM projects WHERE id = ?').get(p.id);
+  if (!pr) throw new HttpError(404, 'not_found');
+  if (!pr.lead_id) throw new HttpError(409, 'no_lead');
+  if (pr.stage === 'done') throw new HttpError(409, 'project_done');
+  const lead = getLead(pr.lead_id);
+  if (lead.pay_percent >= 100) throw new HttpError(409, 'already_paid');
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const ext = RECEIPT_TYPES[mime];
+  if (!ext) throw new HttpError(415, 'bad_receipt');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > 15 * 1024 * 1024) throw new HttpError(413, 'too_large');
+    chunks.push(chunk);
+  }
+  if (!size) throw new HttpError(400, 'bad_receipt');
+  const data = Buffer.concat(chunks);
+  if (mime === 'application/pdf' && data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(415, 'bad_receipt');
+  const file = `r${lead.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOADS, file), data);
+  let original = '';
+  try { original = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch {}
+  const { lastInsertRowid } = db.prepare("INSERT INTO lead_receipts (lead_id, file, mime, original_name, uploaded_by, kind) VALUES (?, ?, ?, ?, ?, 'final')")
+    .run(lead.id, file, mime, original.slice(0, 200), u.id);
+  projectEvent(pr.id, u.id, 'receipt_final', original.slice(0, 200));
+  leadEvent(lead.id, u.id, 'receipt_final', original.slice(0, 200));
+  return { id: Number(lastInsertRowid) };
+});
 route('GET', '/api/receipts/:id', (req, p, res) => {
   const u = requireUser(req);
   if (!canSeeLeadFiles(u)) throw new HttpError(403, 'forbidden');
@@ -1135,7 +1202,14 @@ route('GET', '/api/receipts/:id', (req, p, res) => {
 route('DELETE', '/api/receipts/:id', (req, p) => {
   const r = db.prepare('SELECT * FROM lead_receipts WHERE id = ?').get(p.id);
   if (!r) throw new HttpError(404, 'not_found');
-  const u = receiptLead(req, r.lead_id);
+  let u;
+  if (r.kind === 'final') {
+    u = requireSection(req, 'leads');
+    if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+    const pr = db.prepare('SELECT id, stage FROM projects WHERE lead_id = ?').get(r.lead_id);
+    if (pr && pr.stage === 'done') throw new HttpError(409, 'project_done');
+    if (pr) projectEvent(pr.id, u.id, 'receipt_final_del', r.original_name);
+  } else u = receiptLead(req, r.lead_id);
   db.prepare('DELETE FROM lead_receipts WHERE id = ?').run(p.id);
   fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
   leadEvent(r.lead_id, u.id, 'receipt_del', r.original_name);
@@ -1337,7 +1411,7 @@ async function handle(req, res) {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (!pathname.startsWith('/api/')) return serveStatic(req, res);
   // Запросы, меняющие данные, принимаем только как JSON — это защищает от подделки форм с чужих сайтов
-  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/photos$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos)$/.test(pathname) || pathname === '/api/profile/avatar');
+  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos)$/.test(pathname) || pathname === '/api/profile/avatar');
   if (req.method !== 'GET' && !isPhotoUpload && !(req.headers['content-type'] || '').includes('application/json')) {
     return send(res, 415, { error: 'json_only' });
   }

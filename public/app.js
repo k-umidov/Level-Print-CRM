@@ -189,7 +189,6 @@
           <nav class="nav">
             ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
-            ${has('projects') && canProcessLeads() ? link('new', 'new', 'plus', 'navNew') : ''}
             ${has('projects') ? link('projects', 'projects', 'folder', 'navProjects') : ''}
             ${has('projects') ? link('done', 'done', 'check', 'navDone') : ''}
             ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
@@ -279,7 +278,7 @@
     const main = shell('projects', `
       <div class="page-head">
         <h1>${t('projectsTitle')}</h1>
-        <div class="actions">${canProcessLeads() ? `<button class="primary" onclick="location.hash='#/new'">+ ${t('navNew')}</button>` : ''}</div>
+        <div class="actions">${has('leads') && canProcessLeads() ? `<a class="btn-link" href="#/leads/agreed">${t('projectsFromLeads')}</a>` : ''}</div>
       </div>
       <nav class="tabs" role="tablist">${tabs}<a href="#/done" class="tab-done">✓ ${t('navDone')}${doneCount ? ` <span class="count">${doneCount}</span>` : ''}</a></nav>
       <div class="card">
@@ -339,6 +338,8 @@
   function pevHtml(e) {
     const text = e.kind === 'created' ? t('pev_created', { n: leadNo(e.text) })
       : e.kind === 'stage' ? t('pev_stage', { s: `<b>${t('stage_' + e.text)}</b>` })
+        : e.kind === 'receipt_final' ? t('pev_receipt_final') + (e.text ? ` <span class="muted small">${esc(e.text)}</span>` : '')
+        : e.kind === 'receipt_final_del' ? t('pev_receipt_final_del')
         : e.kind === 'done' ? `<b>${t('pev_done')}</b>` : e.kind === 'reopen' ? t('pev_reopen') : esc(e.text);
     return `<li class="ev"><div class="ev-head"><b>${esc(e.user_name || '—')}</b> <span class="muted small">${when(e.created_at)}</span></div><div>${text}</div></li>`;
   }
@@ -396,6 +397,11 @@
       try { await api('DELETE', `/api/photos/${b.closest('figure').dataset.id}`); route(); } catch (err) { fail(err); }
     });
     main.querySelector('#pj-complete')?.addEventListener('click', async () => {
+      if (!project.paid_full) {
+        toast(t('err_final_payment_required'), true);
+        location.hash = `#/project/${id}/payment`;
+        return;
+      }
       if (!(project.results || []).length) {
         toast(t('err_result_photo_required'), true);
         main.querySelector('.result-block')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -407,6 +413,57 @@
     main.querySelector('#pj-reopen')?.addEventListener('click', async () => {
       if (!(await confirmBox(t('confirmReopen')))) return;
       try { await api('POST', `/api/projects/${id}/reopen`); toast(t('saved')); route(); } catch (err) { fail(err); }
+    });
+  }
+
+  // Оплата проекта: способ, процент и чеки из заявки (только просмотр)
+  function projectPaymentView(project, body) {
+    const pct = project.pay_percent;
+    const canFinal = canProcessLeads() && project.stage !== 'done';
+    const total = Number(project.total) || 0;
+    body.innerHTML = `
+      <div class="card">
+        <div class="photos-head"><h2>${t('paymentTitle')}</h2>${project.lead_id && has('leads') && canProcessLeads() ? `<a class="btn-link" href="#/lead/${project.lead_id}">${t('receiptFromLead', { n: leadNo(project.lead_id) })}</a>` : ''}</div>
+        <dl class="kv pay-kv">
+          <dt>${t('payMethod')}</dt><dd>${project.pay_method ? payLabel(project.pay_method) : '—'}</dd>
+          <dt>${t('payPercent')}</dt><dd>${pct > 0 ? `<b>${fmt(pct)}%</b>` : '—'}</dd>
+          ${pct > 0 && total ? `<dt>${t('payPaidSum')}</dt><dd><b>${money(total * pct / 100)}</b> ${pct < 100 ? `<span class="muted small">· ${t('payRest', { s: money(total * (100 - pct) / 100) })}</span>` : ''}</dd>` : ''}
+        </dl>
+        <div class="pay-status ${project.paid_full ? 'ok' : 'wait'}">${project.paid_full ? '✓ ' + t('paidFull') : t('waitRest', { p: fmt(100 - (pct || 0)), s: money(total * (100 - (pct || 0)) / 100) })}</div>
+        <h3 class="pay-receipts-title">${t('receiptFirst', { p: pct > 0 ? fmt(pct) : '—' })}</h3>
+        ${receiptsHtml((project.receipts || []).filter((r) => r.kind !== 'final'), false)}
+        ${pct > 0 && pct < 100 ? `
+        <div class="final-pay ${project.paid_full ? '' : 'need'}" id="final-pay">
+          <div class="photos-head">
+            <h3 class="pay-receipts-title" style="margin:0">${t('receiptSecond', { p: fmt(100 - pct) })}</h3>
+            ${canFinal ? `<label class="upload-btn"><input type="file" id="fr-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptSecondUpload')}</label>` : ''}
+          </div>
+          ${project.paid_full ? '' : `<p class="muted small" style="margin:4px 0 10px">${t('receiptSecondHint')}</p>`}
+          <div class="muted small" id="fr-status"></div>
+          ${receiptsHtml((project.receipts || []).filter((r) => r.kind === 'final'), canFinal)}
+        </div>` : ''}
+      </div>`;
+    body.querySelector('#fr-input')?.addEventListener('change', async (e) => {
+      const files = [...e.target.files];
+      const st = body.querySelector('#fr-status');
+      let ok = 0;
+      for (const [i, f] of files.entries()) {
+        st.textContent = t('receiptUploading', { i: i + 1, n: files.length });
+        try {
+          const file = f.type === 'application/pdf' ? f : await shrinkImage(f);
+          const res = await fetch(`/api/projects/${project.id}/receipts`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name) }, body: file });
+          if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
+          ok++;
+        } catch (err) { toast(errText(err), true); }
+      }
+      if (ok) toast(t('receiptUploaded'));
+      route();
+    });
+    body.querySelector('#final-pay')?.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-del-receipt]');
+      if (!b) return;
+      if (!(await confirmBox(t('confirmDeleteReceipt')))) return;
+      try { await api('DELETE', `/api/receipts/${b.dataset.delReceipt}`); toast(t('saved')); route(); } catch (err) { fail(err); }
     });
   }
 
@@ -599,7 +656,7 @@
   }
 
   // ---------- Проект: вкладки ----------
-  const PROJECT_TABS = [['calc', 'tabCalc'], ['client', 'tabClient'], ['info', 'tabInfo']];
+  const PROJECT_TABS = [['calc', 'tabCalc'], ['payment', 'paymentTitle'], ['client', 'tabClient'], ['info', 'tabInfo']];
   async function viewProject(id, tab = 'calc') {
     if (!PROJECT_TABS.some(([k]) => k === tab) && tab !== 'offer') tab = 'calc';
     const project = await api('GET', `/api/projects/${id}`);
@@ -623,7 +680,7 @@
       </div>
       ${stageCardHtml(project)}
       <nav class="tabs no-print" role="tablist">
-        ${tabsList.map(([k, label]) => `<a role="tab" href="#/project/${id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${t(label)}${k === 'info' && project.photos.length ? ` <span class="count">${project.photos.length}</span>` : ''}</a>`).join('')}
+        ${tabsList.map(([k, label]) => `<a role="tab" href="#/project/${id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${t(label)}${k === 'info' && project.photos.length ? ` <span class="count">${project.photos.length}</span>` : ''}${k === 'payment' && !project.paid_full ? ' <span class="count warn">!</span>' : ''}</a>`).join('')}
       </nav>
       <div id="tab-body"></div>`);
 
@@ -640,9 +697,10 @@
     bindStageCard(main, project);
 
     const body = main.querySelector('#tab-body');
-    if (tab === 'calc') await tabCalc(project, body);
+    if (tab === 'calc') await tabCalc(project, body, { ...projectCalc(project.id), readOnly: true });
     else if (tab === 'client') tabClient(project, body);
     else if (tab === 'offer') projectOfferView(project, body);
+    else if (tab === 'payment') projectPaymentView(project, body);
     else tabInfo(project, body);
   }
 
@@ -680,6 +738,7 @@
 
     body.innerHTML = `
       ${project.client_name || project.client_phone ? `<div class="print-only print-client">${t('client')}: ${esc([project.client_name, project.client_phone].filter(Boolean).join(', '))}</div>` : ''}
+      ${ro && project.lead_id ? `<div class="calc-lock no-print">🔒 ${t('calcFromLead', { n: leadNo(project.lead_id) })}</div>` : ''}
       <div class="card calc-settings no-print">
         <div class="calc-setting">
           <label for="c-margin">${t('marginLabel')}</label>
@@ -952,11 +1011,6 @@
         </div>
         <div class="error" id="info-error"></div>
       </form>
-      ${project.receipts && project.receipts.length ? `
-      <div class="card">
-        <div class="photos-head"><h2>${t('receiptTitle')}${project.pay_method ? ` <span class="tag">${esc(payName(project.pay_method))}</span>` : ''}</h2>${project.lead_id && has('leads') ? `<a class="btn-link" href="#/lead/${project.lead_id}">${t('receiptFromLead', { n: leadNo(project.lead_id) })}</a>` : ''}</div>
-        ${receiptsHtml(project.receipts, false)}
-      </div>` : ''}
       <div class="card">
         <div class="photos-head">
           <h2>${t('photosTitle')}</h2>
@@ -1688,7 +1742,7 @@
           <div><label for="ld-company">${t('company')}</label><input id="ld-company" name="company" autocomplete="off"></div>
           <div><label for="ld-service">${t('service')} *</label><input id="ld-service" name="service" placeholder="${esc(t('servicePh'))}" autocomplete="off"></div>
           <div><label for="ld-source">${t('source')}</label><select id="ld-source" name="source">${LEAD_SOURCES.map((s) => `<option value="${s}">${t('src_' + s)}</option>`).join('')}</select></div>
-          <div><label for="ld-manager">${t('manager')}</label><select id="ld-manager" name="manager_id"><option value="">${t('anyManager')}</option>${managers.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div>
+          <div><label for="ld-manager">${t('manager')} *</label><select id="ld-manager" name="manager_id"><option value="" disabled selected>${t(managers.length ? 'chooseManager' : 'noManagers')}</option>${managers.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div>
           <div class="wide"><label for="ld-note">${t('operatorNote')}</label><textarea id="ld-note" name="operator_note" rows="3" placeholder="${esc(t('operatorNotePh'))}"></textarea></div>
         </div>
         <div id="dup" class="dup" hidden></div>
@@ -1740,6 +1794,7 @@
       const errEl = main.querySelector('#lead-error');
       const data = Object.fromEntries(new FormData(form));
       if (!data.phone.trim() || !data.service.trim() || (!data.client_name.trim() && !data.company.trim())) { errEl.textContent = t('err_lead_required'); return; }
+      if (!data.manager_id) { errEl.textContent = t('err_manager_required'); form.manager_id.focus(); return; }
       try {
         const { id } = await api('POST', '/api/leads', data);
         toast(t('leadSent', { n: leadNo(id) }));
@@ -1835,6 +1890,8 @@
     else if (e.kind === 'assigned') text = e.text ? t('ev_assigned', { name: `<b>${esc(e.text)}</b>` }) : t('ev_unassigned');
     else if (e.kind === 'edited') text = t('ev_edited');
     else if (e.kind === 'offer_sent') text = t('ev_offer_sent');
+    else if (e.kind === 'receipt_final') text = t('ev_receipt_final') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
+    else if (e.kind === 'pay_percent') text = t('ev_pay_percent', { p: `<b>${esc(e.text)}%</b>` });
     else if (e.kind === 'pay_method') text = t('ev_pay_method', { m: `<b>${esc(payName(e.text))}</b>` });
     else if (e.kind === 'receipt') text = t('ev_receipt') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'receipt_del') text = t('ev_receipt_del') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
@@ -1881,8 +1938,9 @@
   }
 
   async function convertLead(lead) {
-    if (!PAY_METHODS.includes(lead.pay_method) || !lead.receipts || !lead.receipts.length) {
-      toast(t(PAY_METHODS.includes(lead.pay_method) ? 'err_receipt_required' : 'err_pay_method_required'), true);
+    if (!lead.offer_sent_at) { toast(t('err_offer_required'), true); return; }
+    if (!PAY_METHODS.includes(lead.pay_method) || !(lead.pay_percent > 0) || !lead.receipts || !lead.receipts.length) {
+      toast(t(!PAY_METHODS.includes(lead.pay_method) ? 'err_pay_method_required' : !(lead.pay_percent > 0) ? 'err_pay_percent_required' : 'err_receipt_required'), true);
       document.getElementById('receipt-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
     }
@@ -1959,7 +2017,7 @@
           <h2>${t('managerWork')}</h2>
           ${!can ? `<p class="muted small">${t('managerOnly')}</p>` : ''}
           <div class="form-grid">
-            <div class="wide"><label for="w-manager">${t('manager')}</label><select id="w-manager" name="manager_id" ${dis}><option value="">${t('notAssigned')}</option>${lead.manager_id && !managers.some((m) => m.id === lead.manager_id) ? `<option value="${lead.manager_id}" selected>${esc(lead.manager_name || '—')}</option>` : ''}${managers.map((m) => `<option value="${m.id}" ${m.id === lead.manager_id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+            <div class="wide"><label for="w-manager">${t('manager')}</label><select id="w-manager" name="manager_id" ${dis}>${lead.manager_id ? '' : `<option value="" disabled selected>${t('chooseManager')}</option>`}${lead.manager_id && !managers.some((m) => m.id === lead.manager_id) ? `<option value="${lead.manager_id}" selected>${esc(lead.manager_name || '—')}</option>` : ''}${managers.map((m) => `<option value="${m.id}" ${m.id === lead.manager_id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
             <div class="wide"><label for="w-details">${t('details')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
             <div><label for="w-sizes">${t('sizes')}</label><input id="w-sizes" name="sizes" value="${esc(lead.sizes)}" placeholder="${esc(t('sizesPh'))}" ${dis}></div>
             <div><span class="label">${t('orderSum')}</span><a class="sum-link" href="#/lead/${id}/calc">${lead.total ? money(lead.total) : t('calcOpen')}</a></div>
@@ -1971,7 +2029,7 @@
       </div>
       ${['agreed', 'won'].includes(lead.status) || lead.receipts.length ? `
       <div class="card receipt-card ${lead.status === 'agreed' && !lead.receipts.length ? 'need' : ''}" id="receipt-card">
-        <h2>${t('paymentTitle')} ${lead.pay_method && lead.receipts.length ? '<span class="tag ok">✓</span>' : ''}</h2>
+        <h2>${t('paymentTitle')} ${lead.pay_method && lead.pay_percent > 0 && lead.receipts.length ? '<span class="tag ok">✓</span>' : ''}</h2>
         ${lead.status !== 'won' ? `<p class="muted small" style="margin:-4px 0 12px">${t('receiptHint')}</p>` : ''}
         <div class="pay-step">
           <div class="pay-step-title"><span class="step-no">1</span>${t('payMethod')}</div>
@@ -1980,11 +2038,28 @@
           </div>
         </div>
         <div class="pay-step ${lead.pay_method ? '' : 'locked'}">
+          <div class="pay-step-title"><span class="step-no">2</span>${t('payPercent')}</div>
+          ${(() => {
+            const pct = lead.pay_percent, other = pct != null && pct !== 50 && pct !== 100;
+            const on = work && lead.status === 'agreed' && lead.pay_method;
+            return `<div class="pay-percents" role="radiogroup" aria-label="${esc(t('payPercent'))}">
+              ${[50, 100].map((v) => `<button type="button" class="pay-method pct ${pct === v ? 'on' : ''}" data-pct="${v}" role="radio" aria-checked="${pct === v}" ${on ? '' : 'disabled'}>${v}%</button>`).join('')}
+              <button type="button" class="pay-method pct ${other ? 'on' : ''}" data-pct-other role="radio" aria-checked="${other}" ${on ? '' : 'disabled'}>${t('payOther')}</button>
+            </div>
+            <div class="pct-other" id="pct-other" ${other ? '' : 'hidden'}>
+              <label for="pct-input">${t('payPercentInput')}</label>
+              <div class="pct-row"><input id="pct-input" inputmode="decimal" value="${other ? fmt(pct) : ''}" placeholder="30" ${on ? '' : 'disabled'}><span>%</span>${on ? `<button type="button" id="pct-save">${t('save')}</button>` : ''}</div>
+            </div>
+            ${pct > 0 && lead.total ? `<div class="pay-amount">${t('payAmount', { p: fmt(pct), s: money(lead.total * pct / 100) })}</div>` : ''}
+            ${lead.pay_method ? '' : `<div class="muted small">${t('payMethodFirst')}</div>`}`;
+          })()}
+        </div>
+        <div class="pay-step ${lead.pay_method && lead.pay_percent > 0 ? '' : 'locked'}">
           <div class="photos-head">
-            <div class="pay-step-title"><span class="step-no">2</span>${t('receiptTitle')}</div>
-            ${work && lead.status === 'agreed' && lead.pay_method ? `<label class="upload-btn"><input type="file" id="rc-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptUpload')}</label>` : ''}
+            <div class="pay-step-title"><span class="step-no">3</span>${t('receiptTitle')}</div>
+            ${work && lead.status === 'agreed' && lead.pay_method && lead.pay_percent > 0 ? `<label class="upload-btn"><input type="file" id="rc-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptUpload')}</label>` : ''}
           </div>
-          ${lead.pay_method ? '' : `<div class="muted small" style="margin-bottom:8px">${t('payMethodFirst')}</div>`}
+          ${lead.pay_method && lead.pay_percent > 0 ? '' : `<div class="muted small" style="margin-bottom:8px">${t('payPercentFirst')}</div>`}
         <div class="muted small" id="rc-status"></div>
         ${receiptsHtml(lead.receipts, work && lead.status === 'agreed')}
         </div>
@@ -2101,7 +2176,20 @@
       if (files.length > failed) toast(t('receiptUploaded'));
       route();
     });
+    const savePct = async (v) => {
+      try { await api('PUT', `/api/leads/${id}/pay-percent`, { percent: v }); toast(t('saved')); route(); } catch (err) { fail(err); }
+    };
+    main.querySelector('#pct-save')?.addEventListener('click', () => {
+      const v = parseNum(main.querySelector('#pct-input').value);
+      if (!Number.isFinite(v) || v <= 0 || v > 100) { toast(t('err_bad_percent'), true); return; }
+      savePct(v);
+    });
+    main.querySelector('#pct-input')?.addEventListener('keydown', (e) => { if (e.key === 'Enter') main.querySelector('#pct-save')?.click(); });
     main.querySelector('#receipt-card')?.addEventListener('click', async (e) => {
+      const pc = e.target.closest('[data-pct]');
+      if (pc && !pc.disabled) { savePct(Number(pc.dataset.pct)); return; }
+      const po = e.target.closest('[data-pct-other]');
+      if (po && !po.disabled) { const box = main.querySelector('#pct-other'); box.hidden = false; main.querySelector('#pct-input').focus(); return; }
       const pm = e.target.closest('[data-pm]');
       if (pm && !pm.disabled) {
         try { await api('PUT', `/api/leads/${id}/pay-method`, { pay_method: pm.dataset.pm }); toast(t('saved')); route(); } catch (err) { fail(err); }
