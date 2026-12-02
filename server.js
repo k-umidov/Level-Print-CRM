@@ -210,6 +210,8 @@ if (!hasColumn('leads', 'pay_percent')) db.exec('ALTER TABLE leads ADD COLUMN pa
 if (!hasColumn('leads', 'pay_method')) db.exec("ALTER TABLE leads ADD COLUMN pay_method TEXT NOT NULL DEFAULT ''");
 const PAY_METHODS = ['transfer', 'click', 'payme'];
 // Калькуляция внутри заявки: своя маржа, НДС и позиции. При создании проекта переносится в проект.
+// Тип клиента: company — компания (название обязательно), private — частное лицо. Пусто — старые заявки.
+if (!hasColumn('leads', 'client_type')) db.exec("ALTER TABLE leads ADD COLUMN client_type TEXT NOT NULL DEFAULT ''");
 if (!hasColumn('leads', 'margin')) db.exec('ALTER TABLE leads ADD COLUMN margin REAL');
 if (!hasColumn('leads', 'vat_on')) db.exec('ALTER TABLE leads ADD COLUMN vat_on INTEGER NOT NULL DEFAULT 1');
 db.exec(`
@@ -260,6 +262,11 @@ if (!hasColumn('users', 'seen_lead_id')) {
   db.exec('ALTER TABLE users ADD COLUMN seen_project_id INTEGER NOT NULL DEFAULT 0');
   // Уже существующие заявки и проекты не считаем новыми
   db.exec('UPDATE users SET seen_lead_id = (SELECT COALESCE(MAX(id), 0) FROM leads), seen_project_id = (SELECT COALESCE(MAX(id), 0) FROM projects)');
+}
+// Готовые проекты, которые сотрудник уже видел (время последнего посещения раздела)
+if (!hasColumn('users', 'seen_done_at')) {
+  db.exec("ALTER TABLE users ADD COLUMN seen_done_at TEXT NOT NULL DEFAULT ''");
+  db.exec("UPDATE users SET seen_done_at = datetime('now')");
 }
 if (!hasColumn('users', 'avatar')) db.exec("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
 const fullName = (first, last) => [first, last].filter(Boolean).join(' ');
@@ -845,7 +852,7 @@ route('GET', '/api/leads', (req) => {
   const list = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all();
   if (!canProcessLeads(u)) {
     // Оператор видит только общие данные заявки: без суммы, деталей, КП и оплаты
-    return list.map((l) => ({ id: l.id, created_at: l.created_at, client_name: l.client_name, company: l.company, phone: l.phone, service: l.service,
+    return list.map((l) => ({ id: l.id, created_at: l.created_at, client_name: l.client_name, company: l.company, client_type: l.client_type, phone: l.phone, service: l.service,
       source: l.source, status: l.status, manager_id: l.manager_id, manager_name: l.manager_name, created_by: l.created_by, limited: true }));
   }
   return list.map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total }));
@@ -855,13 +862,15 @@ route('GET', '/api/leads', (req) => {
 // Открыл раздел — значок гаснет (POST /api/seen); пришло новое — загорается снова.
 route('GET', '/api/leads/counts', (req) => {
   const u = requireUser(req);
-  const seen = db.prepare('SELECT seen_lead_id, seen_project_id FROM users WHERE id = ?').get(u.id);
+  const seen = db.prepare('SELECT seen_lead_id, seen_project_id, seen_done_at FROM users WHERE id = ?').get(u.id);
   // Заявки: руководству — все новые, менеджеру — переданные ему или ещё не назначенные
   const n = !canProcessLeads(u) ? 0 : isFull(u)
     ? db.prepare('SELECT COUNT(*) AS c FROM leads WHERE id > ?').get(seen.seen_lead_id).c
     : db.prepare('SELECT COUNT(*) AS c FROM leads WHERE id > ? AND (manager_id IS NULL OR manager_id = ?)').get(seen.seen_lead_id, u.id).c;
   const projects = canSection(u, 'projects') ? db.prepare('SELECT COUNT(*) AS c FROM projects WHERE id > ?').get(seen.seen_project_id).c : 0;
-  return { new: n, projects };
+  // Готовые проекты, завершённые после последнего посещения раздела «Готовые проекты»
+  const done = canSection(u, 'projects') ? db.prepare("SELECT COUNT(*) AS c FROM projects WHERE stage = 'done' AND done_at > ?").get(seen.seen_done_at).c : 0;
+  return { new: n, projects, done };
 });
 route('POST', '/api/seen', async (req) => {
   const u = requireUser(req);
@@ -870,6 +879,8 @@ route('POST', '/api/seen', async (req) => {
     db.prepare('UPDATE users SET seen_lead_id = (SELECT COALESCE(MAX(id), 0) FROM leads) WHERE id = ?').run(u.id);
   } else if (section === 'projects' && canSection(u, 'projects')) {
     db.prepare('UPDATE users SET seen_project_id = (SELECT COALESCE(MAX(id), 0) FROM projects) WHERE id = ?').run(u.id);
+  } else if (section === 'done' && canSection(u, 'projects')) {
+    db.prepare("UPDATE users SET seen_done_at = COALESCE((SELECT MAX(done_at) FROM projects WHERE stage = 'done'), '') WHERE id = ?").run(u.id);
   } else throw new HttpError(400, 'bad_request');
   return { ok: true };
 });
@@ -884,11 +895,21 @@ route('GET', '/api/leads/check-phone', (req) => {
   const key = phoneKey(new URL(req.url, 'http://x').searchParams.get('phone'));
   if (key.length < 7) return { leads: [], projects: [] };
   const leads = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all().filter((l) => phoneKey(l.phone) === key)
-    .map((l) => ({ id: l.id, status: l.status, client_name: l.client_name, company: l.company, service: l.service, manager_name: l.manager_name, created_at: l.created_at }));
+    .map((l) => ({ id: l.id, status: l.status, client_name: l.client_name, company: l.company, client_type: l.client_type, service: l.service, manager_name: l.manager_name, created_at: l.created_at }));
   const projects = !canSection(u, 'projects') ? [] : db.prepare('SELECT id, number, name, client_name, client_phone FROM projects ORDER BY id DESC').all()
     .filter((p) => phoneKey(p.client_phone) === key).map(({ client_phone, ...p }) => p);
   return { leads, projects };
 });
+// Тип клиента и проверка полей: у компании обязательно название, у частного лица — имя (поле «Компания» очищается)
+const CLIENT_TYPES = ['company', 'private'];
+function applyClientType(lead, type) {
+  if (!CLIENT_TYPES.includes(type)) throw new HttpError(400, 'client_type_required');
+  lead.client_type = type;
+  if (type === 'private') {
+    lead.company = '';
+    if (!lead.client_name) throw new HttpError(400, 'client_name_required');
+  } else if (!lead.company) throw new HttpError(400, 'company_required');
+}
 route('POST', '/api/leads', async (req) => {
   const u = requireSection(req, 'leads');
   const b = await readBody(req);
@@ -899,9 +920,10 @@ route('POST', '/api/leads', async (req) => {
   };
   if (!lead.manager_id) throw new HttpError(400, 'manager_required');
   if (!lead.phone || phoneKey(lead.phone).length < 7) throw new HttpError(400, 'bad_phone');
-  if ((!lead.client_name && !lead.company) || !lead.service) throw new HttpError(400, 'required');
-  const { lastInsertRowid } = db.prepare(`INSERT INTO leads (client_name, company, phone, service, source, operator_note, manager_id, created_by)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`).run(lead.client_name, lead.company, lead.phone, lead.service, lead.source, lead.operator_note, lead.manager_id, u.id);
+  applyClientType(lead, b.client_type);
+  if (!lead.service) throw new HttpError(400, 'required');
+  const { lastInsertRowid } = db.prepare(`INSERT INTO leads (client_name, company, client_type, phone, service, source, operator_note, manager_id, created_by)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(lead.client_name, lead.company, lead.client_type, lead.phone, lead.service, lead.source, lead.operator_note, lead.manager_id, u.id);
   const id = Number(lastInsertRowid);
   leadEvent(id, u.id, 'created', lead.operator_note);
   return { id };
@@ -943,14 +965,18 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     if (has('vat_on')) next.vat_on = b.vat_on ? 1 : 0;
   } else if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
   if (phoneKey(next.phone).length < 7) throw new HttpError(400, 'bad_phone');
-  if ((!next.client_name && !next.company) || !next.service) throw new HttpError(400, 'required');
-  db.prepare(`UPDATE leads SET client_name = ?, company = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
-    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ? WHERE id = ?`).run(next.client_name, next.company, next.phone, next.service, next.source,
+  // Тип клиента: передан — проверяем по правилам; у старой заявки без типа определяем по полю «Компания»
+  if (has('client_type')) applyClientType(next, b.client_type);
+  else if (next.client_type) applyClientType(next, next.client_type);
+  else if (!next.client_name && !next.company) throw new HttpError(400, 'required');
+  if (!next.service) throw new HttpError(400, 'required');
+  db.prepare(`UPDATE leads SET client_name = ?, company = ?, client_type = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
+    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
     next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, p.id);
   if (next.manager_id !== cur.manager_id) {
     const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
     leadEvent(p.id, u.id, 'assigned', m ? m.name : '');
-  } else if (['client_name', 'company', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at'].some((k) => next[k] !== cur[k])) {
+  } else if (['client_name', 'company', 'client_type', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at'].some((k) => next[k] !== cur[k])) {
     leadEvent(p.id, u.id, 'edited');
   }
   return { ok: true };
@@ -1278,7 +1304,7 @@ route('GET', '/api/clients', (req) => {
   const settings = getSettings();
   const rows = db.prepare(`
     SELECT p.id, p.number, p.name, p.client_name, p.client_phone, p.client_telegram, p.done_at,
-      l.client_name AS lead_name, l.company AS lead_company, l.phone AS lead_phone
+      l.client_name AS lead_name, l.company AS lead_company, l.phone AS lead_phone, l.client_type AS lead_type
     FROM projects p LEFT JOIN leads l ON l.id = p.lead_id
     WHERE p.stage = 'done' ORDER BY p.done_at, p.id`).all();
   const clients = new Map();
@@ -1288,7 +1314,8 @@ route('GET', '/api/clients', (req) => {
     const name = r.lead_name || (r.lead_company ? '' : r.client_name) || '';
     const company = r.lead_company || '';
     const key = phoneKey(phone).length >= 7 ? 'p' + phoneKey(phone) : 'n' + String(name || company || r.client_name).trim().toLowerCase();
-    const c = clients.get(key) || { key, name: '', company: '', phone: '', telegram: '', orders: 0, total: 0, first_at: r.done_at, last_at: '', projects: [] };
+    const c = clients.get(key) || { key, name: '', company: '', phone: '', telegram: '', orders: 0, total: 0, first_at: r.done_at, last_at: '', projects: [], ltype: '' };
+    if (r.lead_type) c.ltype = r.lead_type;
     // Новые данные (более поздний заказ) заменяют старые, пустые — не затирают
     if (name) c.name = name;
     if (company) c.company = company;
@@ -1301,7 +1328,7 @@ route('GET', '/api/clients', (req) => {
     c.projects.push({ id: r.id, number: r.number, name: r.name, done_at: r.done_at, total });
     clients.set(key, c);
   }
-  return [...clients.values()].map((c) => ({ ...c, type: c.company ? 'company' : 'private', projects: c.projects.reverse() }))
+  return [...clients.values()].map(({ ltype, ...c }) => ({ ...c, type: ltype || (c.company ? 'company' : 'private'), projects: c.projects.reverse() }))
     .sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
 });
 
@@ -1322,7 +1349,7 @@ route('POST', '/api/admin/clear-orders', async (req) => {
     // Позиции, фото, события и чеки удаляются вместе с проектами и заявками (ON DELETE CASCADE)
     db.exec('DELETE FROM projects; DELETE FROM leads;');
     db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects', 'leads', 'project_items', 'lead_items', 'project_photos', 'lead_photos', 'lead_receipts', 'lead_events', 'project_events')");
-    db.exec('UPDATE users SET seen_lead_id = 0, seen_project_id = 0');
+    db.exec("UPDATE users SET seen_lead_id = 0, seen_project_id = 0, seen_done_at = ''");
     db.exec('COMMIT');
   } catch (err) { db.exec('ROLLBACK'); throw err; }
   for (const f of files) fs.rm(path.join(UPLOADS, path.basename(f.file)), { force: true }, () => {});

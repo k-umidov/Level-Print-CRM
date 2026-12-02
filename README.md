@@ -27,7 +27,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 ## Features
 
 ### Call center
-- A form for incoming calls: phone, client name and/or company, requested service (grouped drop-down with search), source (call, Telegram, Instagram, website, walk-in, other), operator comment and the responsible sales manager.
+- A form for incoming calls: phone, client type (**company** — then the company name is required and the name field becomes the contact person — or **private person** — then the name is required), client name, requested service (grouped drop-down with search), source (call, Telegram, Instagram, website, walk-in, other), operator comment and the responsible sales manager.
 - **Duplicate check:** when a phone number is typed, the form shows earlier requests and projects for that number and fills in the client's name.
 - The operator sees only a short list of requests: no prices, offers or payments.
 
@@ -61,7 +61,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
   1. at least one photo of the finished result is uploaded;
   2. the project is paid in full (if the client prepaid less than 100%, the final receipt is uploaded in the project).
 - Finished projects move to **Finished projects**, a gallery with result photos. Management can reopen a finished project.
-- Menu badges (and a red dot on the phone menu button) show requests and projects that arrived since the employee last opened that section. They go out when the section is opened and light up again when something new arrives; they refresh every 30 seconds.
+- Menu badges (and a red dot on the phone menu button) show requests, projects and finished projects that appeared since the employee last opened that section; the number on the badge is how many are new. They go out when the section is opened and light up again when something new arrives; they refresh every 30 seconds.
 
 ### Calculator
 - A standalone page for quick price calculations without a request or project: materials from the database, price-list items and manual lines, with margins and VAT, the same as in requests.

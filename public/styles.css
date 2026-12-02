@@ -953,3 +953,10 @@ a.user:hover { background: var(--brand-2); }
   .calc-title-card { padding: 0 0 8px; }
   .calc-title-card input { border: none; padding: 0; font-size: 18px; font-weight: 600; }
 }
+
+/* Тип клиента в форме call-центра */
+.client-type { display: flex; margin: 0; }
+.client-type label { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 16px; margin: 0; border-radius: 6px; cursor: pointer; color: var(--text-2); font-size: 14px; }
+.client-type input { width: auto; height: auto; margin: 0; accent-color: var(--red); }
+.client-type label.on { background: var(--seg-on); color: #fff; }
+@media (max-width: 640px) { .client-type { display: grid; grid-template-columns: 1fr 1fr; width: 100%; } .client-type label { justify-content: center; } }

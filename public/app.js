@@ -192,7 +192,7 @@
             ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
             ${has('projects') ? `<a href="#/projects" class="${active === 'projects' ? 'active' : ''}" title="${esc(t('navProjects'))}">${icon('folder')}<span>${t('navProjects')}</span><span class="nav-badge" id="project-badge" hidden title="${esc(t('badgeNewProjects'))}"></span></a>` : ''}
-            ${has('projects') ? link('done', 'done', 'check', 'navDone') : ''}
+            ${has('projects') ? `<a href="#/done" class="${active === 'done' ? 'active' : ''}" title="${esc(t('navDone'))}">${icon('check')}<span>${t('navDone')}</span><span class="nav-badge" id="done-badge" hidden title="${esc(t('badgeNewDone'))}"></span></a>` : ''}
             ${has('calc') ? link('calc', 'calc', 'calc', 'navCalc') : ''}
             ${has('clients') ? link('clients', 'clients', 'users', 'navClients') : ''}
             ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
@@ -1767,16 +1767,18 @@
   async function refreshBadge() {
     if (!state.user) return;
     const leadEl = document.getElementById('lead-badge'), projEl = document.getElementById('project-badge');
-    if (!leadEl && !projEl) return;
+    if (!leadEl && !projEl && !document.getElementById('done-badge')) return;
     try {
       const c = await api('GET', '/api/leads/counts');
       const set = (el, n) => { if (!el) return; el.textContent = n > 99 ? '99+' : n; el.hidden = !n; };
       const leads = canProcessLeads() ? c.new : 0;
       set(leadEl, leads);
       set(projEl, c.projects || 0);
+      set(document.getElementById('done-badge'), c.done || 0);
+      const all = leads + (c.projects || 0) + (c.done || 0);
       const dot = document.getElementById('burger-dot');
-      if (dot) dot.hidden = !(leads || c.projects);
-      document.title = (leads + (c.projects || 0) ? `(${leads + (c.projects || 0)}) ` : '') + 'LevelPrint CRM';
+      if (dot) dot.hidden = !all;
+      document.title = (all ? `(${all}) ` : '') + 'LevelPrint CRM';
     } catch {}
   }
   if (!window.__badgeTimer) window.__badgeTimer = setInterval(() => { if (!document.hidden) refreshBadge(); }, 30000);
@@ -1830,8 +1832,13 @@
         <h2>${t('newLeadTitle')}</h2>
         <div class="form-grid">
           <div><label for="ld-phone">${t('clientPhone')} *</label><input id="ld-phone" name="phone" type="tel" inputmode="tel" placeholder="+998 90 123 45 67" autocomplete="off"></div>
-          <div><label for="ld-name">${t('clientName')}</label><input id="ld-name" name="client_name" autocomplete="off"></div>
-          <div><label for="ld-company">${t('company')}</label><input id="ld-company" name="company" autocomplete="off"></div>
+          <div class="wide"><span class="label">${t('clientType')} *</span>
+            <div class="segment client-type" role="radiogroup" aria-label="${esc(t('clientType'))}">
+              <label><input type="radio" name="client_type" value="private"> ${t('clientType_private')}</label>
+              <label><input type="radio" name="client_type" value="company"> ${t('clientType_company')}</label>
+            </div></div>
+          <div class="company-field" hidden><label for="ld-company">${t('companyName')} *</label><input id="ld-company" name="company" autocomplete="off" disabled></div>
+          <div><label for="ld-name" id="ld-name-label">${t('clientName')} *</label><input id="ld-name" name="client_name" autocomplete="off"></div>
           <div><label for="ld-service">${t('service')} *</label><input id="ld-service" name="service" placeholder="${esc(t('servicePh'))}" autocomplete="off"></div>
           <div><label for="ld-source">${t('source')}</label><select id="ld-source" name="source">${LEAD_SOURCES.map((s) => `<option value="${s}">${t('src_' + s)}</option>`).join('')}</select></div>
           <div><label for="ld-manager">${t('manager')} *</label><select id="ld-manager" name="manager_id"><option value="" disabled selected>${t(managers.length ? 'chooseManager' : 'noManagers')}</option>${managers.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div>
@@ -1853,6 +1860,18 @@
     ]);
     form.phone.focus();
 
+    // Тип клиента: «Компания» — открывает поле названия (обязательно), имя — контактное лицо; «Частное лицо» — только имя
+    const companyBox = form.querySelector('.company-field'), nameLabel = form.querySelector('#ld-name-label');
+    const setType = (type) => {
+      form.querySelectorAll('input[name="client_type"]').forEach((r) => { r.checked = r.value === type; r.closest('label').classList.toggle('on', r.value === type); });
+      const isCompany = type === 'company';
+      companyBox.hidden = !isCompany;
+      form.company.disabled = !isCompany;
+      if (!isCompany) form.company.value = '';
+      nameLabel.textContent = isCompany ? t('contactPerson') : `${t('clientName')} *`;
+    };
+    form.querySelectorAll('input[name="client_type"]').forEach((r) => r.addEventListener('change', () => { setType(r.value); (r.value === 'company' ? form.company : form.client_name).focus(); }));
+
     // Проверка: этот номер уже обращался? Показываем прошлые заявки и проекты, подставляем имя
     let timer, lastKey = '', filled = null;
     const checkPhone = async () => {
@@ -1860,7 +1879,7 @@
       if (key === lastKey) return;
       lastKey = key;
       // Номер поменяли — убираем имя, которое сами подставили по прошлому номеру
-      if (filled && form.client_name.value === filled.client_name && form.company.value === filled.company) { form.client_name.value = ''; form.company.value = ''; }
+      if (filled && form.client_name.value === filled.client_name && form.company.value === filled.company) { form.client_name.value = ''; form.company.value = ''; setType(''); }
       filled = null;
       if (key.length < 7) { dup.hidden = true; return; }
       try {
@@ -1873,6 +1892,7 @@
         </ul>${r.leads.some((l) => ['new', 'in_work', 'agreed'].includes(l.status)) ? `<div class="small">${t('dupActiveHint')}</div>` : ''}`;
         const prev = r.leads[0];
         if (prev && !form.client_name.value && !form.company.value) {
+          setType(prev.client_type || (prev.company ? 'company' : 'private'));
           form.client_name.value = prev.client_name; form.company.value = prev.company;
           filled = { client_name: prev.client_name, company: prev.company };
         }
@@ -1885,7 +1905,11 @@
       ev.preventDefault();
       const errEl = main.querySelector('#lead-error');
       const data = Object.fromEntries(new FormData(form));
-      if (!data.phone.trim() || !data.service.trim() || (!data.client_name.trim() && !data.company.trim())) { errEl.textContent = t('err_lead_required'); return; }
+      data.company = data.company || '';
+      if (!data.client_type) { errEl.textContent = t('err_client_type_required'); return; }
+      if (data.client_type === 'company' && !data.company.trim()) { errEl.textContent = t('err_company_required'); form.company.focus(); return; }
+      if (data.client_type === 'private' && !data.client_name.trim()) { errEl.textContent = t('err_client_name_required'); form.client_name.focus(); return; }
+      if (!data.phone.trim() || !data.service.trim()) { errEl.textContent = t('err_lead_required'); return; }
       if (!data.manager_id) { errEl.textContent = t('err_manager_required'); form.manager_id.focus(); return; }
       try {
         const { id } = await api('POST', '/api/leads', data);
@@ -2149,7 +2173,8 @@
           <h2>${t('clientCard')}</h2>
           <dl class="kv">
             <dt>${t('clientName')}</dt><dd>${esc(lead.client_name || '—')}</dd>
-            <dt>${t('company')}</dt><dd>${esc(lead.company || '—')}</dd>
+            <dt>${t('clientType')}</dt><dd><span class="tag ${(lead.client_type || (lead.company ? 'company' : 'private')) === 'company' ? 'type-company' : ''}">${t('clientType_' + (lead.client_type || (lead.company ? 'company' : 'private')))}</span></dd>
+            ${lead.company ? `<dt>${t('company')}</dt><dd>${esc(lead.company)}</dd>` : ''}
             <dt>${t('clientPhone')}</dt><dd><a href="tel:${esc(telHref(lead.phone))}">${esc(lead.phone)}</a></dd>
             <dt>${t('service')}</dt><dd><b>${esc(lead.service)}</b></dd>
             <dt>${t('source')}</dt><dd>${t('src_' + lead.source)}</dd>
@@ -2254,15 +2279,23 @@
     });
 
     main.querySelector('#ld-edit')?.addEventListener('click', async () => {
-      const r = await ask({ title: t('editLead'), fields: [
+      const curType = lead.client_type || (lead.company ? 'company' : 'private');
+      const pending = ask({ title: t('editLead'), fields: [
         { name: 'phone', label: `${t('clientPhone')} *`, value: lead.phone, type: 'tel' },
+        { name: 'client_type', label: `${t('clientType')} *`, value: curType, options: [{ value: 'private', label: t('clientType_private') }, { value: 'company', label: t('clientType_company') }] },
+        { name: 'company', label: `${t('companyName')} *`, value: lead.company },
         { name: 'client_name', label: t('clientName'), value: lead.client_name },
-        { name: 'company', label: t('company'), value: lead.company },
         { name: 'service', label: `${t('service')} *`, value: lead.service },
         { name: 'source', label: t('source'), value: lead.source, options: LEAD_SOURCES.map((s) => ({ value: s, label: t('src_' + s) })) },
         { name: 'operator_note', label: t('operatorNote'), value: lead.operator_note, type: 'textarea', rows: 3 },
       ] });
+      // Поле «Название компании» видно только при типе «Компания»
+      const typeEl = document.getElementById('dlg-client_type'), compEl = document.getElementById('dlg-company');
+      const syncType = () => { const on = typeEl.value === 'company'; compEl.closest('.field').hidden = !on; compEl.disabled = !on; };
+      typeEl.addEventListener('change', syncType); syncType();
+      const r = await pending;
       if (!r) return;
+      r.company = r.company || '';
       try { await api('PUT', `/api/leads/${id}`, r); toast(t('saved')); route(); } catch (err) { fail(err); }
     });
     main.querySelector('#ld-del')?.addEventListener('click', async () => {
@@ -2894,7 +2927,7 @@
       else if (lm) await viewLead(Number(lm[1]), lm[2]);
       else if (ls) { await viewLeads(ls[1]); if (canProcessLeads()) markSeen('leads'); }
       else if (h === 'callcenter') await viewCallCenter();
-      else if (h === 'done') await viewDone();
+      else if (h === 'done') { await viewDone(); markSeen('done'); }
       else if (h === 'clients') await viewClients();
       else if (h === 'calc') await viewCalculator();
       else if (/^projects\/\w+$/.test(h)) { await viewProjects(h.split('/')[1]); markSeen('projects'); }
