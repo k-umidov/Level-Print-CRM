@@ -39,7 +39,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
   - the manager's notes: order details, sizes and a call-back reminder (overdue reminders are highlighted);
   - a separate **Calculation** tab: materials from the database, items from the price list or manual lines, with a margin per project and per line and a VAT switch;
   - an optional **Commercial offer** tab (see below);
-  - payment: method (bank transfer, Click, Payme), prepaid percentage (50%, 100% or custom) and the payment receipt (photo or PDF);
+  - a separate **Payment** tab (opens when the client agrees): method (bank transfer, Click, Payme), prepaid percentage (50%, 100% or custom) and the payment receipt (photo or PDF);
   - a history of every action and free comments.
 - Closing a request as **Lost** requires a reason (too expensive, chose a competitor, timing, no longer relevant, unreachable, other) and a comment.
 
@@ -54,13 +54,12 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 ### Projects
 - A project is created **only from an approved request**: the client agreed, the payment method and percentage are set and the first receipt is uploaded. A commercial offer is not required. The manager enters a unique project code and name.
 - The request's calculation, margin and VAT are copied into the project and **locked**, so the price cannot change after the client paid.
-- Tabs: calculation (read-only), client, project info (address, map link, current location, description, photos), commercial offer and payment.
+- Tabs: calculation (read-only), payment, client, project info (address, map link, current location, description, photos) and commercial offer. The offer tab is always present; if no offer was prepared for the request, it says so.
 - **Work stages:** Order accepted → Design → Print → Assembly → Installation → Done.
-- **Project design:** layouts are uploaded as images, PDF or **CorelDRAW (.cdr)** files, up to 50 MB. CorelDRAW files download under their original name.
-- **Completion rules.** A project can be finished only when all three are in place:
-  1. a design file is uploaded;
-  2. at least one photo of the finished result is uploaded;
-  3. the project is paid in full (if the client prepaid less than 100%, the final receipt is uploaded in the project).
+- **Project design (optional):** layouts are uploaded as images, PDF or **CorelDRAW (.cdr)** files, up to 50 MB. CorelDRAW files download under their original name.
+- **Completion rules.** A project can be finished when:
+  1. at least one photo of the finished result is uploaded;
+  2. the project is paid in full (if the client prepaid less than 100%, the final receipt is uploaded in the project).
 - Finished projects move to **Finished projects**, a gallery with result photos. Management can reopen a finished project.
 - Menu badges show new requests and new projects and refresh every 30 seconds.
 
@@ -103,7 +102,7 @@ Request: New ──► In work ──► (Offer sent, optional) ──► Awaiti
                     └──────────► Lost (reason + comment) ◄────────┘
 
 Project: Order accepted ─► Design ─► Print ─► Assembly ─► Installation ─► Done
-                           (design file)                    (result photo + full payment)
+                                                             (result photo + full payment)
    │
    ▼
 Client base
@@ -118,7 +117,7 @@ Access is checked on the **server**. A closed section does not open even by a di
 | Position | Sections |
 |---|---|
 | Director, Financial director, Administrator | Everything, including the client base and the admin panel; deleting requests and projects; reopening finished projects |
-| Sales manager | Requests, projects, finished projects; calculations, offers, payments, project creation |
+| Sales manager | Requests, projects, finished projects; calculations, offers, payments, project creation, work stages |
 | Call center operator | Call center and a short list of requests (no prices, offers or payments) |
 | Supply manager, Printer, Worker | Projects, finished projects, materials, price list; changing work stages, uploading design and result photos |
 

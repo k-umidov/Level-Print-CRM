@@ -265,7 +265,7 @@
   // ---------- Список проектов ----------
   // ---------- Этапы работы над проектом ----------
   const STAGES = ['accepted', 'design', 'print', 'assembly', 'install'];
-  const canProduce = () => isAdmin() || ['supply', 'printer', 'worker'].includes(state.user.position);
+  const canProduce = () => isAdmin() || ['sales', 'supply', 'printer', 'worker'].includes(state.user.position);
   const stageTag = (st) => `<span class="tag stage-tag st-${esc(st)}">${t('stage_' + st)}</span>`;
 
   async function viewProjects(filter = 'all') {
@@ -356,7 +356,7 @@
     const canDesign = has('projects') && (!done || isAdmin());
     const designHtml = `
       <div class="design-block ${project.stage === 'design' ? 'is-current' : ''} ${designs.length ? 'has-design' : 'no-design'}">
-        <div class="photos-head"><h3>${t('designTitle')} ${designs.length ? `<span class="tag ok">✓ ${designs.length}</span>` : `<span class="tag red">${t('designMissing')}</span>`}</h3>
+        <div class="photos-head"><h3>${t('designTitle')} ${designs.length ? `<span class="tag ok">✓ ${designs.length}</span>` : `<span class="tag">${t('designMissing')}</span>`}</h3>
           ${canDesign ? `<label class="upload-btn"><input type="file" id="ds-input" accept="image/*,application/pdf,.pdf,.cdr" multiple hidden>${t('designUpload')}</label>` : ''}</div>
         ${done ? '' : `<p class="muted small" style="margin:-4px 0 10px">${t(project.stage === 'design' ? 'designHintNow' : 'designHint')}</p>`}
         <div class="muted small" id="ds-status"></div>
@@ -452,11 +452,6 @@
       if (!project.paid_full) {
         toast(t('err_final_payment_required'), true);
         location.hash = `#/project/${id}/payment`;
-        return;
-      }
-      if (!(project.designs || []).length) {
-        toast(t('err_design_required'), true);
-        main.querySelector('.design-block')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
       }
       if (!(project.results || []).length) {
@@ -721,8 +716,9 @@
     project.designs = project.photos.filter((p) => p.purpose === 'design');
     project.photos = project.photos.filter((p) => p.purpose === 'project');
     // КП из заявки — отдельная вкладка (только просмотр)
-    const tabsList = project.lead_offer ? [...PROJECT_TABS, ['offer', 'tabOffer']] : PROJECT_TABS;
-    if (tab === 'offer' && !project.lead_offer) tab = 'calc';
+    // Вкладка КП есть всегда: если КП не готовили — внутри сообщение «КП нет»
+    const hasOffer = (() => { try { const o = JSON.parse(project.lead_offer || '{}'); return o && Object.keys(o).length > 0; } catch { return false; } })();
+    const tabsList = [...PROJECT_TABS, ['offer', 'tabOffer']];
     const main = shell('projects', `
       <div class="print-head"><img src="/logo.png" alt="LevelPrint"></div>
       <div class="page-head">
@@ -738,7 +734,7 @@
       </div>
       ${stageCardHtml(project)}
       <nav class="tabs no-print" role="tablist">
-        ${tabsList.map(([k, label]) => `<a role="tab" href="#/project/${id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${t(label)}${k === 'info' && project.photos.length ? ` <span class="count">${project.photos.length}</span>` : ''}${k === 'payment' && !project.paid_full ? ' <span class="count warn">!</span>' : ''}</a>`).join('')}
+        ${tabsList.map(([k, label]) => `<a role="tab" href="#/project/${id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${t(label)}${k === 'info' && project.photos.length ? ` <span class="count">${project.photos.length}</span>` : ''}${k === 'payment' && !project.paid_full ? ' <span class="count warn">!</span>' : ''}${k === 'offer' ? (hasOffer ? ' <span class="count">✓</span>' : ' <span class="count">—</span>') : ''}</a>`).join('')}
       </nav>
       <div id="tab-body"></div>`);
 
@@ -757,7 +753,11 @@
     const body = main.querySelector('#tab-body');
     if (tab === 'calc') await tabCalc(project, body, { ...projectCalc(project.id), readOnly: true });
     else if (tab === 'client') tabClient(project, body);
-    else if (tab === 'offer') projectOfferView(project, body);
+    else if (tab === 'offer') {
+      if (hasOffer) projectOfferView(project, body);
+      else body.innerHTML = `<div class="card empty-state no-offer"><h2>${t('noOfferTitle')}</h2><p class="muted">${t(project.lead_id ? 'noOfferText' : 'noOfferOld')}</p>
+        ${project.lead_id && has('leads') && canProcessLeads() && project.stage !== 'done' ? `<a class="btn-link" href="#/lead/${project.lead_id}/offer">${t('openInLead')}</a>` : ''}</div>`;
+    }
     else if (tab === 'payment') projectPaymentView(project, body);
     else tabInfo(project, body);
   }
@@ -2005,7 +2005,7 @@
   async function convertLead(lead) {
     if (!PAY_METHODS.includes(lead.pay_method) || !(lead.pay_percent > 0) || !lead.receipts || !lead.receipts.length) {
       toast(t(!PAY_METHODS.includes(lead.pay_method) ? 'err_pay_method_required' : !(lead.pay_percent > 0) ? 'err_pay_percent_required' : 'err_receipt_required'), true);
-      document.getElementById('receipt-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      location.hash = `#/lead/${lead.id}/payment`;
       return;
     }
     const client = leadClient(lead);
@@ -2032,7 +2032,7 @@
 
   async function viewLead(id, tab = 'main') {
     if (!canProcessLeads()) { toast(t('leadNoAccess'), true); location.hash = '#/leads'; return; }
-    if (!['main', 'calc', 'offer'].includes(tab)) tab = 'main';
+    if (!['main', 'calc', 'offer', 'payment'].includes(tab)) tab = 'main';
     const [lead, managers] = await Promise.all([api('GET', `/api/leads/${id}`), api('GET', '/api/leads/managers')]);
     const can = canProcessLeads();
     const closed = lead.status === 'won' || lead.status === 'lost';
@@ -2054,56 +2054,11 @@
     // КП готовится до оплаты: с этапа «В работе»
     const offerTab = can && (['in_work', 'agreed', 'won'].includes(lead.status) || !!lead.offer);
     if (tab === 'offer' && !offerTab) tab = 'main';
-    const main = shell('leads', `
-      <div class="page-head">
-        <div>
-          <div class="muted"><a href="#/leads">${t('navLeads')}</a> · ${t('leadNo', { n: leadNo(lead.id) })} · ${when(lead.created_at)}${lead.creator_name ? ` · ${t('acceptedBy', { name: esc(lead.creator_name) })}` : ''}</div>
-          <h1>${esc(leadClient(lead) || lead.phone)}</h1>
-        </div>
-        <div class="actions">
-          ${canEdit ? `<button id="ld-edit">${t('edit')}</button>` : ''}
-          ${isAdmin() ? `<button id="ld-del" class="danger">${t('delete')}</button>` : ''}
-        </div>
-      </div>
-      <ol class="steps ${lead.status === 'lost' ? 'is-lost' : ''}">${steps.map((s, i) => `<li class="${stepClass(s, i)}">${t('step_' + s)}${s === 'offer' && !offerSent ? `<small>${t(i < at ? 'stepSkipped' : 'stepOptional')}</small>` : ''}</li>`).join('')}${lead.status === 'lost' ? `<li class="lost">${t('lead_lost')}</li>` : ''}</ol>
-      ${lead.status === 'lost' ? `<div class="card banner banner-lost"><b>${t('lostReason')}: ${t('lost_' + lead.lost_reason)}</b><p>${esc(lead.lost_comment)}</p><div class="muted small">${when(lead.closed_at)}</div></div>` : ''}
-      ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id && has('projects') ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}</div>` : ''}
-      ${can && actions ? `<div class="card lead-actions"><div class="muted">${t('hint_' + (lead.status === 'in_work' && offerSent ? 'offer_sent' : lead.status))}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
-      <nav class="tabs" role="tablist">
-        <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
-        <a role="tab" href="#/lead/${id}/calc" class="${tab === 'calc' ? 'on' : ''}" aria-selected="${tab === 'calc'}">${t('tabCalc')} <span class="count" id="lead-total">${lead.total ? money(lead.total) : lead.items.length}</span></a>
-        ${offerTab ? `<a role="tab" href="#/lead/${id}/offer" class="${tab === 'offer' ? 'on' : ''}" aria-selected="${tab === 'offer'}">${t('tabOffer')}${lead.offer ? ' <span class="count">✓</span>' : ''}</a>` : ''}
-      </nav>
-      ${tab === 'calc' ? `<div id="lead-calc"></div>` : tab === 'offer' ? `<div id="lead-offer"></div>` : `
-      <div class="lead-grid">
-        <div class="card">
-          <h2>${t('clientCard')}</h2>
-          <dl class="kv">
-            <dt>${t('clientName')}</dt><dd>${esc(lead.client_name || '—')}</dd>
-            <dt>${t('company')}</dt><dd>${esc(lead.company || '—')}</dd>
-            <dt>${t('clientPhone')}</dt><dd><a href="tel:${esc(telHref(lead.phone))}">${esc(lead.phone)}</a></dd>
-            <dt>${t('service')}</dt><dd><b>${esc(lead.service)}</b></dd>
-            <dt>${t('source')}</dt><dd>${t('src_' + lead.source)}</dd>
-            <dt>${t('manager')}</dt><dd class="${lead.manager_name ? '' : 'muted'}">${esc(lead.manager_name || t('notAssigned'))}</dd>
-          </dl>
-          ${lead.operator_note ? `<div class="note"><div class="muted small">${t('operatorNote')}</div>${esc(lead.operator_note)}</div>` : ''}
-          <div class="form-actions"><a class="btn-link call" href="tel:${esc(telHref(lead.phone))}">${t('callClient')}</a></div>
-        </div>
-        <form class="card" id="work-form" novalidate>
-          <h2>${t('managerWork')}</h2>
-          ${!can ? `<p class="muted small">${t('managerOnly')}</p>` : ''}
-          <div class="form-grid">
-            <div class="wide"><label for="w-manager">${t('manager')}</label><select id="w-manager" name="manager_id" ${dis}>${lead.manager_id ? '' : `<option value="" disabled selected>${t('chooseManager')}</option>`}${lead.manager_id && !managers.some((m) => m.id === lead.manager_id) ? `<option value="${lead.manager_id}" selected>${esc(lead.manager_name || '—')}</option>` : ''}${managers.map((m) => `<option value="${m.id}" ${m.id === lead.manager_id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
-            <div class="wide"><label for="w-details">${t('details')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
-            <div><label for="w-sizes">${t('sizes')}</label><input id="w-sizes" name="sizes" value="${esc(lead.sizes)}" placeholder="${esc(t('sizesPh'))}" ${dis}></div>
-            <div><span class="label">${t('orderSum')}</span><a class="sum-link" href="#/lead/${id}/calc">${lead.total ? money(lead.total) : t('calcOpen')}</a></div>
-            <div class="wide"><label for="w-next">${t('nextCallAt')}</label><input id="w-next" name="next_call_at" type="datetime-local" value="${esc(lead.next_call_at)}" ${dis}></div>
-          </div>
-          ${work ? `<div class="form-actions"><button type="submit">${t('save')}</button></div>` : ''}
-          <div class="error" id="work-error"></div>
-        </form>
-      </div>
-      ${['agreed', 'won'].includes(lead.status) || lead.receipts.length ? `
+    // Оплата — отдельная вкладка заявки: открывается, когда клиент согласен
+    const payTab = can && (['agreed', 'won'].includes(lead.status) || lead.receipts.length > 0);
+    if (tab === 'payment' && !payTab) tab = 'main';
+    const payDone = !!(lead.pay_method && lead.pay_percent > 0 && lead.receipts.length);
+    const payHtml = payTab ? `
       <div class="card receipt-card ${lead.status === 'agreed' && !lead.receipts.length ? 'need' : ''}" id="receipt-card">
         <h2>${t('paymentTitle')} ${lead.pay_method && lead.pay_percent > 0 && lead.receipts.length ? '<span class="tag ok">✓</span>' : ''}</h2>
         ${lead.status !== 'won' ? `<p class="muted small" style="margin:-4px 0 12px">${t('receiptHint')}</p>` : ''}
@@ -2139,7 +2094,57 @@
         <div class="muted small" id="rc-status"></div>
         ${receiptsHtml(lead.receipts, work && lead.status === 'agreed')}
         </div>
-      </div>` : ''}
+      </div>` : '';
+    const main = shell('leads', `
+      <div class="page-head">
+        <div>
+          <div class="muted"><a href="#/leads">${t('navLeads')}</a> · ${t('leadNo', { n: leadNo(lead.id) })} · ${when(lead.created_at)}${lead.creator_name ? ` · ${t('acceptedBy', { name: esc(lead.creator_name) })}` : ''}</div>
+          <h1>${esc(leadClient(lead) || lead.phone)}</h1>
+        </div>
+        <div class="actions">
+          ${canEdit ? `<button id="ld-edit">${t('edit')}</button>` : ''}
+          ${isAdmin() ? `<button id="ld-del" class="danger">${t('delete')}</button>` : ''}
+        </div>
+      </div>
+      <ol class="steps ${lead.status === 'lost' ? 'is-lost' : ''}">${steps.map((s, i) => `<li class="${stepClass(s, i)}">${t('step_' + s)}${s === 'offer' && !offerSent ? `<small>${t(i < at ? 'stepSkipped' : 'stepOptional')}</small>` : ''}</li>`).join('')}${lead.status === 'lost' ? `<li class="lost">${t('lead_lost')}</li>` : ''}</ol>
+      ${lead.status === 'lost' ? `<div class="card banner banner-lost"><b>${t('lostReason')}: ${t('lost_' + lead.lost_reason)}</b><p>${esc(lead.lost_comment)}</p><div class="muted small">${when(lead.closed_at)}</div></div>` : ''}
+      ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id && has('projects') ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}</div>` : ''}
+      ${can && actions ? `<div class="card lead-actions"><div class="muted">${t('hint_' + (lead.status === 'in_work' && offerSent ? 'offer_sent' : lead.status))}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
+      <nav class="tabs" role="tablist">
+        <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
+        <a role="tab" href="#/lead/${id}/calc" class="${tab === 'calc' ? 'on' : ''}" aria-selected="${tab === 'calc'}">${t('tabCalc')} <span class="count" id="lead-total">${lead.total ? money(lead.total) : lead.items.length}</span></a>
+        ${offerTab ? `<a role="tab" href="#/lead/${id}/offer" class="${tab === 'offer' ? 'on' : ''}" aria-selected="${tab === 'offer'}">${t('tabOffer')}${lead.offer ? ' <span class="count">✓</span>' : ''}</a>` : ''}
+        ${payTab ? `<a role="tab" href="#/lead/${id}/payment" class="${tab === 'payment' ? 'on' : ''}" aria-selected="${tab === 'payment'}">${t('paymentTitle')}${payDone ? ' <span class="count">✓</span>' : lead.status === 'agreed' ? ' <span class="count warn">!</span>' : ''}</a>` : ''}
+      </nav>
+      ${tab === 'calc' ? `<div id="lead-calc"></div>` : tab === 'offer' ? `<div id="lead-offer"></div>` : tab === 'payment' ? payHtml : `
+      <div class="lead-grid">
+        <div class="card">
+          <h2>${t('clientCard')}</h2>
+          <dl class="kv">
+            <dt>${t('clientName')}</dt><dd>${esc(lead.client_name || '—')}</dd>
+            <dt>${t('company')}</dt><dd>${esc(lead.company || '—')}</dd>
+            <dt>${t('clientPhone')}</dt><dd><a href="tel:${esc(telHref(lead.phone))}">${esc(lead.phone)}</a></dd>
+            <dt>${t('service')}</dt><dd><b>${esc(lead.service)}</b></dd>
+            <dt>${t('source')}</dt><dd>${t('src_' + lead.source)}</dd>
+            <dt>${t('manager')}</dt><dd class="${lead.manager_name ? '' : 'muted'}">${esc(lead.manager_name || t('notAssigned'))}</dd>
+          </dl>
+          ${lead.operator_note ? `<div class="note"><div class="muted small">${t('operatorNote')}</div>${esc(lead.operator_note)}</div>` : ''}
+          <div class="form-actions"><a class="btn-link call" href="tel:${esc(telHref(lead.phone))}">${t('callClient')}</a></div>
+        </div>
+        <form class="card" id="work-form" novalidate>
+          <h2>${t('managerWork')}</h2>
+          ${!can ? `<p class="muted small">${t('managerOnly')}</p>` : ''}
+          <div class="form-grid">
+            <div class="wide"><label for="w-manager">${t('manager')}</label><select id="w-manager" name="manager_id" ${dis}>${lead.manager_id ? '' : `<option value="" disabled selected>${t('chooseManager')}</option>`}${lead.manager_id && !managers.some((m) => m.id === lead.manager_id) ? `<option value="${lead.manager_id}" selected>${esc(lead.manager_name || '—')}</option>` : ''}${managers.map((m) => `<option value="${m.id}" ${m.id === lead.manager_id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
+            <div class="wide"><label for="w-details">${t('details')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
+            <div><label for="w-sizes">${t('sizes')}</label><input id="w-sizes" name="sizes" value="${esc(lead.sizes)}" placeholder="${esc(t('sizesPh'))}" ${dis}></div>
+            <div><span class="label">${t('orderSum')}</span><a class="sum-link" href="#/lead/${id}/calc">${lead.total ? money(lead.total) : t('calcOpen')}</a></div>
+            <div class="wide"><label for="w-next">${t('nextCallAt')}</label><input id="w-next" name="next_call_at" type="datetime-local" value="${esc(lead.next_call_at)}" ${dis}></div>
+          </div>
+          ${work ? `<div class="form-actions"><button type="submit">${t('save')}</button></div>` : ''}
+          <div class="error" id="work-error"></div>
+        </form>
+      </div>
       <div class="card">
         <h2>${t('history')}</h2>
         <form id="cm-form" class="cm-form" novalidate><input name="text" placeholder="${esc(t('commentPh'))}" autocomplete="off" aria-label="${esc(t('commentPh'))}"><button type="submit">${t('addComment')}</button></form>
@@ -2205,7 +2210,7 @@
           await api('POST', `/api/leads/${id}/status`, { status: b.dataset.st });
           toast(t('saved'));
           refreshBadge();
-          route();
+          if (b.dataset.st === 'agreed') location.hash = `#/lead/${id}/payment`; else route();
         } else if (b.hasAttribute('data-lost')) {
           const r = await askLost();
           if (!r) return;

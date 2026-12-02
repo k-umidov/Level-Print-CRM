@@ -578,8 +578,8 @@ route('PUT', '/api/projects/:id', async (req, p) => {
   return { ok: true };
 });
 // ---------- Этапы работы ----------
-// Этап меняют производство (снабженец, печатник, работник) и руководство
-const canProduce = (u) => isFull(u) || ['supply', 'printer', 'worker'].includes(u.position);
+// Этап, дизайн и фото результата меняют руководство, менеджер по продажам и производство
+const canProduce = (u) => isFull(u) || ['sales', 'supply', 'printer', 'worker'].includes(u.position);
 function productionProject(req, id) {
   const u = requireSection(req, 'projects');
   if (!canProduce(u)) throw new HttpError(403, 'forbidden');
@@ -604,8 +604,6 @@ route('POST', '/api/projects/:id/complete', (req, p) => {
   if (pr.stage === 'done') throw new HttpError(409, 'project_done');
   const leadId = db.prepare('SELECT lead_id FROM projects WHERE id = ?').get(p.id).lead_id;
   if (leadId && !paidInFull(leadId)) throw new HttpError(409, 'final_payment_required');
-  // Без загруженного дизайна (макета) проект закрыть нельзя
-  if (!db.prepare("SELECT 1 FROM project_photos WHERE project_id = ? AND purpose = 'design'").get(p.id)) throw new HttpError(409, 'design_required');
   if (!db.prepare("SELECT 1 FROM project_photos WHERE project_id = ? AND purpose = 'result'").get(p.id)) throw new HttpError(409, 'result_photo_required');
   db.prepare("UPDATE projects SET stage = 'done', done_at = datetime('now') WHERE id = ?").run(p.id);
   projectEvent(p.id, u.id, 'done');
