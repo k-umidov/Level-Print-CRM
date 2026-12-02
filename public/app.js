@@ -323,7 +323,8 @@
     const draw = (q = '') => {
       const list = searchList(done, q, (p) => `${p.number} ${p.name} ${p.client_name || ''}`);
       grid.innerHTML = list.length ? list.map((p) => `
-        <a class="done-card" href="#/project/${p.id}">
+        <a class="done-card" href="#/project/${p.id}" data-id="${p.id}">
+          ${isAdmin() ? `<button type="button" class="icon done-del" data-del-done title="${esc(t('deleteProject'))}" aria-label="${esc(t('deleteProject'))}">✕</button>` : ''}
           <div class="done-img">${p.cover ? `<img src="/api/photos/${Number(p.cover)}" alt="${esc(p.name)}" loading="lazy">` : `<span class="muted small">${t('resultNone')}</span>`}</div>
           <div class="done-body">
             <div class="muted small">№${esc(p.number)} · ${when(p.done_at)}</div>
@@ -334,6 +335,13 @@
     };
     draw();
     main.querySelector('#search')?.addEventListener('input', (e) => draw(e.target.value));
+    grid.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-del-done]');
+      if (!b) return;
+      e.preventDefault();
+      const p = done.find((x) => x.id === Number(b.closest('[data-id]').dataset.id));
+      if (p) deleteProject(p);
+    });
   }
 
   // Блок «Этап работы» и «Готовый результат» в карточке проекта
@@ -767,7 +775,8 @@
     try {
       await api('DELETE', `/api/projects/${project.id}`);
       toast(t('projectDeleted'));
-      if (location.hash === '#/projects') route(); else location.hash = '#/projects';
+      refreshBadge();
+      if (['#/projects', '#/done'].includes(location.hash)) route(); else location.hash = project.stage === 'done' ? '#/done' : '#/projects';
       return true;
     } catch (err) { fail(err); return false; }
   }
@@ -1745,6 +1754,11 @@
   const leadClient = (l) => [l.company, l.client_name].filter(Boolean).join(' · ');
 
   // Значки в меню: новые заявки и новые проекты. Обновляются сами раз в 30 секунд.
+  // Сотрудник открыл раздел — отмечаем «просмотрено», красный значок гаснет до следующей новой заявки/проекта
+  async function markSeen(section) {
+    try { await api('POST', '/api/seen', { section }); } catch {}
+    refreshBadge();
+  }
   async function refreshBadge() {
     if (!state.user) return;
     const leadEl = document.getElementById('lead-badge'), projEl = document.getElementById('project-badge');
@@ -1765,7 +1779,7 @@
 
   function leadTable(list, emptyText) {
     return `<div class="table-wrap"><table class="table leads-table m-cards">
-      <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th><th>${t('colStatus')}</th></tr></thead>
+      <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th><th>${t('colStatus')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
       <tbody>${list.length ? list.map((l) => `
         <tr ${canProcessLeads() ? `class="click" data-lead="${l.id}"` : ''}>
           <td class="m-no"><b>${leadNo(l.id)}</b></td>
@@ -1777,13 +1791,21 @@
           <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? `<b>${money(l.total)}</b>` : '<span class="muted">—</span>'}</td>
           <td class="m-status">${statusTag(l.status)}${l.next_call_at && ['new', 'in_work', 'agreed'].includes(l.status)
             ? `<div class="small ${isOverdue(l) ? 'overdue' : 'muted'}">${t('nextCall')}: ${whenLocal(l.next_call_at)}</div>` : ''}${l.project_number ? `<div class="small muted">${t('project')} №${esc(l.project_number)}</div>` : ''}</td>
-        </tr>`).join('') : `<tr><td colspan="8" class="empty">${emptyText}</td></tr>`}</tbody>
+          ${isAdmin() ? `<td class="num m-del"><button class="icon" data-del-lead="${l.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button></td>` : ''}
+        </tr>`).join('') : `<tr><td colspan="9" class="empty">${emptyText}</td></tr>`}</tbody>
     </table></div>`;
   }
   function bindLeadRows(root) {
     if (!canProcessLeads()) return;
-    root.addEventListener('click', (e) => {
+    root.addEventListener('click', async (e) => {
       if (e.target.closest('a')) return;
+      const del = e.target.closest('[data-del-lead]');
+      if (del) {
+        const lid = Number(del.dataset.delLead);
+        if (!(await confirmBox(t('confirmDeleteLead', { n: leadNo(lid) })))) return;
+        try { await api('DELETE', `/api/leads/${lid}`); toast(t('leadDeleted')); refreshBadge(); route(); } catch (err) { fail(err); }
+        return;
+      }
       const tr = e.target.closest('tr[data-lead]');
       if (tr) location.hash = `#/lead/${tr.dataset.lead}`;
     });
@@ -2700,7 +2722,27 @@
               </td></tr>`;
           }).join('')}</tbody>
         </table></div>
-      </div>`);
+      </div>
+      <div class="card danger-zone">
+        <h2>${t('clearTitle')}</h2>
+        <p class="muted small">${t('clearText')}</p>
+        <button type="button" class="danger" id="clear-orders">${t('clearBtn')}</button>
+      </div>
+      `);
+
+    // Начать с чистого листа: удалить все заявки и проекты (нужно ввести слово УДАЛИТЬ)
+    main.querySelector('#clear-orders').addEventListener('click', async () => {
+      const r = await ask({ title: t('clearTitle'), intro: t('clearConfirmIntro'), okText: t('clearBtn'), danger: true,
+        fields: [{ name: 'confirm', label: t('clearConfirmLabel'), placeholder: 'УДАЛИТЬ' }] });
+      if (!r) return;
+      if (r.confirm.trim().toUpperCase() !== 'УДАЛИТЬ') { toast(t('err_confirm_required'), true); return; }
+      try {
+        const res = await api('POST', '/api/admin/clear-orders', { confirm: r.confirm });
+        toast(t('clearDone', { l: res.leads, p: res.projects }));
+        refreshBadge();
+        viewAdmin();
+      } catch (err) { fail(err); }
+    });
 
     const coForm = main.querySelector('#company-form');
     coForm.addEventListener('submit', async (ev) => {
@@ -2782,17 +2824,17 @@
       const lm = h.match(/^lead\/(\d+)(?:\/(\w+))?$/), ls = h.match(/^leads(?:\/(\w+))?$/);
       if (pm) await viewProject(Number(pm[1]), pm[2]);
       else if (lm) await viewLead(Number(lm[1]), lm[2]);
-      else if (ls) await viewLeads(ls[1]);
+      else if (ls) { await viewLeads(ls[1]); if (canProcessLeads()) markSeen('leads'); }
       else if (h === 'callcenter') await viewCallCenter();
       else if (h === 'done') await viewDone();
       else if (h === 'clients') await viewClients();
-      else if (/^projects\/\w+$/.test(h)) await viewProjects(h.split('/')[1]);
+      else if (/^projects\/\w+$/.test(h)) { await viewProjects(h.split('/')[1]); markSeen('projects'); }
       else if (h === 'new') await viewNew();
       else if (h === 'materials') await viewMaterials();
       else if (h === 'pricelist') await viewPriceList();
       else if (h === 'admin') await viewAdmin();
       else if (h === 'profile') await viewProfile();
-      else if (has('projects')) await viewProjects();
+      else if (has('projects')) { await viewProjects(); markSeen('projects'); }
       else await viewProfile();
     } catch (err) {
       if (err.code === 'not_found') { toast(t('err_not_found'), true); location.hash = homeHash(); }

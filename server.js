@@ -254,6 +254,13 @@ if (!hasColumn('users', 'first_name')) {
     db.prepare('UPDATE users SET first_name = ?, last_name = ? WHERE id = ?').run(first || '', rest.join(' '), u.id);
   }
 }
+// Что сотрудник уже видел: номер последней заявки и проекта на момент посещения раздела (для красных значков)
+if (!hasColumn('users', 'seen_lead_id')) {
+  db.exec('ALTER TABLE users ADD COLUMN seen_lead_id INTEGER NOT NULL DEFAULT 0');
+  db.exec('ALTER TABLE users ADD COLUMN seen_project_id INTEGER NOT NULL DEFAULT 0');
+  // Уже существующие заявки и проекты не считаем новыми
+  db.exec('UPDATE users SET seen_lead_id = (SELECT COALESCE(MAX(id), 0) FROM leads), seen_project_id = (SELECT COALESCE(MAX(id), 0) FROM projects)');
+}
 if (!hasColumn('users', 'avatar')) db.exec("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
 const fullName = (first, last) => [first, last].filter(Boolean).join(' ');
 
@@ -843,15 +850,27 @@ route('GET', '/api/leads', (req) => {
   return list.map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total }));
 });
 // Число новых заявок для значка в меню: свои и ещё не назначенные
+// Красные значки: заявки и проекты, появившиеся после последнего посещения раздела.
+// Открыл раздел — значок гаснет (POST /api/seen); пришло новое — загорается снова.
 route('GET', '/api/leads/counts', (req) => {
   const u = requireUser(req);
-  // Новые заявки: менеджеру — переданные ему, руководству — все новые
+  const seen = db.prepare('SELECT seen_lead_id, seen_project_id FROM users WHERE id = ?').get(u.id);
+  // Заявки: руководству — все новые, менеджеру — переданные ему или ещё не назначенные
   const n = !canProcessLeads(u) ? 0 : isFull(u)
-    ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE status = 'new'").get().c
-    : db.prepare("SELECT COUNT(*) AS c FROM leads WHERE status = 'new' AND (manager_id IS NULL OR manager_id = ?)").get(u.id).c;
-  // Новые проекты: созданы из заявки и ещё не начаты (этап «Заказ принят»)
-  const projects = canSection(u, 'projects') ? db.prepare("SELECT COUNT(*) AS c FROM projects WHERE stage = 'accepted'").get().c : 0;
+    ? db.prepare('SELECT COUNT(*) AS c FROM leads WHERE id > ?').get(seen.seen_lead_id).c
+    : db.prepare('SELECT COUNT(*) AS c FROM leads WHERE id > ? AND (manager_id IS NULL OR manager_id = ?)').get(seen.seen_lead_id, u.id).c;
+  const projects = canSection(u, 'projects') ? db.prepare('SELECT COUNT(*) AS c FROM projects WHERE id > ?').get(seen.seen_project_id).c : 0;
   return { new: n, projects };
+});
+route('POST', '/api/seen', async (req) => {
+  const u = requireUser(req);
+  const { section } = await readBody(req);
+  if (section === 'leads' && canSection(u, 'leads')) {
+    db.prepare('UPDATE users SET seen_lead_id = (SELECT COALESCE(MAX(id), 0) FROM leads) WHERE id = ?').run(u.id);
+  } else if (section === 'projects' && canSection(u, 'projects')) {
+    db.prepare('UPDATE users SET seen_project_id = (SELECT COALESCE(MAX(id), 0) FROM projects) WHERE id = ?').run(u.id);
+  } else throw new HttpError(400, 'bad_request');
+  return { ok: true };
 });
 // Менеджеры, которым call-центр может передать заявку
 route('GET', '/api/leads/managers', (req) => {
@@ -1283,6 +1302,31 @@ route('GET', '/api/clients', (req) => {
   }
   return [...clients.values()].map((c) => ({ ...c, type: c.company ? 'company' : 'private', projects: c.projects.reverse() }))
     .sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
+});
+
+// Начать с чистого листа: удалить ВСЕ заявки и проекты (с файлами). Только руководство, с подтверждением словом.
+// Перед удалением база копируется в data/backup/. Сотрудники, материалы, прайс-лист и настройки остаются.
+route('POST', '/api/admin/clear-orders', async (req) => {
+  const u = requireAdmin(req);
+  const b = await readBody(req);
+  if (String(b.confirm || '').trim().toUpperCase() !== 'УДАЛИТЬ') throw new HttpError(400, 'confirm_required');
+  const backupDir = path.join(DATA_DIR, 'backup');
+  fs.mkdirSync(backupDir, { recursive: true });
+  const backup = path.join(backupDir, `levelprint-before-clear-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
+  db.prepare('VACUUM INTO ?').run(backup);
+  const files = db.prepare(`SELECT file FROM project_photos UNION ALL SELECT file FROM lead_receipts UNION ALL SELECT file FROM lead_photos`).all();
+  const counts = { leads: db.prepare('SELECT COUNT(*) AS c FROM leads').get().c, projects: db.prepare('SELECT COUNT(*) AS c FROM projects').get().c };
+  db.exec('BEGIN');
+  try {
+    // Позиции, фото, события и чеки удаляются вместе с проектами и заявками (ON DELETE CASCADE)
+    db.exec('DELETE FROM projects; DELETE FROM leads;');
+    db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects', 'leads', 'project_items', 'lead_items', 'project_photos', 'lead_photos', 'lead_receipts', 'lead_events', 'project_events')");
+    db.exec('UPDATE users SET seen_lead_id = 0, seen_project_id = 0');
+    db.exec('COMMIT');
+  } catch (err) { db.exec('ROLLBACK'); throw err; }
+  for (const f of files) fs.rm(path.join(UPLOADS, path.basename(f.file)), { force: true }, () => {});
+  console.log(`clear-orders by user ${u.id}: ${counts.leads} leads, ${counts.projects} projects; backup ${backup}`);
+  return { ...counts, backup: path.basename(backup) };
 });
 
 // Админ-панель: сотрудники и настройки

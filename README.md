@@ -61,7 +61,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
   1. at least one photo of the finished result is uploaded;
   2. the project is paid in full (if the client prepaid less than 100%, the final receipt is uploaded in the project).
 - Finished projects move to **Finished projects**, a gallery with result photos. Management can reopen a finished project.
-- Menu badges show new requests and new projects and refresh every 30 seconds.
+- Menu badges (and a red dot on the phone menu button) show requests and projects that arrived since the employee last opened that section. They go out when the section is opened and light up again when something new arrives; they refresh every 30 seconds.
 
 ### Client base
 - Visible to management only (director, financial director, administrator).
@@ -81,6 +81,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 - Default margin and VAT rate.
 - Company details used in documents (name, address, bank account, MFO, INN, OKED, director, executor), including Uzbek variants.
 - Statistics.
+- **Start from scratch:** a button that deletes all requests and projects (with their files). It requires typing the word УДАЛИТЬ, saves a backup copy of the database to `data/backup/` first, and keeps employees, materials, the price list and settings.
 
 ### Profile
 - On first login every employee must fill in their profile (first name, last name, phone) before using the system.
@@ -116,7 +117,7 @@ Access is checked on the **server**. A closed section does not open even by a di
 
 | Position | Sections |
 |---|---|
-| Director, Financial director, Administrator | Everything, including the client base and the admin panel; deleting requests and projects; reopening finished projects |
+| Director, Financial director, Administrator | Everything, including the client base and the admin panel; deleting any requests and projects (also won requests and finished projects); clearing all orders; reopening finished projects |
 | Sales manager | Requests, projects, finished projects; calculations, offers, payments, project creation, work stages |
 | Call center operator | Call center and a short list of requests (no prices, offers or payments) |
 | Supply manager, Printer, Worker | Projects, finished projects, materials, price list; changing work stages, uploading design and result photos |
