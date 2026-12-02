@@ -63,6 +63,11 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 - Finished projects move to **Finished projects**, a gallery with result photos. Management can reopen a finished project.
 - Menu badges (and a red dot on the phone menu button) show requests and projects that arrived since the employee last opened that section. They go out when the section is opened and light up again when something new arrives; they refresh every 30 seconds.
 
+### Calculator
+- A standalone page for quick price calculations without a request or project: materials from the database, price-list items and manual lines, with margins and VAT, the same as in requests.
+- The calculation is kept in the employee's browser (each employee has their own), can be printed and cleared.
+- Visible to sales managers and management.
+
 ### Client base
 - Visible to management only (director, financial director, administrator).
 - Every client with at least one finished project.
@@ -118,7 +123,7 @@ Access is checked on the **server**. A closed section does not open even by a di
 | Position | Sections |
 |---|---|
 | Director, Financial director, Administrator | Everything, including the client base and the admin panel; deleting any requests and projects (also won requests and finished projects); clearing all orders; reopening finished projects |
-| Sales manager | Requests, projects, finished projects; calculations, offers, payments, project creation, work stages |
+| Sales manager | Requests, projects, finished projects, calculator; calculations, offers, payments, project creation, work stages |
 | Call center operator | Call center and a short list of requests (no prices, offers or payments) |
 | Supply manager, Printer, Worker | Projects, finished projects, materials, price list; changing work stages, uploading design and result photos |
 

@@ -119,6 +119,7 @@
   }
 
   const ICONS = {
+    calc: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11v6M8 15h2M12 15h2M8 18.5h6"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
     check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
@@ -192,6 +193,7 @@
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
             ${has('projects') ? `<a href="#/projects" class="${active === 'projects' ? 'active' : ''}" title="${esc(t('navProjects'))}">${icon('folder')}<span>${t('navProjects')}</span><span class="nav-badge" id="project-badge" hidden title="${esc(t('badgeNewProjects'))}"></span></a>` : ''}
             ${has('projects') ? link('done', 'done', 'check', 'navDone') : ''}
+            ${has('calc') ? link('calc', 'calc', 'calc', 'navCalc') : ''}
             ${has('clients') ? link('clients', 'clients', 'users', 'navClients') : ''}
             ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
             ${has('pricelist') ? link('pricelist', 'pricelist', 'tag', 'navPrice') : ''}
@@ -891,6 +893,7 @@
       try {
         await cfg.resetMargins();
         project.items.forEach((i) => { i.margin = null; });
+        cfg.onItems?.(project.items);
         drawItems(); toast(t('saved'));
       } catch (err) { fail(err); }
     });
@@ -926,8 +929,9 @@
         return drawItems();
       }
       try {
-        await api('PUT', cfg.itemUrl(item.id), next);
+        await (cfg.updateItem ? cfg.updateItem(item.id, next) : api('PUT', cfg.itemUrl(item.id), next));
         Object.assign(item, next);
+        cfg.onItems?.(project.items);
         if ('margin' in next) return drawItems(), toast(t('saved'));
         tr.querySelector('[data-sum]').textContent = fmt(item.qty * item.price);
         tr.querySelector('[data-margin] b').textContent = fmt(marginOf(item));
@@ -944,8 +948,9 @@
       const itemId = Number(btn.closest('tr').dataset.id);
       if (!(await confirmBox(t('confirmDeleteItem')))) return;
       try {
-        await api('DELETE', cfg.itemUrl(itemId));
+        await (cfg.deleteItem ? cfg.deleteItem(itemId) : api('DELETE', cfg.itemUrl(itemId)));
         project.items = project.items.filter((i) => i.id !== itemId);
+        cfg.onItems?.(project.items);
         drawItems();
       } catch (err) { fail(err); }
     });
@@ -957,8 +962,8 @@
     const addItem = async (payload) => {
       errEl.textContent = '';
       try {
-        await api('POST', cfg.itemsUrl, payload);
-        project.items = await cfg.reload();
+        if (cfg.addItem) project.items = await cfg.addItem(payload);
+        else { await api('POST', cfg.itemsUrl, payload); project.items = await cfg.reload(); }
         drawItems();
         toast(t('added'));
         return true;
@@ -2517,6 +2522,69 @@
     ['executor', 'coExecutor'], ['executorPhone', 'coExecutorPhone'],
   ];
 
+  // ---------- Калькулятор: быстрый расчёт без заявки и проекта ----------
+  // Позиции хранятся в браузере сотрудника (у каждого свой расчёт), справочники и цены — общие.
+  async function viewCalculator() {
+    const KEY = `lp_calc_${state.user.id}`;
+    const load = () => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch { return {}; } };
+    const store = (d) => { try { localStorage.setItem(KEY, JSON.stringify(d)); } catch {} };
+    const data = { title: '', margin: state.settings.margin, vat_on: 1, items: [], ...load() };
+    if (!Array.isArray(data.items)) data.items = [];
+    const persist = () => store(data);
+    const [materials, prices] = await Promise.all([api('GET', '/api/materials'), api('GET', '/api/pricelist')]);
+    const main = shell('calc', `
+      <div class="print-head"><img src="/logo.png" alt="LevelPrint"></div>
+      <div class="page-head">
+        <div><h1>${t('calcTitle')}</h1><div class="muted no-print">${t('calcHint')}</div></div>
+        <div class="actions no-print">
+          <button id="calc-print">${t('print')}</button>
+          <button id="calc-clear" class="danger">${t('calcClear')}</button>
+        </div>
+      </div>
+      <div class="card calc-title-card">
+        <label for="calc-name" class="no-print">${t('calcName')}</label>
+        <input id="calc-name" value="${esc(data.title)}" placeholder="${esc(t('calcNamePh'))}" maxlength="200">
+      </div>
+      <div id="calc-body"></div>`);
+    const nameEl = main.querySelector('#calc-name');
+    nameEl.addEventListener('input', () => { data.title = nameEl.value; persist(); });
+    let nextId = data.items.reduce((m, i) => Math.max(m, Number(i.id) || 0), 0) + 1;
+    // Позиция из базы, прайс-листа или вручную — так же, как на сервере
+    const itemFrom = (b) => {
+      const qty = parseNum(b.qty ?? 1);
+      if (!Number.isFinite(qty) || qty < 0) throw Object.assign(new Error('bad_number'), { code: 'bad_number' });
+      if (b.material_id) {
+        const x = materials.find((m) => m.id === Number(b.material_id));
+        if (!x) throw Object.assign(new Error('not_found'), { code: 'not_found' });
+        return { source: 'base', name: x.name, unit: x.unit, price: x.price, qty, margin: null };
+      }
+      if (b.price_id) {
+        const x = prices.find((m) => m.id === Number(b.price_id));
+        if (!x) throw Object.assign(new Error('not_found'), { code: 'not_found' });
+        return { source: 'price', name: [x.name, x.size && `(${x.size})`].filter(Boolean).join(' '), unit: x.unit, price: x.price, qty, margin: null };
+      }
+      const name = String(b.name || '').trim(), price = parseNum(b.price);
+      if (!name) throw Object.assign(new Error('required'), { code: 'required' });
+      if (!Number.isFinite(price) || price < 0) throw Object.assign(new Error('bad_number'), { code: 'bad_number' });
+      return { source: 'manual', name: name.slice(0, 200), unit: b.unit || 'шт', price, qty, margin: null };
+    };
+    await tabCalc(data, main.querySelector('#calc-body'), {
+      save: async (d) => { if ('margin' in d) data.margin = d.margin; if ('vat_on' in d) data.vat_on = d.vat_on ? 1 : 0; persist(); },
+      addItem: async (payload) => { data.items.push({ id: nextId++, ...itemFrom(payload) }); persist(); return data.items; },
+      updateItem: async () => { persist(); },
+      deleteItem: async (itemId) => { data.items = data.items.filter((i) => i.id !== itemId); persist(); },
+      resetMargins: async () => { data.items.forEach((i) => { i.margin = null; }); persist(); },
+      onItems: (items) => { data.items = items; persist(); },
+      readOnly: false,
+    });
+    main.querySelector('#calc-print').addEventListener('click', () => window.print());
+    main.querySelector('#calc-clear').addEventListener('click', async () => {
+      if (!(await confirmBox(t('calcClearConfirm')))) return;
+      try { localStorage.removeItem(KEY); } catch {}
+      viewCalculator();
+    });
+  }
+
   // ---------- База клиентов: кто уже заказывал (из готовых проектов) ----------
   const clientsView = { q: '', type: '' };
   async function viewClients() {
@@ -2808,7 +2876,7 @@
   // ---------- Маршрутизация ----------
   // Какой раздел нужен для страницы
   const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
-    : h === 'callcenter' ? 'callcenter' : h === 'clients' ? 'clients' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
+    : h === 'callcenter' ? 'callcenter' : h === 'clients' ? 'clients' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
@@ -2828,6 +2896,7 @@
       else if (h === 'callcenter') await viewCallCenter();
       else if (h === 'done') await viewDone();
       else if (h === 'clients') await viewClients();
+      else if (h === 'calc') await viewCalculator();
       else if (/^projects\/\w+$/.test(h)) { await viewProjects(h.split('/')[1]); markSeen('projects'); }
       else if (h === 'new') await viewNew();
       else if (h === 'materials') await viewMaterials();

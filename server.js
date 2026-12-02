@@ -362,13 +362,14 @@ const FULL_POSITIONS = ['director', 'cfo', 'administrator'];
 // Права определяются должностью: приводим поле role в соответствие (старые записи)
 db.prepare(`UPDATE users SET role = CASE WHEN position IN (${FULL_POSITIONS.map(() => '?').join(', ')}) THEN 'admin' ELSE 'employee' END`).run(...FULL_POSITIONS);
 const SECTIONS = {
-  sales: ['leads', 'projects'],
+  sales: ['leads', 'projects', 'calc'],
   callcenter: ['callcenter', 'leads'],
   supply: ['projects', 'materials', 'pricelist'],
   printer: ['projects', 'materials', 'pricelist'],
   worker: ['projects', 'materials', 'pricelist'],
 };
-const ALL_SECTIONS = ['callcenter', 'leads', 'projects', 'clients', 'materials', 'pricelist', 'admin'];
+// calc — отдельный калькулятор для быстрого расчёта (только интерфейс, данные хранятся в браузере сотрудника)
+const ALL_SECTIONS = ['callcenter', 'leads', 'projects', 'calc', 'clients', 'materials', 'pricelist', 'admin'];
 const isFull = (u) => FULL_POSITIONS.includes(u.position);
 const sectionsOf = (u) => (isFull(u) ? ALL_SECTIONS : SECTIONS[u.position] || []);
 const canSection = (u, sec) => sectionsOf(u).includes(sec);

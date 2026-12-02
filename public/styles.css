@@ -946,3 +946,10 @@ a.user:hover { background: var(--brand-2); }
 .done-card { position: relative; }
 .done-del { position: absolute; top: 6px; right: 6px; z-index: 2; background: rgba(0,0,0,.55); color: #fff; }
 .done-del:hover { background: var(--red); color: #fff; }
+
+/* Калькулятор */
+.calc-title-card input { font-size: 16px; font-weight: 500; }
+@media print {
+  .calc-title-card { padding: 0 0 8px; }
+  .calc-title-card input { border: none; padding: 0; font-size: 18px; font-weight: 600; }
+}
