@@ -355,7 +355,7 @@ const FULL_POSITIONS = ['director', 'cfo', 'administrator'];
 // Права определяются должностью: приводим поле role в соответствие (старые записи)
 db.prepare(`UPDATE users SET role = CASE WHEN position IN (${FULL_POSITIONS.map(() => '?').join(', ')}) THEN 'admin' ELSE 'employee' END`).run(...FULL_POSITIONS);
 const SECTIONS = {
-  sales: ['leads', 'projects', 'clients'],
+  sales: ['leads', 'projects'],
   callcenter: ['callcenter', 'leads'],
   supply: ['projects', 'materials', 'pricelist'],
   printer: ['projects', 'materials', 'pricelist'],
@@ -954,7 +954,7 @@ route('POST', '/api/leads/:id/status', async (req, p) => {
     leadEvent(p.id, u.id, 'lost', `${reason}|${comment}`);
     return { ok: true };
   }
-  if (status === 'agreed' && !cur.offer_sent_at) throw new HttpError(409, 'offer_required');
+  // КП необязательно: клиент может согласиться и без коммерческого предложения
   // Взял в работу и менеджер не назначен — заявка становится его
   const manager = cur.manager_id ?? (status !== 'new' ? u.id : null);
   db.prepare("UPDATE leads SET status = ?, manager_id = ?, lost_reason = '', lost_comment = '', closed_at = NULL WHERE id = ?").run(status, manager, p.id);
@@ -979,7 +979,6 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
   // Только одобренная заявка: клиент согласен и готов заказывать
   if (lead.status !== 'agreed') throw new HttpError(409, 'lead_not_agreed');
-  if (!lead.offer_sent_at) throw new HttpError(409, 'offer_required');
   if (!PAY_METHODS.includes(lead.pay_method)) throw new HttpError(409, 'pay_method_required');
   if (!(lead.pay_percent > 0)) throw new HttpError(409, 'pay_percent_required');
   if (!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(lead.id)) throw new HttpError(409, 'receipt_required');

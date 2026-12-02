@@ -34,16 +34,17 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 ### Requests (leads)
 - A list with status tabs, a search, day/calendar filters, sorting by date, the "only mine" switch and the conversion rate.
 - A request card with:
-  - progress steps: *New → Manager called back → Offer sent → Client agreed, awaiting payment → Paid, project created*, or *Lost*;
+  - progress steps: *New → Manager called back → Offer sent (optional) → Client agreed, awaiting payment → Paid, project created*, or *Lost*;
   - client details with a one-tap **Call** button;
   - the manager's notes: order details, sizes and a call-back reminder (overdue reminders are highlighted);
   - a separate **Calculation** tab: materials from the database, items from the price list or manual lines, with a margin per project and per line and a VAT switch;
-  - a **Commercial offer** tab (see below);
+  - an optional **Commercial offer** tab (see below);
   - payment: method (bank transfer, Click, Payme), prepaid percentage (50%, 100% or custom) and the payment receipt (photo or PDF);
   - a history of every action and free comments.
 - Closing a request as **Lost** requires a reason (too expensive, chose a competitor, timing, no longer relevant, unreachable, other) and a comment.
 
 ### Commercial offer (KP)
+- **Optional.** A manager can prepare and send an offer, but a request can move to "Client agreed" and become a project without one.
 - Generated from the request's calculation and the company's details.
 - Editable texts, images with captions, terms, executor and signature.
 - Russian and Uzbek versions; texts can be translated automatically through Google Translate.
@@ -51,7 +52,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 - Payment block with bank details and Click/Payme QR codes.
 
 ### Projects
-- A project is created **only from an approved request**: the offer has been sent, the client agreed, the payment method and percentage are set and the first receipt is uploaded. The manager enters a unique project code and name.
+- A project is created **only from an approved request**: the client agreed, the payment method and percentage are set and the first receipt is uploaded. A commercial offer is not required. The manager enters a unique project code and name.
 - The request's calculation, margin and VAT are copied into the project and **locked**, so the price cannot change after the client paid.
 - Tabs: calculation (read-only), client, project info (address, map link, current location, description, photos), commercial offer and payment.
 - **Work stages:** Order accepted → Design → Print → Assembly → Installation → Done.
@@ -64,6 +65,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 - Menu badges show new requests and new projects and refresh every 30 seconds.
 
 ### Client base
+- Visible to management only (director, financial director, administrator).
 - Every client with at least one finished project.
 - Name, phone (tap to call), Telegram, and the type: **company** or **private person**.
 - Number of orders, total amount, date of the last order, and the list of the client's orders with links to the projects.
@@ -96,7 +98,7 @@ Client calls
 Call center ── creates a request and assigns a sales manager
    │
    ▼
-Request: New ──► In work ──► Offer sent ──► Awaiting payment ──► Paid ──► Project
+Request: New ──► In work ──► (Offer sent, optional) ──► Awaiting payment ──► Paid ──► Project
                     │                             │
                     └──────────► Lost (reason + comment) ◄────────┘
 
@@ -115,8 +117,8 @@ Access is checked on the **server**. A closed section does not open even by a di
 
 | Position | Sections |
 |---|---|
-| Director, Financial director, Administrator | Everything, including the admin panel; deleting requests and projects; reopening finished projects |
-| Sales manager | Requests, projects, finished projects, client base; calculations, offers, payments, project creation |
+| Director, Financial director, Administrator | Everything, including the client base and the admin panel; deleting requests and projects; reopening finished projects |
+| Sales manager | Requests, projects, finished projects; calculations, offers, payments, project creation |
 | Call center operator | Call center and a short list of requests (no prices, offers or payments) |
 | Supply manager, Printer, Worker | Projects, finished projects, materials, price list; changing work stages, uploading design and result photos |
 

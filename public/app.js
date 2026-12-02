@@ -2003,7 +2003,6 @@
   }
 
   async function convertLead(lead) {
-    if (!lead.offer_sent_at) { toast(t('err_offer_required'), true); return; }
     if (!PAY_METHODS.includes(lead.pay_method) || !(lead.pay_percent > 0) || !lead.receipts || !lead.receipts.length) {
       toast(t(!PAY_METHODS.includes(lead.pay_method) ? 'err_pay_method_required' : !(lead.pay_percent > 0) ? 'err_pay_percent_required' : 'err_receipt_required'), true);
       document.getElementById('receipt-card')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -2041,13 +2040,13 @@
     const work = can && !closed;
     const offerSent = !!lead.offer_sent_at;
     const steps = ['new', 'in_work', 'offer', 'agreed', 'won'];
-    const at = { new: 0, in_work: offerSent ? 3 : 2, agreed: 3, won: 5, lost: -1 }[lead.status] ?? 0;
+    // КП — необязательный этап: без него заявка идёт сразу к согласию клиента
+    const at = { new: 0, in_work: offerSent ? 3 : 1, agreed: 3, won: 5, lost: -1 }[lead.status] ?? 0;
+    const stepClass = (s, i) => (s === 'offer' && !offerSent ? (i < at ? 'skipped' : 'optional') : i < at ? 'done' : i === at ? 'on' : '');
     const btn = (attrs, key, cls = '') => `<button type="button" ${attrs} class="${cls}">${t(key)}</button>`;
     const actions = {
       new: [btn('data-st="in_work"', 'act_take', 'primary'), btn('data-lost', 'act_lost', 'danger')],
-      in_work: offerSent
-        ? [btn('data-st="agreed"', 'act_agreed', 'primary'), btn(`data-go="#/lead/${id}/offer"`, 'act_open_offer'), btn('data-lost', 'act_lost', 'danger')]
-        : [btn(`data-go="#/lead/${id}/offer"`, 'act_make_offer', 'primary'), btn('data-lost', 'act_lost', 'danger')],
+      in_work: [btn('data-st="agreed"', 'act_agreed', 'primary'), btn(`data-go="#/lead/${id}/offer"`, offerSent ? 'act_open_offer' : 'act_make_offer'), btn('data-lost', 'act_lost', 'danger')],
       agreed: [btn('data-convert', 'act_convert', 'primary'), btn('data-st="in_work"', 'act_back'), btn('data-lost', 'act_lost', 'danger')],
       lost: [btn('data-st="in_work"', 'act_reopen')],
     }[lead.status];
@@ -2066,7 +2065,7 @@
           ${isAdmin() ? `<button id="ld-del" class="danger">${t('delete')}</button>` : ''}
         </div>
       </div>
-      <ol class="steps ${lead.status === 'lost' ? 'is-lost' : ''}">${steps.map((s, i) => `<li class="${i < at ? 'done' : i === at ? 'on' : ''}">${t('step_' + s)}</li>`).join('')}${lead.status === 'lost' ? `<li class="lost">${t('lead_lost')}</li>` : ''}</ol>
+      <ol class="steps ${lead.status === 'lost' ? 'is-lost' : ''}">${steps.map((s, i) => `<li class="${stepClass(s, i)}">${t('step_' + s)}${s === 'offer' && !offerSent ? `<small>${t(i < at ? 'stepSkipped' : 'stepOptional')}</small>` : ''}</li>`).join('')}${lead.status === 'lost' ? `<li class="lost">${t('lead_lost')}</li>` : ''}</ol>
       ${lead.status === 'lost' ? `<div class="card banner banner-lost"><b>${t('lostReason')}: ${t('lost_' + lead.lost_reason)}</b><p>${esc(lead.lost_comment)}</p><div class="muted small">${when(lead.closed_at)}</div></div>` : ''}
       ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id && has('projects') ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}</div>` : ''}
       ${can && actions ? `<div class="card lead-actions"><div class="muted">${t('hint_' + (lead.status === 'in_work' && offerSent ? 'offer_sent' : lead.status))}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
