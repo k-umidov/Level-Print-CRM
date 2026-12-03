@@ -1014,3 +1014,14 @@ a.user:hover { background: var(--brand-2); }
 .of-terms-preview { margin: 0; padding-left: 18px; color: var(--text); }
 .of-terms-preview li { margin: 4px 0; }
 .pay-method .pm-logo[alt="Uzum Bank"] { max-height: 40px; }
+
+/* Кнопка «Готово» внизу шага заявки */
+.step-next { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px; border-color: var(--ok); }
+.step-next .muted { flex: 1 1 260px; }
+.step-next-btn { height: 48px; padding: 0 22px; font-size: 16px; font-weight: 600; display: inline-flex; align-items: center; gap: 8px; background: var(--ok); border-color: var(--ok); }
+.step-next-btn:hover { background: var(--ok); filter: brightness(.95); }
+.step-next-btn span { font-weight: 400; opacity: .9; }
+@media (max-width: 640px) { .step-next-btn { width: 100%; justify-content: center; height: 52px; } }
+button.primary.step-next-btn { background: var(--ok); border-color: var(--ok); color: #fff; white-space: normal; text-align: center; line-height: 1.25; }
+button.primary.step-next-btn:hover { background: var(--ok); }
+@media (max-width: 640px) { button.primary.step-next-btn { height: auto; min-height: 52px; padding: 10px 16px; flex-wrap: wrap; } }

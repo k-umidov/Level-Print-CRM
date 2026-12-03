@@ -538,7 +538,7 @@
     offerPhotoUrl = (pid) => `/api/lead-photos/${photoNo(pid)}`;
     body.innerHTML = `
       <div class="offer-bar no-print">
-        <span class="muted small">${t('projectOfferNote', { n: leadNo(project.lead_id) })}${has('leads') && canProcessLeads() ? ` · <a href="#/lead/${project.lead_id}/offer">${t('openInLead')}</a>` : ''}</span>
+        <span class="muted small">${t('projectOfferNote', { n: leadNo(project.lead_id) })}</span>
         <div class="of-actions"><button class="primary" id="of-pdf">${t('ofSavePdf')}</button></div>
       </div>
       <div class="offer-wrap">${offerSheetHtml(o)}</div>`;
@@ -753,7 +753,7 @@
     else if (tab === 'offer') {
       if (hasOffer) projectOfferView(project, body);
       else body.innerHTML = `<div class="card empty-state no-offer"><h2>${t('noOfferTitle')}</h2><p class="muted">${t(project.lead_id ? 'noOfferText' : 'noOfferOld')}</p>
-        ${project.lead_id && has('leads') && canProcessLeads() && project.stage !== 'done' ? `<a class="btn-link" href="#/lead/${project.lead_id}/offer">${t('openInLead')}</a>` : ''}</div>`;
+        </div>`;
     }
     else if (tab === 'payment') projectPaymentView(project, body);
     else tabInfo(project, body);
@@ -1199,7 +1199,7 @@
       bullets: 'Разработка и согласование макета перед изготовлением',
       pay: (p) => (p >= 100 ? 'Оплата: предоплата 100%' : `Оплата: предоплата ${p}%, остаток ${100 - p}% после сдачи работ`),
       term: 'Срок изготовления: 5–10 дней после утверждения макета',
-      payText: 'Оплатить можно перечислением на расчётный счёт, по QR-коду через Click и Payme или через Uzum Bank.',
+      payText: 'Оплатить можно перечислением на расчётный счёт или по QR-коду через Click и Payme.',
       closing: 'С уважением,',
       city: 'г. Ташкент',
       director: 'Директор',
@@ -1212,7 +1212,7 @@
       bullets: 'Maketni ishlab chiqish va tayyorlashdan oldin kelishib olish',
       pay: (p) => (p >= 100 ? 'Toʻlov: 100% oldindan toʻlov' : `Toʻlov: ${p}% oldindan toʻlov, qolgan ${100 - p}% ish topshirilgandan soʻng`),
       term: 'Tayyorlash muddati: maket tasdiqlangandan keyin 5–10 kun',
-      payText: 'Toʻlovni hisob raqamiga oʻtkazish, Click va Payme orqali QR-kod bilan yoki Uzum Bank orqali amalga oshirish mumkin.',
+      payText: 'Toʻlovni hisob raqamiga oʻtkazish yoki Click va Payme orqali QR-kod bilan amalga oshirish mumkin.',
       closing: 'Hurmat bilan,',
       city: 'Toshkent sh.',
       director: 'Direktor',
@@ -1347,7 +1347,6 @@
                 <figure><img src="/payments/qr-click.png" alt="Click QR"><figcaption><img class="pay-logo" src="/payments/logo-click.png" alt="Click"></figcaption></figure>
                 <figure><img src="/payments/qr-payme.png" alt="Payme QR"><figcaption><img class="pay-logo" src="/payments/logo-payme.png" alt="Payme"></figcaption></figure>
               </div>
-              <div class="of-uzum"><img class="pay-logo" src="/payments/logo-uzum.png" alt="Uzum Bank"></div>
             </div>
           </div>
         </section>
@@ -1588,8 +1587,7 @@
           <div class="of-pay of-pay-edit">
             <figure><img src="/payments/qr-click.png" alt="Click QR"><figcaption><img class="pay-logo" src="/payments/logo-click.png" alt="Click"></figcaption></figure>
             <figure><img src="/payments/qr-payme.png" alt="Payme QR"><figcaption><img class="pay-logo" src="/payments/logo-payme.png" alt="Payme"></figcaption></figure>
-          </div>
-          <div class="of-uzum"><img class="pay-logo" src="/payments/logo-uzum.png" alt="Uzum Bank"></div>`)}
+          </div>`)}
         ${section(t('ofSecSign'), `<div class="form-grid">${stat(t('ofClosing'), F.closing)}${stat(t('ofSignerTitle'), fixedOffer(L).signerTitle)}${stat(t('ofSignerName'), fixedOffer(L).signerName)}
           ${stat(t('ofExecutor'), o.executor)}${stat(t('ofExecutorPhone'), o.executorPhone)}</div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
 
@@ -1664,6 +1662,7 @@
       finally { btn.disabled = false; btn.textContent = label; }
     });
     draw();
+    return { flush: async () => { if (saveTimer) await save(); } };
   }
 
   // ---------- Заявки и call-центр ----------
@@ -2004,10 +2003,11 @@
     const at = { new: 0, in_work: offerSent ? 3 : 1, agreed: 3, won: 5, lost: -1 }[lead.status] ?? 0;
     const stepClass = (s, i) => (s === 'offer' && !offerSent ? (i < at ? 'skipped' : 'optional') : i < at ? 'done' : i === at ? 'on' : '');
     const btn = (attrs, key, cls = '') => `<button type="button" ${attrs} class="${cls}">${t(key)}</button>`;
+    // Переход по этапам — кнопкой «Готово» внизу каждого шага; сверху только отказ и возврат в работу
     const actions = {
-      new: [btn('data-st="in_work"', 'act_take', 'primary'), btn('data-lost', 'act_lost', 'danger')],
-      in_work: [btn('data-st="agreed"', 'act_agreed', 'primary'), btn(`data-go="#/lead/${id}/offer"`, offerSent ? 'act_open_offer' : 'act_make_offer'), btn('data-lost', 'act_lost', 'danger')],
-      agreed: [btn('data-convert', 'act_convert', 'primary'), btn('data-st="in_work"', 'act_back'), btn('data-lost', 'act_lost', 'danger')],
+      new: [btn('data-lost', 'act_lost', 'danger')],
+      in_work: [btn('data-lost', 'act_lost', 'danger')],
+      agreed: [btn('data-st="in_work"', 'act_back'), btn('data-lost', 'act_lost', 'danger')],
       lost: [btn('data-st="in_work"', 'act_reopen')],
     }[lead.status];
     const dis = work ? '' : 'disabled';
@@ -2055,6 +2055,16 @@
         ${receiptsHtml(lead.receipts, work && lead.status === 'agreed')}
         </div>
       </div>` : '';
+    // Кнопка «Готово» внизу шага: заявка → калькуляция → КП → оплата → проект
+    const nextKey = !work ? null
+      : tab === 'main' ? (lead.status === 'new' ? 'nextTake' : 'nextToCalc')
+      : tab === 'calc' ? 'nextToOffer'
+      : tab === 'offer' ? (lead.status === 'agreed' ? 'nextToPayment' : 'nextAgreed')
+      : tab === 'payment' && lead.status === 'agreed' ? 'nextCreateProject' : null;
+    const nextHtml = nextKey ? `<div class="card step-next no-print">
+        <div class="muted small">${t(nextKey + 'Hint')}</div>
+        <button type="button" class="primary step-next-btn" id="step-next">✓ ${t('stepDone')}<span>→ ${t(nextKey)}</span></button>
+      </div>` : '';
     const main = shell('leads', `
       <div class="page-head">
         <div>
@@ -2069,14 +2079,14 @@
       <ol class="steps ${lead.status === 'lost' ? 'is-lost' : ''}">${steps.map((s, i) => `<li class="${stepClass(s, i)}">${t('step_' + s)}${s === 'offer' && !offerSent ? `<small>${t(i < at ? 'stepSkipped' : 'stepOptional')}</small>` : ''}</li>`).join('')}${lead.status === 'lost' ? `<li class="lost">${t('lead_lost')}</li>` : ''}</ol>
       ${lead.status === 'lost' ? `<div class="card banner banner-lost"><b>${t('lostReason')}: ${t('lost_' + lead.lost_reason)}</b><p>${esc(lead.lost_comment)}</p><div class="muted small">${when(lead.closed_at)}</div></div>` : ''}
       ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id && has('projects') ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}</div>` : ''}
-      ${can && actions ? `<div class="card lead-actions"><div class="muted">${t('hint_' + (lead.status === 'in_work' && offerSent ? 'offer_sent' : lead.status))}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
+      ${can && actions ? `<div class="card lead-actions"><div class="muted">${t(lead.status === 'lost' ? 'hint_lost' : 'hint_flow')}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
       <nav class="tabs" role="tablist">
         <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
         <a role="tab" href="#/lead/${id}/calc" class="${tab === 'calc' ? 'on' : ''}" aria-selected="${tab === 'calc'}">${t('tabCalc')} <span class="count" id="lead-total">${lead.total ? money(lead.total) : lead.items.length}</span></a>
         ${offerTab ? `<a role="tab" href="#/lead/${id}/offer" class="${tab === 'offer' ? 'on' : ''}" aria-selected="${tab === 'offer'}">${t('tabOffer')}${lead.offer ? ' <span class="count">✓</span>' : ''}</a>` : ''}
         ${payTab ? `<a role="tab" href="#/lead/${id}/payment" class="${tab === 'payment' ? 'on' : ''}" aria-selected="${tab === 'payment'}">${t('paymentTitle')}${payDone ? ' <span class="count">✓</span>' : lead.status === 'agreed' ? ' <span class="count warn">!</span>' : ''}</a>` : ''}
       </nav>
-      ${tab === 'calc' ? `<div id="lead-calc"></div>` : tab === 'offer' ? `<div id="lead-offer"></div>` : tab === 'payment' ? payHtml : `
+      ${tab === 'calc' ? `<div id="lead-calc"></div>${nextHtml}` : tab === 'offer' ? `<div id="lead-offer"></div>${nextHtml}` : tab === 'payment' ? payHtml + nextHtml : `
       <div class="lead-grid">
         <div class="card">
           <h2>${t('clientCard')}</h2>
@@ -2111,21 +2121,20 @@
         <form id="cm-form" class="cm-form" novalidate><input name="text" placeholder="${esc(t('commentPh'))}" autocomplete="off" aria-label="${esc(t('commentPh'))}"><button type="submit">${t('addComment')}</button></form>
         <ul class="timeline">${lead.events.map(eventHtml).join('')}</ul>
       </div>`}`);
+    // На вкладке «Заявка» кнопка «Готово» — сразу под данными клиента и работой менеджера
+    if (tab === 'main' && nextHtml) main.querySelector('.lead-grid')?.insertAdjacentHTML('afterend', nextHtml);
 
+    let offerCtl = null;
     if (tab === 'offer') {
       const doc = { id: lead.id, name: lead.service, number: leadNo(lead.id), client_name: lead.company || lead.client_name, items: lead.items, margin: lead.margin, vat_on: lead.vat_on, offer: lead.offer };
-      tabOffer(doc, main.querySelector('#lead-offer'), {
+      offerCtl = tabOffer(doc, main.querySelector('#lead-offer'), {
         saveOffer: (o) => api('PUT', `/api/leads/${id}/offer`, { offer: o }),
         uploadUrl: `/api/leads/${id}/photos`,
         photoUrl: (pid) => `/api/lead-photos/${pid}`,
         deletePhoto: (pid) => api('DELETE', `/api/lead-photos/${pid}`),
         reload: () => api('GET', `/api/leads/${id}`),
         markSent: () => api('POST', `/api/leads/${id}/offer-sent`),
-        sentHtml: ['in_work', 'agreed'].includes(lead.status)
-          ? (offerSent
-            ? `<span class="tag ok offer-sent-tag">✓ ${t('offerSentAt', { d: when(lead.offer_sent_at) })}</span>`
-            : `<button type="button" class="offer-sent-btn" id="of-sent">${t('offerMarkSent')}</button>`)
-          : '',
+        sentHtml: offerSent ? `<span class="tag ok offer-sent-tag">✓ ${t('offerSentAt', { d: when(lead.offer_sent_at) })}</span>` : '',
       });
       if (lead.status === 'in_work' && !offerSent) {
         main.querySelector('#lead-offer').insertAdjacentHTML('afterbegin', `<div class="card offer-steps-hint"><b>${t('offerFlowTitle')}</b><ol><li>${t('offerFlow1')}</li><li>${t('offerFlow2')}</li><li>${t('offerFlow3')}</li></ol></div>`);
@@ -2206,6 +2215,32 @@
       if (!r) return;
       r.company = r.company || '';
       try { await api('PUT', `/api/leads/${id}`, r); toast(t('saved')); route(); } catch (err) { fail(err); }
+    });
+    main.querySelector('#step-next')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try {
+        if (tab === 'main') {
+          if (!(await saveWork(true))) return;
+          if (lead.status === 'new') await api('POST', `/api/leads/${id}/status`, { status: 'in_work' });
+          refreshBadge();
+          location.hash = `#/lead/${id}/calc`;
+        } else if (tab === 'calc') {
+          if (lead.status === 'new') await api('POST', `/api/leads/${id}/status`, { status: 'in_work' });
+          location.hash = `#/lead/${id}/offer`;
+        } else if (tab === 'offer') {
+          // КП сохраняется; клиент согласен — заявка переходит к оплате
+          await offerCtl?.flush();
+          if (lead.status !== 'agreed') {
+            if (!offerSent) await api('POST', `/api/leads/${id}/offer-sent`).catch(() => {});
+            await api('POST', `/api/leads/${id}/status`, { status: 'agreed' });
+          }
+          location.hash = `#/lead/${id}/payment`;
+        } else if (tab === 'payment') {
+          await convertLead(lead);
+        }
+      } catch (err) { fail(err); }
+      finally { b.disabled = false; }
     });
     main.querySelector('#ld-del')?.addEventListener('click', async () => {
       if (!(await confirmBox(t('confirmDeleteLead', { n: leadNo(id) })))) return;

@@ -33,7 +33,8 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 
 ### Requests (leads)
 - A list with status tabs, a search, day/calendar filters, sorting by date, the "only mine" switch and the conversion rate.
-- A request card with:
+- A request card with a big **Done** button at the bottom of each step (request → calculation → offer → payment). Pressing it saves the step and moves the request to the next one; on the payment step it creates the project.
+- The request card has:
   - progress steps: *New → Manager called back → Offer sent (optional) → Client agreed, awaiting payment → Paid, project created*, or *Lost*;
   - client details with a one-tap **Call** button;
   - the manager's notes: order details, sizes and a call-back reminder (overdue reminders are highlighted);
@@ -50,11 +51,11 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 - Everything else is fixed: the number (= request number), city, date, client, title (КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ / TIJORAT TAKLIFI), prices (always taken from the calculation), terms (prepayment and "5–10 days after the layout is approved"), closing and signature.
 - Russian and Uzbek versions; texts can be translated automatically through Google Translate.
 - Export to **PDF**, fitted onto a single A4 page. There is no print button.
-- Payment block with bank details, Click/Payme QR codes and Uzum Bank.
+- Payment block with bank details and Click/Payme QR codes.
 
 ### Projects
 - A project is created **only from an approved request**: the client agreed, the payment method and percentage are set and the first receipt is uploaded. A commercial offer is not required. The project is created at once: its code is the request number (0001, or 0001-2 if taken) and its name is the service and the client.
-- The request's calculation, margin and VAT are copied into the project and **locked**, so the price cannot change after the client paid.
+- The request's calculation, margin, VAT and commercial offer are copied into the project and **locked**: the price and the offer cannot change in the project, and later edits of the offer in the request do not affect it.
 - Tabs: calculation (read-only), payment, client, project info (address, map link, current location, description, photos) and commercial offer. The offer tab is always present; if no offer was prepared for the request, it says so.
 - **Work stages:** Order accepted → Design → Print → Assembly → Installation → Done.
 - **Project design (optional):** layouts are uploaded as images, PDF or **CorelDRAW (.cdr)** files, up to 50 MB. CorelDRAW files download under their original name.

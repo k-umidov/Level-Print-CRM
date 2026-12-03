@@ -228,6 +228,9 @@ db.exec(`
   );
 `);
 if (!hasColumn('lead_items', 'margin')) db.exec('ALTER TABLE lead_items ADD COLUMN margin REAL');
+if (hasColumn('projects', 'lead_id')) {
+  db.exec("UPDATE projects SET offer = COALESCE((SELECT offer FROM leads WHERE leads.id = projects.lead_id), '') WHERE offer = '' AND lead_id IS NOT NULL");
+}
 if (!hasColumn('projects', 'lead_id')) db.exec('ALTER TABLE projects ADD COLUMN lead_id INTEGER REFERENCES leads(id) ON DELETE SET NULL');
 // Этап работы над проектом и дата завершения
 if (!hasColumn('projects', 'stage')) db.exec("ALTER TABLE projects ADD COLUMN stage TEXT NOT NULL DEFAULT 'accepted'");
@@ -555,7 +558,7 @@ route('GET', '/api/projects/:id', (req, p) => {
   project.receipts = project.lead_id ? receiptsOf(project.lead_id) : [];
   project.events = db.prepare(`SELECT e.*, u.name AS user_name FROM project_events e LEFT JOIN users u ON u.id = e.user_id
     WHERE e.project_id = ? ORDER BY e.id DESC`).all(p.id);
-  project.lead_offer = project.lead_id ? (db.prepare('SELECT offer FROM leads WHERE id = ?').get(project.lead_id)?.offer || '') : '';
+  project.lead_offer = project.offer || '';
   const payRow = project.lead_id ? db.prepare('SELECT pay_method, pay_percent FROM leads WHERE id = ?').get(project.lead_id) : null;
   project.pay_method = payRow?.pay_method || '';
   project.pay_percent = payRow?.pay_percent ?? null;
@@ -577,11 +580,7 @@ route('PUT', '/api/projects/:id', async (req, p) => {
   // Маржа и НДС проекта берутся из заявки и не меняются
   for (const k of ['client_name', 'client_phone', 'client_telegram', 'location']) if (has(k)) next[k] = str(b[k], 300);
   if (has('notes')) next.notes = str(b.notes, 5000);
-  if (has('offer')) {
-    const json = JSON.stringify(cleanOffer(b.offer));
-    if (json.length > 100000) throw new HttpError(413, 'too_large');
-    next.offer = json;
-  }
+  // КП проекта — копия КП заявки на момент создания проекта, в проекте не меняется
   for (const k of ['lat', 'lng']) if (has(k)) {
     if (b[k] === null || b[k] === '') next[k] = null;
     else { const v = Number(b[k]); if (!Number.isFinite(v) || Math.abs(v) > 180) throw new HttpError(400, 'bad_number'); next[k] = v; }
@@ -1041,6 +1040,8 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   db.prepare(`INSERT INTO project_items (project_id, material_id, price_id, source, name, unit, qty, price, margin)
     SELECT ?, material_id, price_id, source, name, unit, qty, price, margin FROM lead_items WHERE lead_id = ? ORDER BY id`).run(projectId, lead.id);
   db.prepare("UPDATE leads SET status = 'won', project_id = ?, manager_id = COALESCE(manager_id, ?), closed_at = datetime('now') WHERE id = ?").run(projectId, u.id, lead.id);
+  // КП копируется в проект: дальнейшие правки КП в заявке проект не затрагивают
+  db.prepare('UPDATE projects SET offer = ? WHERE id = ?').run(lead.offer || '', projectId);
   leadEvent(lead.id, u.id, 'won', number);
   projectEvent(projectId, u.id, 'created', String(lead.id));
   return { project_id: projectId, number };
