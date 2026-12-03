@@ -208,7 +208,7 @@ if (!hasColumn('leads', 'offer_sent_at')) db.exec("ALTER TABLE leads ADD COLUMN 
 if (!hasColumn('lead_receipts', 'kind')) db.exec("ALTER TABLE lead_receipts ADD COLUMN kind TEXT NOT NULL DEFAULT 'first'");
 if (!hasColumn('leads', 'pay_percent')) db.exec('ALTER TABLE leads ADD COLUMN pay_percent REAL');
 if (!hasColumn('leads', 'pay_method')) db.exec("ALTER TABLE leads ADD COLUMN pay_method TEXT NOT NULL DEFAULT ''");
-const PAY_METHODS = ['transfer', 'click', 'payme'];
+const PAY_METHODS = ['transfer', 'click', 'payme', 'uzum'];
 // Калькуляция внутри заявки: своя маржа, НДС и позиции. При создании проекта переносится в проект.
 // Тип клиента: company — компания (название обязательно), private — частное лицо. Пусто — старые заявки.
 if (!hasColumn('leads', 'client_type')) db.exec("ALTER TABLE leads ADD COLUMN client_type TEXT NOT NULL DEFAULT ''");
@@ -1026,11 +1026,13 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   if (!PAY_METHODS.includes(lead.pay_method)) throw new HttpError(409, 'pay_method_required');
   if (!(lead.pay_percent > 0)) throw new HttpError(409, 'pay_percent_required');
   if (!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(lead.id)) throw new HttpError(409, 'receipt_required');
-  // Код и название проекта вводит менеджер
-  const name = str(b.name), number = str(b.number, 30);
-  if (!name || !number) throw new HttpError(400, 'project_required');
-  if (db.prepare('SELECT 1 FROM projects WHERE number = ?').get(number)) throw new HttpError(409, 'number_taken');
+  // Проект создаётся автоматически: код = номер заявки (0001), название = услуга и клиент.
+  // Если такой код уже занят (например, старый проект), добавляется -2, -3…
   const client = lead.company && lead.client_name ? `${lead.company} (${lead.client_name})` : (lead.company || lead.client_name);
+  const base = String(lead.id).padStart(4, '0');
+  let number = base;
+  for (let i = 2; db.prepare('SELECT 1 FROM projects WHERE number = ?').get(number); i++) number = `${base}-${i}`;
+  const name = str(b.name) || [lead.service, lead.company || lead.client_name].filter(Boolean).join(' — ') || `Проект ${base}`;
   const notes = [lead.details, lead.sizes && `Размеры: ${lead.sizes}`].filter(Boolean).join('\n');
   const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, vat_on, client_name, client_phone, notes, lead_id)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(number, name, u.id, lead.margin ?? getSettings().margin, lead.vat_on, client, lead.phone, notes.slice(0, 5000), lead.id);

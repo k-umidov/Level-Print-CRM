@@ -39,20 +39,21 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
   - the manager's notes: order details, sizes and a call-back reminder (overdue reminders are highlighted);
   - a separate **Calculation** tab: materials from the database, items from the price list or manual lines, with a margin per project and per line and a VAT switch;
   - an optional **Commercial offer** tab (see below);
-  - a separate **Payment** tab (opens when the client agrees): method (bank transfer, Click, Payme), prepaid percentage (50%, 100% or custom) and the payment receipt (photo or PDF);
+  - a separate **Payment** tab (opens when the client agrees): method (bank transfer, Click, Payme, Uzum Bank), prepaid percentage (50%, 100% or custom) and the payment receipt (photo or PDF);
   - a history of every action and free comments.
 - Closing a request as **Lost** requires a reason (too expensive, chose a competitor, timing, no longer relevant, unreachable, other) and a comment.
 
 ### Commercial offer (KP)
 - **Optional.** A manager can prepare and send an offer, but a request can move to "Client agreed" and become a project without one.
 - Generated from the request's calculation and the company's details.
-- Editable texts, images with captions, terms, executor and signature.
+- The manager edits only **what is to be made** (the end of the sentence "Dear client, <company or name>! LevelPrint offers to make …"), the images and the **prepayment** (30%, 50% or 100%; the remainder line disappears at 100%).
+- Everything else is fixed: the number (= request number), city, date, client, title (КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ / TIJORAT TAKLIFI), prices (always taken from the calculation), terms (prepayment and "5–10 days after the layout is approved"), closing and signature.
 - Russian and Uzbek versions; texts can be translated automatically through Google Translate.
-- Export to **PDF** or print, fitted onto a single A4 page.
-- Payment block with bank details and Click/Payme QR codes.
+- Export to **PDF**, fitted onto a single A4 page. There is no print button.
+- Payment block with bank details, Click/Payme QR codes and Uzum Bank.
 
 ### Projects
-- A project is created **only from an approved request**: the client agreed, the payment method and percentage are set and the first receipt is uploaded. A commercial offer is not required. The manager enters a unique project code and name.
+- A project is created **only from an approved request**: the client agreed, the payment method and percentage are set and the first receipt is uploaded. A commercial offer is not required. The project is created at once: its code is the request number (0001, or 0001-2 if taken) and its name is the service and the client.
 - The request's calculation, margin and VAT are copied into the project and **locked**, so the price cannot change after the client paid.
 - Tabs: calculation (read-only), payment, client, project info (address, map link, current location, description, photos) and commercial offer. The offer tab is always present; if no offer was prepared for the request, it says so.
 - **Work stages:** Order accepted → Design → Print → Assembly → Installation → Done.

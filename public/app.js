@@ -529,39 +529,28 @@
     });
   }
 
-  // КП из заявки внутри проекта: только просмотр, PDF и печать
+  // КП из заявки внутри проекта: только просмотр и PDF
   function projectOfferView(project, body) {
     let saved = {};
     try { saved = JSON.parse(project.lead_offer) || {}; } catch {}
-    const o = { ...defaultOffer(project, saved.lang || 'ru'), ...saved };
+    const o = buildOffer(saved, { items: project.items, margin: project.margin, vat_on: project.vat_on,
+      regNo: saved.regNo || leadNo(project.lead_id), to: saved.to || project.client_name, name: project.name });
     offerPhotoUrl = (pid) => `/api/lead-photos/${photoNo(pid)}`;
     body.innerHTML = `
       <div class="offer-bar no-print">
         <span class="muted small">${t('projectOfferNote', { n: leadNo(project.lead_id) })}${has('leads') && canProcessLeads() ? ` · <a href="#/lead/${project.lead_id}/offer">${t('openInLead')}</a>` : ''}</span>
-        <div class="of-actions">
-          <button id="of-pdf">${t('ofSavePdf')}</button>
-          <button class="primary" id="of-print">${t('ofPrintBtn')}</button>
-        </div>
+        <div class="of-actions"><button class="primary" id="of-pdf">${t('ofSavePdf')}</button></div>
       </div>
       <div class="offer-wrap">${offerSheetHtml(o)}</div>`;
-    const busy = async (btn, fn) => {
-      const label = btn.textContent;
+    body.querySelector('#of-pdf').addEventListener('click', async (e) => {
+      const btn = e.currentTarget, label = btn.textContent;
       btn.disabled = true; btn.textContent = t('ofPdfMaking');
-      try { await fn(); } catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
+      try {
+        const slug = String(project.name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+        downloadBlob(await offerPdfBlob(o), `${o.lang === 'uz' ? 'TT' : 'КП'}-${project.number}${slug ? '-' + slug : ''}.pdf`);
+        toast(t('ofPdfSaved'));
+      } catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
       finally { btn.disabled = false; btn.textContent = label; }
-    };
-    body.querySelector('#of-pdf').addEventListener('click', (e) => busy(e.currentTarget, async () => {
-      const slug = String(project.name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-      downloadBlob(await offerPdfBlob(o), `${o.lang === 'uz' ? 'TT' : 'КП'}-${project.number}${slug ? '-' + slug : ''}.pdf`);
-      toast(t('ofPdfSaved'));
-    }));
-    body.querySelector('#of-print').addEventListener('click', async (e) => {
-      const sheet = body.querySelector('.offer-sheet');
-      await waitImages(sheet);
-      if (o.fitOne !== false) return busy(e.currentTarget, async () => printCanvasA4(await renderOfferCanvas(o, 3)));
-      document.body.classList.add('printing-offer');
-      window.print();
-      document.body.classList.remove('printing-offer');
     });
   }
 
@@ -738,7 +727,6 @@
         </div>
         <div class="actions">
           <button id="edit-project">${t('edit')}</button>
-          ${tab === 'calc' ? `<button id="print">${t('print')}</button>` : ''}
           ${isAdmin() ? `<button id="del-project" class="danger">${t('deleteProject')}</button>` : ''}
         </div>
       </div>
@@ -757,7 +745,6 @@
       try { await api('PUT', `/api/projects/${id}`, r); route(); } catch (err) { fail(err); }
     });
     main.querySelector('#del-project')?.addEventListener('click', () => deleteProject(project));
-    main.querySelector('#print')?.addEventListener('click', () => window.print());
     bindStageCard(main, project);
 
     const body = main.querySelector('#tab-body');
@@ -808,21 +795,17 @@
     body.innerHTML = `
       ${project.client_name || project.client_phone ? `<div class="print-only print-client">${t('client')}: ${esc([project.client_name, project.client_phone].filter(Boolean).join(', '))}</div>` : ''}
       ${ro && project.lead_id ? `<div class="calc-lock no-print">🔒 ${t('calcFromLead', { n: leadNo(project.lead_id) })}</div>` : ''}
-      <div class="card calc-settings no-print">
-        <div class="calc-setting">
-          <label for="c-margin">${t('marginLabel')}</label>
-          <div class="margin-box"><span>×</span><input id="c-margin" inputmode="decimal" value="${fmt(m)}" aria-describedby="margin-hint" ${ro ? 'disabled' : ''}></div>
-          <div class="muted small" id="margin-hint">${t('marginHintItems')}</div>
-          ${ro ? '' : `<button type="button" class="link small" id="reset-margins">${t('applyMarginAll')}</button>`}
+      <div class="card calc-card">
+        <!-- Сверху рамки: НДС и итог к оплате (обновляется при каждом изменении) -->
+        <div class="calc-head">
+          <div class="calc-vat">
+            <span class="label">${t('vatLabelShort', { v: fmt(vatRate) })}</span>
+            <button type="button" class="switch ${vatOn ? 'on' : ''}" id="c-vat" role="switch" aria-checked="${vatOn}" ${ro ? 'disabled' : ''}>
+              <span class="knob"></span><span class="switch-text">${t(vatOn ? 'vatOn' : 'vatOff')}</span>
+            </button>
+          </div>
+          <div class="calc-top-total"><span>${t('totalAll')}</span><b id="top-total">—</b></div>
         </div>
-        <div class="calc-setting">
-          <span class="label">${t('vatLabelShort', { v: fmt(vatRate) })}</span>
-          <button type="button" class="switch ${vatOn ? 'on' : ''}" id="c-vat" role="switch" aria-checked="${vatOn}" ${ro ? 'disabled' : ''}>
-            <span class="knob"></span><span class="switch-text">${t(vatOn ? 'vatOn' : 'vatOff')}</span>
-          </button>
-        </div>
-      </div>
-      <div class="card">
         <div class="table-wrap"><table class="table" id="items">
           <thead><tr>
             <th>#</th><th>${t('colPosition')}</th><th>${t('colUnit')}</th>
@@ -857,6 +840,8 @@
         <div><span>${t('totalNoVat')}</span><span>${money(noVat)}</span></div>` : ''}
         ${vatOn ? `<div><span>${t('totalVat', { v: fmt(vatRate) })}</span><span>${money(vat)}</span></div>` : `<div class="muted"><span>${t('vatNotApplied')}</span><span>—</span></div>`}
         <div class="grand"><span>${t(vatOn ? 'totalAll' : 'totalAllNoVat')}</span><span>${money(noVat + vat)}</span></div>`;
+      const top = body.querySelector('#top-total');
+      if (top) { top.textContent = money(noVat + vat); top.previousElementSibling.textContent = t(vatOn ? 'totalAll' : 'totalAllNoVat'); }
       cfg.onTotal?.(noVat + vat);
     };
     const sourceTag = (it) => (it.source === 'price' ? `<span class="tag red">${t('priceMark')}</span>` : it.source === 'manual' ? `<span class="tag">${t('manualMark')}</span>` : '');
@@ -887,7 +872,7 @@
         m = val; marginEl.value = fmt(m); drawItems(); toast(t('saved'));
       } catch (err) { fail(err); marginEl.value = fmt(m); }
     };
-    marginEl.addEventListener('change', saveMargin);
+    marginEl?.addEventListener('change', saveMargin);
     body.querySelector('#reset-margins')?.addEventListener('click', async () => {
       if (!project.items.some((i) => i.margin != null)) { toast(t('allMarginsSame')); return; }
       try {
@@ -897,7 +882,7 @@
         drawItems(); toast(t('saved'));
       } catch (err) { fail(err); }
     });
-    marginEl.addEventListener('keydown', (e) => { if (e.key === 'Enter') marginEl.blur(); });
+    marginEl?.addEventListener('keydown', (e) => { if (e.key === 'Enter') marginEl.blur(); });
     const vatBtn = body.querySelector('#c-vat');
     vatBtn.addEventListener('click', async () => {
       const next = !vatOn;
@@ -1203,64 +1188,86 @@
     return { ...c, name: pick('name'), address: pick('address'), bank: pick('bank'), city: pick('city'), directorTitle: pick('directorTitle') };
   };
 
-  // Тексты по умолчанию на каждом языке: при смене языка неизменённые тексты переводятся
-  function offerTexts(project, lang) {
-    const c = companyFor(lang), brand = c.brand || 'LevelPrint';
-    return lang === 'uz' ? {
-      city: c.city || 'Toshkent sh.',
-      title: 'TIJORIY TAKLIF',
-      intro: `Hurmatli janoblar! ${brand} kompaniyasi sizga quyidagini tayyorlashni taklif etadi: ${project.name}.`,
-      bullets: 'Maketni ishlab chiqish va tayyorlashdan oldin kelishib olish',
-      conditions: 'Toʻlov: 70% oldindan toʻlov, qolgan 30% ish topshirilgandan soʻng\nTayyorlash muddati: maket tasdiqlangandan keyin 5–10 kun\nTaklif berilgan kundan boshlab 15 kun amal qiladi',
-      payText: 'Toʻlovni hisob raqamiga oʻtkazish yoki Click va Payme orqali QR-kod bilan amalga oshirish mumkin.',
-      closing: 'Hurmat bilan,',
-      signerTitle: c.directorTitle || 'Direktor',
-      captions: ['Oʻlchamlari koʻrsatilgan maket', 'Vizualizatsiya'],
-    } : {
-      city: c.city || 'г. Ташкент',
+  // ---------- Коммерческое предложение: что фиксировано, что выбирает менеджер ----------
+  // Менеджер меняет только «что изготовить», изображения и размер предоплаты (30/50/100%).
+  // Номер (= номер заявки), город, дата, клиент, заголовок, стоимость (из калькуляции), условия и подпись — не меняются.
+  const OFFER_FIXED = {
+    ru: {
       title: 'КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ',
-      intro: `Уважаемые господа! Компания ${brand} предлагает изготовить ${project.name}.`,
+      greet: (to) => `Уважаемый клиент${to ? `, ${to}` : ''}!`,
+      lead: (brand) => `Компания ${brand} предлагает изготовить`,
       bullets: 'Разработка и согласование макета перед изготовлением',
-      conditions: 'Оплата: предоплата 70%, остаток 30% после сдачи работ\nСрок изготовления: 5–10 дней после утверждения макета\nПредложение действительно 15 дней с даты выдачи',
-      payText: 'Оплатить можно перечислением на расчётный счёт или по QR-коду через Click и Payme.',
+      pay: (p) => (p >= 100 ? 'Оплата: предоплата 100%' : `Оплата: предоплата ${p}%, остаток ${100 - p}% после сдачи работ`),
+      term: 'Срок изготовления: 5–10 дней после утверждения макета',
+      payText: 'Оплатить можно перечислением на расчётный счёт, по QR-коду через Click и Payme или через Uzum Bank.',
       closing: 'С уважением,',
-      signerTitle: c.directorTitle || 'Директор',
+      city: 'г. Ташкент',
+      director: 'Директор',
       captions: ['Макет с размерами', 'Визуализация'],
-    };
-  }
-  const TEXT_KEYS = ['city', 'title', 'intro', 'bullets', 'conditions', 'closing'];
-  // Неизменяемая часть КП: текст об оплате, должность и Ф.И.О. директора (меняются только в реквизитах компании)
+    },
+    uz: {
+      title: 'TIJORAT TAKLIFI',
+      greet: (to) => `Hurmatli mijoz${to ? `, ${to}` : ''}!`,
+      lead: (brand) => `${brand} kompaniyasi quyidagini tayyorlashni taklif etadi:`,
+      bullets: 'Maketni ishlab chiqish va tayyorlashdan oldin kelishib olish',
+      pay: (p) => (p >= 100 ? 'Toʻlov: 100% oldindan toʻlov' : `Toʻlov: ${p}% oldindan toʻlov, qolgan ${100 - p}% ish topshirilgandan soʻng`),
+      term: 'Tayyorlash muddati: maket tasdiqlangandan keyin 5–10 kun',
+      payText: 'Toʻlovni hisob raqamiga oʻtkazish, Click va Payme orqali QR-kod bilan yoki Uzum Bank orqali amalga oshirish mumkin.',
+      closing: 'Hurmat bilan,',
+      city: 'Toshkent sh.',
+      director: 'Direktor',
+      captions: ['Oʻlchamlari koʻrsatilgan maket', 'Vizualizatsiya'],
+    },
+  };
+  const PREPAY = [30, 50, 100];
+  const offerLang = (o) => (o && o.lang === 'uz' ? 'uz' : 'ru');
+  // Неизменяемая часть подписи и оплаты (директор берётся из реквизитов компании)
   const fixedOffer = (lang) => {
-    const L = lang === 'uz' ? 'uz' : 'ru', d = offerTexts({ name: '' }, L);
-    return { payText: d.payText, signerTitle: d.signerTitle, signerName: state.company.director || '' };
+    const L = lang === 'uz' ? 'uz' : 'ru', F = OFFER_FIXED[L], c = companyFor(L);
+    return { payText: F.payText, signerTitle: c.directorTitle || F.director, signerName: state.company.director || '' };
   };
 
   // Строки стоимости из калькуляции: цена для клиента (с маржой строки; прайс — как есть)
   function offerRowsFromCalc(project) {
     const pm = Number(project.margin) || state.settings.margin;
-    return project.items.map((it) => {
+    return (project.items || []).map((it) => {
       const k = it.source === 'price' ? 1 : (it.margin != null ? Number(it.margin) : pm);
       return { name: it.name, unit: it.unit, qty: it.qty, sum: Math.round(it.qty * it.price * k * 100) / 100 };
     });
   }
-  function defaultOffer(project, lang = 'ru') {
-    const tx = offerTexts(project, lang);
-    const { captions, ...texts } = tx;
+  // Собирает КП для показа: выбор менеджера (saved) + неизменяемые части.
+  // ctx — данные заявки или проекта: items, margin, vat_on, regNo, to (клиент), name (услуга).
+  function buildOffer(saved, ctx) {
+    const s = saved && typeof saved === 'object' ? saved : {};
+    const L = offerLang(s), F = OFFER_FIXED[L], c = companyFor(L), brand = c.brand || 'LevelPrint';
+    const prepay = PREPAY.includes(Number(s.prepay)) ? Number(s.prepay) : 50;
+    const to = String(ctx.to || s.to || '').trim();
+    const what = String(s.what != null ? s.what : (ctx.name || '')).trim();
+    const tr = (s.rowTr && s.rowTr[L]) || {};
+    const rows = offerRowsFromCalc(ctx).map((r) => ({ ...r, name: L === 'ru' ? r.name : (tr[r.name] || r.name) }));
+    const intro = [F.greet(to), F.lead(brand), what].filter(Boolean).join(' ');
     return {
-      lang,
-      to: project.client_name || '',
-      date: todayRu(),
-      ...texts,
-      images: captions.map((caption) => ({ photo_id: null, caption })),
-      rows: offerRowsFromCalc(project),
-      vat: project.vat_on !== 0,
-      showPay: true,
+      lang: L, what, prepay, to,
+      regNo: String(ctx.regNo || s.regNo || ''),
+      date: s.date || todayRu(),
+      city: c.city || F.city,
+      title: F.title,
+      intro: what && !/[.!?]$/.test(intro) ? intro + '.' : intro,
+      bullets: F.bullets,
+      conditions: [F.pay(prepay), F.term].join('\n'),
+      closing: F.closing,
+      images: Array.isArray(s.images) ? s.images : F.captions.map((caption) => ({ photo_id: null, caption })),
+      rows, vat: ctx.vat_on !== 0,
       signerName: state.company.director || '',
-      regNo: '',
       executor: state.company.executor || '',
       executorPhone: state.company.executorPhone || '',
+      fitOne: s.fitOne !== false,
+      rowTr: s.rowTr || {}, byLang: s.byLang || {},
     };
   }
+  // Сохраняется только выбор менеджера; номер, клиент и дата фиксируются при первом сохранении
+  const offerToSave = (o) => ({ lang: o.lang, what: o.what, prepay: o.prepay, images: o.images, fitOne: o.fitOne,
+    regNo: o.regNo, to: o.to, date: o.date, rowTr: o.rowTr || {}, byLang: o.byLang || {} });
   const rowPrice = (r) => (Number(r.qty) ? Math.round((Number(r.sum) || 0) / Number(r.qty) * 100) / 100 : 0);
   const offerTotals = (o) => {
     const sum = (o.rows || []).reduce((s, r) => s + (Number(r.sum) || 0), 0);
@@ -1340,6 +1347,7 @@
                 <figure><img src="/payments/qr-click.png" alt="Click QR"><figcaption><img class="pay-logo" src="/payments/logo-click.png" alt="Click"></figcaption></figure>
                 <figure><img src="/payments/qr-payme.png" alt="Payme QR"><figcaption><img class="pay-logo" src="/payments/logo-payme.png" alt="Payme"></figcaption></figure>
               </div>
+              <div class="of-uzum"><img class="pay-logo" src="/payments/logo-uzum.png" alt="Uzum Bank"></div>
             </div>
           </div>
         </section>
@@ -1383,7 +1391,6 @@
     sheet.style.height = `${296.5 * k}mm`;
     sheet.style.overflow = 'hidden';
   }
-  const resetLayout = (sheet) => { for (const p of ['width', 'minHeight', 'height', 'overflow', 'zoom']) sheet.style[p] = ''; };
 
   // Рисует КП в картинку. При «на один лист» — ровно в пропорциях A4 на всю страницу.
   async function renderOfferCanvas(o, scale = 2) {
@@ -1403,20 +1410,6 @@
         width: sheet.offsetWidth, height: sheet.offsetHeight, windowWidth: sheet.offsetWidth + 40, scrollX: 0, scrollY: 0,
       });
     } finally { holder.remove(); }
-  }
-  // Печать готовой страницы: картинка ровно 210 мм по ширине, без полей
-  async function printCanvasA4(canvas) {
-    const wrap = document.createElement('div');
-    wrap.id = 'print-page';
-    const img = new Image();
-    img.src = canvas.toDataURL('image/jpeg', 0.95);
-    await img.decode().catch(() => {});
-    wrap.appendChild(img);
-    document.body.appendChild(wrap);
-    document.body.classList.add('printing-page');
-    window.print();
-    document.body.classList.remove('printing-page');
-    wrap.remove();
   }
 
   async function offerPdfBlob(o) {
@@ -1454,11 +1447,13 @@
   // cfg: куда сохранять КП и изображения (КП готовится в заявке)
   function tabOffer(project, body, cfg) {
     offerPhotoUrl = (id) => cfg.photoUrl(photoNo(id));
-    let o;
-    try {
-      const saved = project.offer ? JSON.parse(project.offer) : null;
-      o = saved ? { ...defaultOffer(project, saved.lang || 'ru'), ...saved } : defaultOffer(project, state.lang === 'uz' ? 'uz' : 'ru');
-    } catch { o = defaultOffer(project); }
+    let saved = {};
+    try { saved = project.offer ? JSON.parse(project.offer) || {} : {}; } catch {}
+    if (!saved.lang) saved.lang = state.lang === 'uz' ? 'uz' : 'ru';
+    // Данные заявки: номер, клиент, услуга и калькуляция (стоимость в КП — всегда из неё)
+    const ctx = () => ({ items: project.items, margin: project.margin, vat_on: project.vat_on, regNo: project.number, to: project.client_name, name: project.name });
+    let o = buildOffer(saved, ctx());
+    const rebuild = () => { o = buildOffer(offerToSave(o), ctx()); };
     let view = 'edit', saveTimer = null;
     body.innerHTML = `
       <div class="offer-bar no-print">
@@ -1475,131 +1470,142 @@
         ${cfg.sentHtml ? cfg.sentHtml : ''}
         <div class="of-actions">
           <label class="check" title="${esc(t('ofFitHint'))}"><input type="checkbox" id="of-fit"> ${t('ofFitOne')}</label>
-          <button id="of-pdf">${t('ofSavePdf')}</button>
-          <button class="primary" id="of-print">${t('ofPrintBtn')}</button>
+          <button class="primary" id="of-pdf">${t('ofSavePdf')}</button>
         </div>
       </div>
       <div id="of-body"></div>`;
     const status = body.querySelector('#of-status'), area = body.querySelector('#of-body');
-    // Отметить КП отправленным: сначала сохраняем текущий вариант
     body.querySelector('#of-sent')?.addEventListener('click', async (e) => {
       e.currentTarget.disabled = true;
       try { await save(); await cfg.markSent(); toast(t('offerSentSaved')); route(); }
       catch (err) { e.currentTarget.disabled = false; fail(err); }
     });
-
     const save = async () => {
       clearTimeout(saveTimer); saveTimer = null;
       status.textContent = t('saving');
-      try { await cfg.saveOffer(o); project.offer = JSON.stringify(o); status.textContent = t('savedAt', { time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) }); }
-      catch (err) { status.textContent = ''; fail(err); }
+      try {
+        const data = offerToSave(o);
+        await cfg.saveOffer(data);
+        project.offer = JSON.stringify(data);
+        status.textContent = t('savedAt', { time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) });
+      } catch (err) { status.textContent = ''; fail(err); }
     };
     const saveSoon = () => { status.textContent = t('unsaved'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); };
+    // Номер, клиент и дата фиксируются при первом открытии КП
+    if (!project.offer || !saved.date || !saved.regNo) saveSoon();
 
-    // Смена языка документа.
-    // Стандартные тексты заменяются готовым переводом, свои тексты (вступление, пункты, позиции…) переводятся через Google.
-    // Для каждого языка хранится своя версия: если текст не меняли, при возврате на прежний язык вернётся исходный вариант.
-    const readTexts = () => {
-      const m = {};
-      for (const k of TEXT_KEYS) m[k] = o[k] || '';
-      (o.images || []).forEach((im, i) => { m['cap' + i] = im.caption || ''; });
-      (o.rows || []).forEach((r, i) => { m['row' + i] = r.name || ''; });
-      return m;
-    };
-    const writeTexts = (m) => {
-      for (const k of TEXT_KEYS) o[k] = m[k];
-      (o.images || []).forEach((im, i) => { im.caption = m['cap' + i]; });
-      (o.rows || []).forEach((r, i) => { r.name = m['row' + i]; });
-    };
-    const defaultsMap = (lang) => {
-      const d = offerTexts(project, lang), m = {};
-      for (const k of TEXT_KEYS) m[k] = d[k];
-      d.captions.forEach((c, i) => { m['cap' + i] = c; });
-      return m;
-    };
+    // Смена языка документа: «что изготовить», подписи к изображениям и названия позиций переводятся через Google.
+    // Для каждого языка запоминается своя версия — если текст не меняли, при возврате вернётся прежний вариант.
     let switching = false;
     const setDocLang = async (lang) => {
-      const fromLang = o.lang || 'ru';
-      if (fromLang === lang || switching) return;
+      const from = o.lang;
+      if (from === lang || switching) return;
       switching = true;
       if (saveTimer) await save();
-      const cur = readTexts(), defFrom = defaultsMap(fromLang), defTo = defaultsMap(lang);
-      const alt = (o.alt && o.alt[lang]) || { values: {}, src: {} };
-      const next = {}, toTranslate = [];
-      for (const [k, v] of Object.entries(cur)) {
-        if (!v.trim()) next[k] = v;
-        else if (alt.src[k] === v && alt.values[k] != null) next[k] = alt.values[k]; // перевод уже есть и текст не меняли
-        else if (defFrom[k] === v) next[k] = defTo[k];                             // стандартный текст
-        else toTranslate.push(k);
+      const cur = { what: o.what, caps: o.images.map((im) => im.caption || '') };
+      const cached = (o.byLang || {})[lang];
+      let next = null;
+      if (cached && cached.from === from && JSON.stringify(cached.src) === JSON.stringify(cur)) next = { what: cached.what, caps: cached.caps };
+      const defFrom = OFFER_FIXED[from].captions, defTo = OFFER_FIXED[lang].captions;
+      const need = [];
+      if (!next) {
+        next = { what: cur.what, caps: cur.caps.map((c) => { const i = defFrom.indexOf(c); return i >= 0 ? defTo[i] : c; }) };
+        if (cur.what) need.push(['what', cur.what]);
+        cur.caps.forEach((c, i) => { if (c && defFrom.indexOf(c) < 0) need.push(['cap' + i, c]); });
       }
-      if (toTranslate.length) {
+      // Названия позиций из калькуляции — перевод хранится отдельно (сама калькуляция не меняется)
+      const rowTr = { ...(o.rowTr || {}) };
+      if (lang === 'uz') {
+        const map = { ...(rowTr.uz || {}) };
+        offerRowsFromCalc(ctx()).forEach((r) => { if (r.name && !map[r.name]) need.push(['row:' + r.name, r.name]); });
+        rowTr.uz = map;
+      }
+      if (need.length) {
         status.textContent = t('ofTranslating');
         try {
-          const { texts } = await api('POST', '/api/translate', { from: fromLang, to: lang, texts: toTranslate.map((k) => cur[k]) });
-          toTranslate.forEach((k, i) => { next[k] = texts[i]; });
-        } catch (err) {
-          switching = false; status.textContent = '';
-          toast(t('ofTranslateFailed'), true);
-          return;
-        }
+          const ru2 = need.map(([, v]) => v);
+          const { texts } = await api('POST', '/api/translate', { from: lang === 'uz' ? 'ru' : 'uz', to: lang, texts: ru2 });
+          need.forEach(([k], i) => {
+            if (k === 'what') next.what = texts[i];
+            else if (k.startsWith('cap')) next.caps[Number(k.slice(3))] = texts[i];
+            else rowTr.uz[k.slice(4)] = texts[i];
+          });
+        } catch (err) { switching = false; status.textContent = ''; toast(t('ofTranslateFailed'), true); return; }
       }
-      // Запоминаем исходный вариант, чтобы вернуться к нему без повторного перевода
-      o.alt = { ...(o.alt || {}), [fromLang]: { values: cur, src: next } };
-      writeTexts(next);
+      o.byLang = { ...(o.byLang || {}), [lang]: { ...next, from, src: cur }, [from]: { ...cur, from: lang, src: next } };
+      o.rowTr = rowTr;
+      o.what = next.what;
+      o.images.forEach((im, i) => { im.caption = next.caps[i] ?? im.caption; });
       o.lang = lang;
+      rebuild();
       switching = false;
       draw(); save();
-      if (toTranslate.length) toast(t('ofTranslated', { n: toTranslate.length }));
+      if (need.length) toast(t('ofTranslated', { n: need.length }));
     };
     body.querySelectorAll('[data-lang-doc]').forEach((b) => b.addEventListener('click', () => setDocLang(b.dataset.langDoc)));
 
     const section = (title, inner, hint = '') => `<section class="card of-sec"><h2>${title}</h2>${hint ? `<p class="muted small" style="margin:-8px 0 12px">${hint}</p>` : ''}${inner}</section>`;
-    const field = (key, label) => `<div><label for="of-${key}">${label}</label><input id="of-${key}" data-k="${key}" value="${esc(o[key])}"></div>`;
-    const area_ = (key, label, rows = 3, hint = '') => `<div class="wide"><label for="of-${key}">${label}</label><textarea id="of-${key}" data-k="${key}" rows="${rows}">${esc(o[key])}</textarea>${hint ? `<div class="muted small">${hint}</div>` : ''}</div>`;
+    const stat = (label, value, wide = false) => `<div class="${wide ? 'wide' : ''}"><span class="label">${label}</span><div class="static fixed">${esc(value) || '—'}</div></div>`;
 
     const drawEditor = () => {
-      const L = o.lang === 'uz' ? 'uz' : 'ru', c = companyFor(L), d = (k) => docT(L, k);
+      const L = o.lang, F = OFFER_FIXED[L], c = companyFor(L), d = (k, v) => docT(L, k, v), brand = c.brand || 'LevelPrint';
+      const tt = offerTotals(o);
       area.innerHTML = `
         ${section(t('ofSecHeader'), `
           <div class="of-req-preview">
             <img src="/offer-logo.png" alt="LevelPrint by Sports Unlimited"><div>
             <b>${esc(c.name)}</b><br>${esc(c.address)}<br>${d('account')}: ${esc(c.account)} · ${esc(c.bank)} · ${d('mfo')}: ${esc(c.mfo)}<br>${d('inn')}: ${esc(c.inn)} · ${d('oked')}: ${esc(c.oked)}</div>
           </div>`, isAdmin() ? t('ofHeaderHintAdmin') : t('ofHeaderHint'))}
-        ${section(t('ofSecTo'), `<div class="form-grid">${field('regNo', t('ofRegNo'))}${field('city', t('ofCity'))}${field('date', t('ofDate'))}${field('to', t('ofTo'))}</div>`)}
-        ${section(t('ofSecText'), `<div class="form-grid">${field('title', t('ofTitle'))}${area_('intro', t('ofIntro'), 3)}${area_('bullets', t('ofBullets'), 4, t('ofOnePerLine'))}</div>`)}
+        ${section(t('ofSecTo'), `<div class="form-grid">${stat(t('ofRegNo'), '№ ' + o.regNo)}${stat(t('ofCity'), o.city)}${stat(t('ofDate'), o.date)}${stat(t('ofTo'), o.to)}</div>`, t('ofLockedHint'))}
+        ${section(t('ofSecText'), `<div class="form-grid">
+          ${stat(t('ofTitle'), F.title, true)}
+          <div class="wide"><label for="of-what">${t('ofWhat')}</label>
+            <div class="of-what-pre">${esc(F.greet(o.to))} ${esc(F.lead(brand))} …</div>
+            <textarea id="of-what" rows="2" maxlength="500" placeholder="${esc(t('ofWhatPh'))}">${esc(o.what)}</textarea></div>
+          ${stat(t('ofBullets'), F.bullets, true)}</div>`)}
         ${section(t('ofSecImages'), `<div class="of-slots" id="of-slots"></div><button type="button" id="of-add-img" style="margin-top:10px">${t('ofAddImage')}</button>`, t('ofImagesHint'))}
         ${section(t('ofSecPrice'), `
-          <div class="table-wrap"><table class="table of-rows">
-            <thead><tr><th style="width:36px">№</th><th>${t('materialName')}</th><th style="width:100px">${t('unit')}</th><th style="width:90px" class="num">${t('colQty')}</th><th style="width:140px" class="num">${t('ofUnitPrice')}</th><th style="width:150px" class="num">${t('ofSum')}</th><th style="width:40px"></th></tr></thead>
-            <tbody id="of-rows"></tbody>
+          <div class="table-wrap"><table class="table of-rows m-cards">
+            <thead><tr><th style="width:36px">№</th><th>${t('materialName')}</th><th>${t('unit')}</th><th class="num">${t('colQty')}</th><th class="num">${t('ofUnitPrice')}</th><th class="num">${t('ofSum')}</th></tr></thead>
+            <tbody>${o.rows.length ? o.rows.map((r, i) => `<tr>
+              <td class="m-no muted">${i + 1}</td><td class="m-title">${esc(r.name)}</td>
+              <td data-label="${esc(t('unit'))}">${esc(docUnit(L, r.unit))}</td>
+              <td class="num" data-label="${esc(t('colQty'))}">${fmt(r.qty)}</td>
+              <td class="num" data-label="${esc(t('ofUnitPrice'))}">${fmt(rowPrice(r))}</td>
+              <td class="num" data-label="${esc(t('ofSum'))}"><b>${fmt(r.sum)}</b></td></tr>`).join('') : `<tr><td colspan="6" class="empty">${t('ofNoRows')}</td></tr>`}</tbody>
           </table></div>
-          <div class="form-actions">
-            <button type="button" id="of-add-row">${t('ofAddRow')}</button>
-            <button type="button" id="of-from-calc">${t('ofFromCalc')}</button>
-            <label class="check"><input type="checkbox" id="of-vat" ${o.vat ? 'checked' : ''}> ${t('vatLabelShort', { v: fmt(state.settings.vat) })}</label>
-          </div>
-          <div class="totals" id="of-totals" style="margin-top:12px"></div>`)}
-        ${section(t('ofSecTerms'), `<div class="form-grid">${area_('conditions', t('ofConditions'), 4, t('ofOnePerLine'))}</div>`)}
+          <div class="totals" style="margin-top:12px">
+            <div><span>${t('ofItogo')}</span><span>${money(tt.sum)}</span></div>
+            ${o.vat ? `<div><span>${t('totalVat', { v: fmt(state.settings.vat) })}</span><span>${money(tt.vat)}</span></div>` : `<div class="muted"><span>${t('vatNotApplied')}</span><span>—</span></div>`}
+            <div class="grand"><span>${t(o.vat ? 'totalAll' : 'totalAllNoVat')}</span><span>${money(tt.total)}</span></div>
+          </div>`, t('ofPriceLocked'))}
+        ${section(t('ofSecTerms'), `
+          <span class="label">${t('ofPrepay')}</span>
+          <div class="segment prepay" role="radiogroup" aria-label="${esc(t('ofPrepay'))}">${PREPAY.map((p) => `<button type="button" data-prepay="${p}" class="${o.prepay === p ? 'on' : ''}" role="radio" aria-checked="${o.prepay === p}">${p}%</button>`).join('')}</div>
+          <ul class="of-terms-preview">${lines(o.conditions).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`, t('ofTermsHint'))}
         ${section(t('ofSecPay'), `
-          <div class="form-grid"><div class="wide"><span class="label">${t('ofPayText')}</span><div class="static fixed">${esc(fixedOffer(L).payText)}</div></div></div>
+          <div class="form-grid">${stat(t('ofPayText'), fixedOffer(L).payText, true)}</div>
           <div class="of-pay of-pay-edit">
             <figure><img src="/payments/qr-click.png" alt="Click QR"><figcaption><img class="pay-logo" src="/payments/logo-click.png" alt="Click"></figcaption></figure>
             <figure><img src="/payments/qr-payme.png" alt="Payme QR"><figcaption><img class="pay-logo" src="/payments/logo-payme.png" alt="Payme"></figcaption></figure>
-          </div>`, t('ofPayHint'))}
-        ${section(t('ofSecSign'), `<div class="form-grid">${field('closing', t('ofClosing'))}
-          <div><span class="label">${t('ofSignerTitle')}</span><div class="static fixed">${esc(fixedOffer(L).signerTitle)}</div></div>
-          <div><span class="label">${t('ofSignerName')}</span><div class="static fixed">${esc(fixedOffer(L).signerName) || '—'}</div></div>
-          ${field('executor', t('ofExecutor'))}${field('executorPhone', t('ofExecutorPhone'))}</div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
+          </div>
+          <div class="of-uzum"><img class="pay-logo" src="/payments/logo-uzum.png" alt="Uzum Bank"></div>`)}
+        ${section(t('ofSecSign'), `<div class="form-grid">${stat(t('ofClosing'), F.closing)}${stat(t('ofSignerTitle'), fixedOffer(L).signerTitle)}${stat(t('ofSignerName'), fixedOffer(L).signerName)}
+          ${stat(t('ofExecutor'), o.executor)}${stat(t('ofExecutorPhone'), o.executorPhone)}</div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
 
-      // Текстовые поля
-      area.querySelectorAll('[data-k]').forEach((el) => el.addEventListener('input', () => { o[el.dataset.k] = el.value; saveSoon(); }));
+      area.querySelector('#of-what').addEventListener('input', (e) => { o.what = e.target.value; saveSoon(); });
+      area.querySelectorAll('[data-prepay]').forEach((b) => b.addEventListener('click', () => {
+        o.prepay = Number(b.dataset.prepay); rebuild(); saveSoon();
+        area.querySelectorAll('[data-prepay]').forEach((x) => { const on = Number(x.dataset.prepay) === o.prepay; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
+        area.querySelector('.of-terms-preview').innerHTML = lines(o.conditions).map((l) => `<li>${esc(l)}</li>`).join('');
+      }));
 
       // Изображения
       const drawSlots = () => {
         area.querySelector('#of-slots').innerHTML = o.images.map((im, i) => `
           <div class="of-slot" data-i="${i}">
             <div class="of-slot-img">${im.photo_id ? `<img src="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" alt="">` : `<span class="muted">${t('offerImageSpace')}</span>`}</div>
-            <input data-cap value="${esc(im.caption)}" placeholder="${esc(t('ofCaption'))}" aria-label="${esc(t('ofCaption'))}">
+            <input data-cap value="${esc(im.caption)}" placeholder="${esc(t('ofCaption'))}" aria-label="${esc(t('ofCaption'))}" maxlength="300">
             <div class="of-slot-actions">
               <label class="upload-btn small"><input type="file" accept="image/*" hidden data-up>${t(im.photo_id ? 'ofReplace' : 'ofUpload')}</label>
               ${im.photo_id ? `<button type="button" data-clear>${t('ofRemovePhoto')}</button>` : ''}
@@ -1633,112 +1639,30 @@
         } catch (err) { status.textContent = ''; toast(errText(err), true); }
       });
       area.querySelector('#of-add-img').addEventListener('click', () => { o.images.push({ photo_id: null, caption: '' }); drawSlots(); saveSoon(); });
-
-      // Стоимость
-      const rowsEl = area.querySelector('#of-rows');
-      const drawTotals = () => {
-        const tt = offerTotals(o);
-        area.querySelector('#of-totals').innerHTML = `
-          <div><span>${t('ofItogo')}</span><span>${money(tt.sum)}</span></div>
-          ${o.vat ? `<div><span>${t('totalVat', { v: fmt(state.settings.vat) })}</span><span>${money(tt.vat)}</span></div>` : ''}
-          <div class="grand"><span>${t(o.vat ? 'totalAll' : 'totalAllNoVat')}</span><span>${money(tt.total)}</span></div>`;
-      };
-      const drawRows = () => {
-        rowsEl.innerHTML = o.rows.length ? o.rows.map((r, i) => `
-          <tr data-i="${i}">
-            <td class="muted">${i + 1}</td>
-            <td><input data-f="name" value="${esc(r.name)}" aria-label="${esc(t('materialName'))}"></td>
-            <td><input data-f="unit" value="${esc(r.unit)}" list="punit-list" aria-label="${esc(t('unit'))}"></td>
-            <td><input data-f="qty" class="num" inputmode="decimal" value="${fmt(r.qty)}" aria-label="${esc(t('colQty'))}"></td>
-            <td><input data-f="price" class="num" inputmode="decimal" value="${fmt(rowPrice(r))}" aria-label="${esc(t('ofUnitPrice'))}"></td>
-            <td><input data-f="sum" class="num" inputmode="decimal" value="${fmt(r.sum)}" aria-label="${esc(t('ofSum'))}"></td>
-            <td><button type="button" class="icon" data-del title="${t('delete')}" aria-label="${t('delete')}">✕</button></td>
-          </tr>`).join('') : `<tr><td colspan="7" class="empty">${t('ofNoRows')}</td></tr>`;
-        drawTotals();
-      };
-      drawRows();
-      rowsEl.addEventListener('change', (e) => {
-        const tr = e.target.closest('tr[data-i]'); if (!tr) return;
-        const r = o.rows[Number(tr.dataset.i)], f = e.target.dataset.f;
-        if (f === 'qty' || f === 'sum' || f === 'price') {
-          const val = parseNum(e.target.value);
-          if (!Number.isFinite(val) || val < 0) { toast(t('err_bad_number'), true); drawRows(); return; }
-          if (f === 'price') r.sum = Math.round(val * (Number(r.qty) || 0) * 100) / 100;
-          else if (f === 'qty') { const pr = rowPrice(r); r.qty = val; r.sum = Math.round(pr * val * 100) / 100; }
-          else r.sum = val;
-          // обновляем цену и сумму в строке
-          tr.querySelector('[data-f="qty"]').value = fmt(r.qty);
-          tr.querySelector('[data-f="price"]').value = fmt(rowPrice(r));
-          tr.querySelector('[data-f="sum"]').value = fmt(r.sum);
-        } else r[f] = e.target.value;
-        drawTotals(); saveSoon();
-      });
-      rowsEl.addEventListener('click', (e) => {
-        if (!e.target.closest('[data-del]')) return;
-        o.rows.splice(Number(e.target.closest('tr').dataset.i), 1); drawRows(); saveSoon();
-      });
-      area.querySelector('#of-add-row').addEventListener('click', () => { o.rows.push({ name: '', unit: 'шт', qty: 1, sum: 0 }); drawRows(); rowsEl.querySelector('tr:last-child [data-f="name"]')?.focus(); });
-      area.querySelector('#of-from-calc').addEventListener('click', async () => {
-        if (o.rows.length && !(await confirmBox(t('ofReplaceRows'), t('ofReplaceRowsOk')))) return;
-        const fresh = await cfg.reload();
-        project.items = fresh.items; project.margin = fresh.margin;
-        o.rows = offerRowsFromCalc(project); o.vat = fresh.vat_on !== 0;
-        area.querySelector('#of-vat').checked = o.vat;
-        drawRows(); save();
-      });
-      area.querySelector('#of-vat').addEventListener('change', (e) => { o.vat = e.target.checked; drawTotals(); saveSoon(); });
     };
 
     const drawDoc = () => { area.innerHTML = `<div class="offer-wrap">${offerSheetHtml(o)}</div>`; };
     const draw = () => {
       body.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
-      body.querySelectorAll('[data-lang-doc]').forEach((b) => b.classList.toggle('on', b.dataset.langDoc === (o.lang || 'ru')));
+      body.querySelectorAll('[data-lang-doc]').forEach((b) => b.classList.toggle('on', b.dataset.langDoc === o.lang));
       (view === 'edit' ? drawEditor : drawDoc)();
     };
     body.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => { view = b.dataset.view; draw(); }));
     const fitEl = body.querySelector('#of-fit');
     fitEl.checked = o.fitOne !== false;
     fitEl.addEventListener('change', () => { o.fitOne = fitEl.checked; saveSoon(); });
-    body.querySelector('#of-print').addEventListener('click', async () => {
-      if (saveTimer) await save();
-      if (view !== 'doc') { view = 'doc'; draw(); }
-      const sheet = area.querySelector('.offer-sheet');
-      await waitImages(sheet);
-      if (o.fitOne !== false) {
-        const btn = body.querySelector('#of-print'), label = btn.textContent;
-        btn.disabled = true; btn.textContent = t('ofPdfMaking');
-        try { await printCanvasA4(await renderOfferCanvas(o, 3)); }
-        catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
-        finally { btn.disabled = false; btn.textContent = label; }
-        return;
-      }
-      document.body.classList.add('printing-offer');
-      window.print();
-      document.body.classList.remove('printing-offer');
-      resetLayout(sheet);
-    });
     const pdfName = () => {
       const slug = String(project.name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
       return `${o.lang === 'uz' ? 'TT' : 'КП'}-${project.number}${slug ? '-' + slug : ''}.pdf`;
     };
-    const makePdf = async (btn) => {
-      if (saveTimer) await save();
-      const label = btn.textContent;
-      btn.disabled = true; btn.textContent = t('ofPdfMaking');
-      try { return await offerPdfBlob(o); }
-      catch (err) { console.error(err); toast(t('ofPdfFailed'), true); return null; }
-      finally { btn.disabled = false; btn.textContent = label; }
-    };
     body.querySelector('#of-pdf').addEventListener('click', async (e) => {
-      const blob = await makePdf(e.currentTarget);
-      if (blob) { downloadBlob(blob, pdfName()); toast(t('ofPdfSaved')); }
+      const btn = e.currentTarget, label = btn.textContent;
+      if (saveTimer) await save();
+      btn.disabled = true; btn.textContent = t('ofPdfMaking');
+      try { downloadBlob(await offerPdfBlob(o), pdfName()); toast(t('ofPdfSaved')); }
+      catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
+      finally { btn.disabled = false; btn.textContent = label; }
     });
-    // Список единиц для подсказок
-    if (!document.getElementById('punit-list')) {
-      const dl = document.createElement('datalist'); dl.id = 'punit-list';
-      dl.innerHTML = UNITS.map(([u]) => `<option value="${esc(u)}"></option>`).join('');
-      body.appendChild(dl);
-    }
     draw();
   }
 
@@ -2034,9 +1958,10 @@
   }
 
   // ---------- Способ оплаты и чек ----------
-  const PAY_METHODS = ['transfer', 'click', 'payme'];
+  const PAY_METHODS = ['transfer', 'click', 'payme', 'uzum'];
   const payLabel = (m) => (m === 'click' ? '<img class="pm-logo" src="/payments/logo-click.png" alt="Click">'
     : m === 'payme' ? '<img class="pm-logo" src="/payments/logo-payme.png" alt="Payme">'
+    : m === 'uzum' ? '<img class="pm-logo" src="/payments/logo-uzum.png" alt="Uzum Bank">'
       : `<span class="pm-text">${t('pay_transfer')}</span>`);
   const payName = (m) => (m ? t('pay_' + m) : '');
   function receiptsHtml(list, canDel) {
@@ -2059,26 +1984,10 @@
       location.hash = `#/lead/${lead.id}/payment`;
       return;
     }
-    const client = leadClient(lead);
-    let values = { number: '', name: '' };
-    for (;;) {
-      const r = await ask({ title: t('convertTitle'), intro: t('convertIntro'), okText: t('convertBtn'), fields: [
-        { name: 'number', label: `${t('projectCode')} *`, value: values.number, placeholder: t('projectCodePh') },
-        { name: 'name', label: `${t('projectName')} *`, value: values.name, placeholder: client ? `${lead.service} — ${client}` : lead.service },
-      ] });
-      if (!r) return;
-      values = { number: r.number.trim(), name: r.name.trim() };
-      if (!values.number || !values.name) { toast(t('err_project_required'), true); continue; }
-      try {
-        const { project_id, number } = await api('POST', `/api/leads/${lead.id}/convert`, values);
-        toast(t('projectCreated', { n: number }));
-        location.hash = `#/project/${project_id}`;
-        return;
-      } catch (err) {
-        if (['number_taken', 'project_required'].includes(err.code)) { toast(errText(err), true); continue; }
-        throw err;
-      }
-    }
+    // Проект создаётся сразу: код — номер заявки, название — услуга и клиент (заполняет сервер)
+    const { project_id, number } = await api('POST', `/api/leads/${lead.id}/convert`, {});
+    toast(t('projectCreated', { n: number }));
+    location.hash = `#/project/${project_id}`;
   }
 
   async function viewLead(id, tab = 'main') {
@@ -2204,7 +2113,7 @@
       </div>`}`);
 
     if (tab === 'offer') {
-      const doc = { id: lead.id, name: lead.service, number: leadNo(lead.id), client_name: leadClient(lead), items: lead.items, margin: lead.margin, vat_on: lead.vat_on, offer: lead.offer };
+      const doc = { id: lead.id, name: lead.service, number: leadNo(lead.id), client_name: lead.company || lead.client_name, items: lead.items, margin: lead.margin, vat_on: lead.vat_on, offer: lead.offer };
       tabOffer(doc, main.querySelector('#lead-offer'), {
         saveOffer: (o) => api('PUT', `/api/leads/${id}/offer`, { offer: o }),
         uploadUrl: `/api/leads/${id}/photos`,
@@ -2570,7 +2479,6 @@
       <div class="page-head">
         <div><h1>${t('calcTitle')}</h1><div class="muted no-print">${t('calcHint')}</div></div>
         <div class="actions no-print">
-          <button id="calc-print">${t('print')}</button>
           <button id="calc-clear" class="danger">${t('calcClear')}</button>
         </div>
       </div>
@@ -2610,7 +2518,6 @@
       onItems: (items) => { data.items = items; persist(); },
       readOnly: false,
     });
-    main.querySelector('#calc-print').addEventListener('click', () => window.print());
     main.querySelector('#calc-clear').addEventListener('click', async () => {
       if (!(await confirmBox(t('calcClearConfirm')))) return;
       try { localStorage.removeItem(KEY); } catch {}

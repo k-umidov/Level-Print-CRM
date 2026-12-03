@@ -960,3 +960,57 @@ a.user:hover { background: var(--brand-2); }
 .client-type input { width: auto; height: auto; margin: 0; accent-color: var(--red); }
 .client-type label.on { background: var(--seg-on); color: #fff; }
 @media (max-width: 640px) { .client-type { display: grid; grid-template-columns: 1fr 1fr; width: 100%; } .client-type label { justify-content: center; } }
+
+/* ---------- Калькуляция: НДС и итог сверху рамки ---------- */
+.calc-card { padding-top: 0; overflow: hidden; }
+.calc-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px;
+  margin: 0 -20px 12px; padding: 14px 20px; background: var(--bg); border-bottom: 1px solid var(--line); }
+.calc-vat { display: flex; align-items: center; gap: 10px; }
+.calc-vat .label { margin: 0; }
+.calc-top-total { display: flex; align-items: baseline; gap: 10px; margin-left: auto; }
+.calc-top-total span { color: var(--text-2); font-size: 13px; }
+.calc-top-total b { font-size: 22px; font-weight: 700; color: var(--text); font-variant-numeric: tabular-nums; }
+
+/* ---------- Калькуляция на телефоне: каждая позиция — понятная карточка ---------- */
+@media screen and (max-width: 640px) {
+  .calc-card { padding: 0 14px 6px; }
+  /* Итог закреплён под шапкой сайта (60px) — виден при прокрутке длинной калькуляции */
+  .calc-head { margin: 0 -14px 4px; padding: 12px 14px; position: sticky; top: 60px; z-index: 3; box-shadow: 0 6px 12px -10px rgba(0,0,0,.35); }
+  .calc-card { overflow: visible; }
+  .calc-top-total { width: 100%; justify-content: space-between; margin: 0; }
+  .calc-top-total b { font-size: 20px; }
+  #items tr { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 8px 10px; padding: 14px 0; }
+  #items td input, #items td select { height: 44px; font-size: 16px; }
+  #items td[data-label]::before { font-size: 12px; margin-bottom: 4px; }
+  #items .c-name { grid-row: 1; grid-column: 1 / 6; }
+  #items .c-name input { font-weight: 600; }
+  #items .c-del { grid-row: 1; grid-column: 6; display: flex; justify-content: flex-end; align-items: flex-start; }
+  #items .c-del .icon { width: 44px; height: 44px; }
+  #items .c-qty { grid-row: 2; grid-column: 1 / 3; }
+  #items .c-unit { grid-row: 2; grid-column: 3 / 5; }
+  #items .c-price { grid-row: 2; grid-column: 5 / 7; }
+  #items .c-imargin { grid-row: 3; grid-column: 1 / 3; text-align: left; }
+  #items .c-imargin .item-margin input { width: 64px; }
+  #items .c-sum { grid-row: 3; grid-column: 3 / 5; color: var(--text-2); }
+  #items .c-margin { grid-row: 3; grid-column: 5 / 7; text-align: right; }
+  #items .c-margin b { font-size: 17px; }
+  #items .c-sum, #items .c-margin { align-self: end; padding-bottom: 10px; }
+  #items .tag { margin-top: 6px; }
+  .totals { font-size: 15px; }
+}
+
+/* ---------- Способы оплаты: 4 варианта (с Uzum Bank) ---------- */
+.pay-methods { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.pay-method .pm-logo { max-height: 30px; max-width: 86%; object-fit: contain; }
+@media (max-width: 640px) { .pay-methods { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.of-uzum { margin-top: 3mm; }
+.of-uzum img.pay-logo { height: 9mm; width: auto; display: block; }
+.of-sec .of-uzum img.pay-logo { height: 30px; }
+
+/* ---------- КП: что изготовить, предоплата ---------- */
+.of-what-pre { padding: 8px 10px; margin-bottom: 6px; background: var(--bg); border-radius: var(--radius); color: var(--text-2); }
+.segment.prepay { margin: 4px 0 10px; }
+.segment.prepay button { min-width: 64px; height: 36px; font-weight: 600; }
+.of-terms-preview { margin: 0; padding-left: 18px; color: var(--text); }
+.of-terms-preview li { margin: 4px 0; }
+.pay-method .pm-logo[alt="Uzum Bank"] { max-height: 40px; }
