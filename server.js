@@ -291,9 +291,9 @@ function checkPassword(password, stored) {
   return real.length === test.length && crypto.timingSafeEqual(real, test);
 }
 const SESSION_DAYS = 30;
-function createSession(userId) {
+function createSession(userId, days = SESSION_DAYS) {
   const token = crypto.randomBytes(32).toString('hex');
-  const expires = Date.now() + SESSION_DAYS * 864e5;
+  const expires = Date.now() + days * 864e5;
   db.prepare('INSERT INTO sessions (token, user_id, expires_at) VALUES (?, ?, ?)').run(token, userId, expires);
   return token;
 }
@@ -322,11 +322,16 @@ const isLocalPeer = (req) => {
   const a = req.socket.remoteAddress;
   return !a || a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 };
+function clientIp(req) {
+  const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
+  return isLocalPeer(req) && fwd.length ? fwd[fwd.length - 1] : (req.socket.remoteAddress || 'local');
+}
 // Cookie с пометкой Secure (только по HTTPS): включается переменной LP_HTTPS=1 или когда прокси сообщает https
 const isHttps = (req) => process.env.LP_HTTPS === '1' || req.socket.encrypted
   || (isLocalPeer(req) && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
 function sessionCookie(token, maxAgeSec, req) {
-  return `lp_session=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=${maxAgeSec}${req && isHttps(req) ? '; Secure' : ''}`;
+  // maxAgeSec = null — cookie живёт до закрытия браузера («Запомнить меня» выключено)
+  return `lp_session=${token}; HttpOnly; SameSite=Strict; Path=/${maxAgeSec == null ? '' : `; Max-Age=${maxAgeSec}`}${req && isHttps(req) ? '; Secure' : ''}`;
 }
 
 // ---------- Помощники ----------
@@ -419,9 +424,18 @@ function adminCount() {
   return db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND active = 1").get().c;
 }
 
-// Блокировки входа после неверных паролей нет (решение владельца): можно пробовать снова сразу.
-// Хеш пароля (scrypt) сам по себе замедляет подбор — каждая попытка проверяется заметное время.
+// Мягкая защита от подбора пароля: после 10 неверных попыток подряд для одного логина с одного адреса —
+// пауза 1 минута. Ошибки одного сотрудника не мешают входить другим.
 const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString('hex'));
+const LOGIN_LIMIT = 10, LOGIN_PAUSE = 60e3;
+const failedLogins = new Map();
+setInterval(() => { const now = Date.now(); for (const [k, r] of failedLogins) if (now - r.last > LOGIN_PAUSE) failedLogins.delete(k); }, LOGIN_PAUSE).unref();
+const loginPaused = (key) => { const r = failedLogins.get(key); return r && r.count >= LOGIN_LIMIT && Date.now() - r.last < LOGIN_PAUSE; };
+function noteLoginFailure(key) {
+  const r = failedLogins.get(key);
+  if (!r || Date.now() - r.last > LOGIN_PAUSE) failedLogins.set(key, { count: 1, last: Date.now() });
+  else { r.count++; r.last = Date.now(); }
+}
 
 // ---------- Маршруты API ----------
 const routes = [];
@@ -447,13 +461,19 @@ route('POST', '/api/setup', async (req, _p, res) => {
 
 route('POST', '/api/login', async (req, _p, res) => {
   const b = await readBody(req);
-  const user = db.prepare('SELECT * FROM users WHERE login = ?').get(str(b.login, 50));
+  const login = str(b.login, 50);
+  const key = `${clientIp(req)}|${login.toLowerCase()}`;
+  if (loginPaused(key)) throw new HttpError(429, 'too_many');
+  // Логин без учёта регистра: «admin» = «Admin»
+  const user = db.prepare('SELECT * FROM users WHERE login = ? COLLATE NOCASE').get(login);
   // Для несуществующего логина тоже считаем хеш — по времени ответа нельзя узнать, есть ли такой сотрудник
   const passOk = checkPassword(String(b.password || ''), user ? user.pass_hash : DUMMY_HASH);
-  if (!user || !passOk) throw new HttpError(401, 'bad_credentials');
+  if (!user || !passOk) { noteLoginFailure(key); throw new HttpError(401, 'bad_credentials'); }
   if (!user.active) throw new HttpError(403, 'blocked');
-  const token = createSession(user.id);
-  send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400, req) });
+  failedLogins.delete(key);
+  const remember = b.remember !== false && b.remember !== 'off' && b.remember !== '0';
+  const token = createSession(user.id, remember ? SESSION_DAYS : 1);
+  send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, remember ? SESSION_DAYS * 86400 : null, req) });
 });
 route('POST', '/api/logout', (req, _p, res) => {
   const token = parseCookies(req).lp_session;
@@ -1350,7 +1370,7 @@ route('POST', '/api/users', async (req) => {
   const first = str(b.first_name, 80), last = str(b.last_name, 80), phone = str(b.phone, 40), login = str(b.login, 50), password = String(b.password || '');
   if (!first || !login) throw new HttpError(400, 'required');
   if (password.length < 6) throw new HttpError(400, 'short_password');
-  if (db.prepare('SELECT 1 FROM users WHERE login = ?').get(login)) throw new HttpError(409, 'login_taken');
+  if (db.prepare('SELECT 1 FROM users WHERE login = ? COLLATE NOCASE').get(login)) throw new HttpError(409, 'login_taken');
   const position = positionOf(b.position);
   // Полный доступ — только у директора, финансового директора и администратора
   const role = FULL_POSITIONS.includes(position) ? 'admin' : 'employee';

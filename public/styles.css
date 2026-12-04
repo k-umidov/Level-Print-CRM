@@ -1025,3 +1025,6 @@ a.user:hover { background: var(--brand-2); }
 button.primary.step-next-btn { background: var(--ok); border-color: var(--ok); color: #fff; white-space: normal; text-align: center; line-height: 1.25; }
 button.primary.step-next-btn:hover { background: var(--ok); }
 @media (max-width: 640px) { button.primary.step-next-btn { height: auto; min-height: 52px; padding: 10px 16px; flex-wrap: wrap; } }
+
+.auth .remember { display: flex; align-items: center; gap: 8px; margin: 2px 0 14px; font-size: 14px; color: var(--text-2); cursor: pointer; }
+.auth .remember input { width: 18px; height: 18px; margin: 0; }

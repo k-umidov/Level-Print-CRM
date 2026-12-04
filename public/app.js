@@ -155,6 +155,7 @@
           <div class="field"><label for="f-last">${t('lastName')}</label><input id="f-last" name="last_name" autocomplete="family-name"></div>` : ''}
           <div class="field"><label for="f-login">${t('login')}</label><input id="f-login" name="login" autocomplete="username" autocapitalize="off"></div>
           <div class="field"><label for="f-pass">${t('password')}</label><input id="f-pass" name="password" type="password" autocomplete="${setup ? 'new-password' : 'current-password'}"></div>
+          ${setup ? '' : `<label class="check remember"><input type="checkbox" name="remember" id="f-remember" ${localStorage.getItem('lp_remember') === '0' ? '' : 'checked'}> ${t('rememberMe')}</label>`}
           <button class="primary" type="submit">${setup ? t('setupBtn') : t('signIn')}</button>
           <div class="error" id="auth-error"></div>
         </form>
@@ -167,6 +168,10 @@
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
       const body = Object.fromEntries(new FormData(form));
+      if (!setup) {
+        body.remember = !!form.querySelector('#f-remember')?.checked;
+        localStorage.setItem('lp_remember', body.remember ? '1' : '0');
+      }
       try {
         await api('POST', setup ? '/api/setup' : '/api/login', body);
         await boot();

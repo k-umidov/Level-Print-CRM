@@ -247,7 +247,7 @@ If a material with the same name already exists, the higher price is kept.
 
 - Role-based access is checked on the server for every request.
 - Requests that change data are accepted only as JSON (or as file uploads with a strict content type), which together with `SameSite=Strict` cookies protects against cross-site request forgery.
-- Login: no lockout after wrong passwords (owner's decision); each attempt is slowed by the scrypt password hash, and known and unknown logins take the same time to answer.
+- Login: logins are case-insensitive; after 10 wrong passwords for one login from one address there is a 1-minute pause; known and unknown logins take the same time to answer. "Remember me" keeps the session for 30 days, otherwise until the browser closes (1 day max). Forgotten password: `node scripts/reset-password.js <login> <new password>`.
 - Uploaded files are checked by type and content (for example, PDF and CorelDRAW signatures). PDFs open in a sandbox; CorelDRAW files are only downloaded.
 - All user data is escaped before it is inserted into the page.
 - Security headers: `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`.
