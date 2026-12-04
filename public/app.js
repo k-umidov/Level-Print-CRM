@@ -733,6 +733,7 @@
           <h1>${esc(project.name)}</h1>
         </div>
         <div class="actions">
+          ${project.lead_id && has('template') ? `<a class="btn-link" href="#/template/${Number(project.lead_id)}">${t('navTemplate')}</a>` : ''}
           <button id="edit-project">${t('edit')}</button>
           ${isAdmin() ? `<button id="del-project" class="danger">${t('deleteProject')}</button>` : ''}
         </div>
@@ -1270,14 +1271,15 @@
       images: Array.isArray(s.images) ? s.images : F.captions.map((caption) => ({ photo_id: null, caption })),
       rows, vat: ctx.vat_on !== 0,
       signerName: state.company.director || '',
-      executor: state.company.executor || '',
-      executorPhone: state.company.executorPhone || '',
+      // Исполнитель и телефон: вводит менеджер; по умолчанию — из реквизитов компании
+      executor: s.executor != null ? String(s.executor) : (state.company.executor || ''),
+      executorPhone: s.executorPhone != null ? String(s.executorPhone) : (state.company.executorPhone || ''),
       fitOne: s.fitOne !== false,
       rowTr: s.rowTr || {}, byLang: s.byLang || {},
     };
   }
   // Сохраняется только выбор менеджера; номер, клиент и дата фиксируются при первом сохранении
-  const offerToSave = (o) => ({ lang: o.lang, what: o.what, prepay: o.prepay, term: o.term || '', images: o.images, fitOne: o.fitOne,
+  const offerToSave = (o) => ({ lang: o.lang, what: o.what, prepay: o.prepay, term: o.term || '', executor: o.executor, executorPhone: o.executorPhone, images: o.images, fitOne: o.fitOne,
     regNo: o.regNo, to: o.to, date: o.date, rowTr: o.rowTr || {}, byLang: o.byLang || {} });
   const rowPrice = (r) => (Number(r.qty) ? Math.round((Number(r.sum) || 0) / Number(r.qty) * 100) / 100 : 0);
   const offerTotals = (o) => {
@@ -1606,9 +1608,12 @@
             <figure><img src="/payments/qr-payme.png" alt="Payme QR"><figcaption><img class="pay-logo" src="/payments/logo-payme.png" alt="Payme"></figcaption></figure>
           </div>`)}
         ${section(t('ofSecSign'), `<div class="form-grid">${stat(t('ofClosing'), F.closing)}${stat(t('ofSignerTitle'), fixedOffer(L).signerTitle)}${stat(t('ofSignerName'), fixedOffer(L).signerName)}
-          ${stat(t('ofExecutor'), o.executor)}${stat(t('ofExecutorPhone'), o.executorPhone)}</div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
+          <div><label for="of-exec">${t('ofExecutor')}</label><input id="of-exec" maxlength="120" value="${esc(o.executor)}" placeholder="${esc(state.company.executor || '')}"></div>
+          <div><label for="of-exec-phone">${t('ofExecutorPhone')}</label><input id="of-exec-phone" type="tel" inputmode="tel" maxlength="60" value="${esc(o.executorPhone)}" placeholder="+998 90 123 45 67"></div></div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
 
       area.querySelector('#of-what').addEventListener('input', (e) => { o.what = e.target.value; saveSoon(); });
+      area.querySelector('#of-exec')?.addEventListener('input', (e) => { o.executor = e.target.value; saveSoon(); });
+      area.querySelector('#of-exec-phone')?.addEventListener('input', (e) => { o.executorPhone = e.target.value; saveSoon(); });
       area.querySelector('#of-term')?.addEventListener('input', (e) => {
         o.term = e.target.value; rebuild(); saveSoon();
         area.querySelector('.of-terms-preview').innerHTML = lines(o.conditions).map((l) => `<li>${esc(l)}</li>`).join('');
@@ -2009,8 +2014,8 @@
     // Проект создаётся сразу: код — номер заявки, название — услуга и клиент (заполняет сервер)
     const { project_id, number } = await api('POST', `/api/leads/${lead.id}/convert`, {});
     toast(t('projectCreated', { n: number }));
-    if (has('projects')) location.hash = `#/project/${project_id}`;
-    else if (has('template')) location.hash = '#/template';
+    if (has('template')) location.hash = `#/template/${lead.id}`;
+    else if (has('projects')) location.hash = `#/project/${project_id}`;
     else route();
   }
 
@@ -2587,15 +2592,123 @@
 
   // ---------- База клиентов: кто уже заказывал (из готовых проектов) ----------
   const clientsView = { q: '', type: '' };
-  // «Шаблон проекта» — отдельный раздел; содержимое добавим позже
-  function viewTemplate() {
-    shell('template', `
+  // ---------- Шаблон проекта: бланк заказа по каждой закрытой заявке ----------
+  async function viewTemplate() {
+    const list = await api('GET', '/api/templates');
+    const main = shell('template', `
       <div class="page-head"><div><h1>${t('templateTitle')}</h1><div class="muted">${t('templateHint')}</div></div></div>
-      <div class="card template-empty">
-        <div class="template-icon" aria-hidden="true">${icon('folder')}</div>
-        <b>${t('templateSoon')}</b>
-        <p class="muted small">${t('templateSoonText')}</p>
+      <div class="card">
+        ${list.length ? `<input id="search" type="search" placeholder="${esc(t('search'))}" style="max-width:320px;margin-bottom:12px">` : ''}
+        <div class="table-wrap"><table class="table m-cards">
+          <thead><tr><th style="width:90px">${t('templateCode')}</th><th>${t('client')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th><th>${t('paymentTitle')}</th><th>${t('colCreated')}</th></tr></thead>
+          <tbody id="rows"></tbody>
+        </table></div>
       </div>`);
+    const rows = main.querySelector('#rows');
+    const draw = (q = '') => {
+      const l2 = searchList(list, q, (x) => `${x.project_number} ${x.client_name} ${x.company} ${x.phone} ${x.service}`);
+      rows.innerHTML = l2.length ? l2.map((x) => `<tr class="click" data-id="${x.id}">
+        <td class="m-no"><b>${esc(x.project_number || leadNo(x.id))}</b></td>
+        <td class="m-title">${esc([x.company, x.client_name].filter(Boolean).join(' · ') || x.phone)}</td>
+        <td data-label="${esc(t('service'))}">${esc(x.service)}</td>
+        <td data-label="${esc(t('manager'))}">${esc(x.manager_name || '—')}</td>
+        <td class="num" data-label="${esc(t('colTotal'))}"><b>${money(x.total)}</b></td>
+        <td data-label="${esc(t('paymentTitle'))}">${x.pay_method ? esc(payName(x.pay_method)) : '—'}${x.pay_percent != null ? ` · ${fmt(x.pay_percent)}%` : ''}</td>
+        <td class="muted small" data-label="${esc(t('colCreated'))}">${when(x.closed_at)}</td>
+      </tr>`).join('') : `<tr><td colspan="7" class="empty">${list.length ? t('noResults') : t('noTemplates')}</td></tr>`;
+    };
+    draw();
+    main.querySelector('#search')?.addEventListener('input', (e) => draw(e.target.value));
+    rows.addEventListener('click', (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/template/${tr.dataset.id}`; });
+  }
+
+  // Бланк заказа (как бумажный): дата, код, менеджер, изображения и чек, контрагент, материал, просчёт, стоимость и оплата
+  function templateSheetHtml(d) {
+    const day = (s) => { if (!s) return ''; const x = new Date(String(s).replace(' ', 'T') + 'Z'); return `${String(x.getDate()).padStart(2, '0')}.${String(x.getMonth() + 1).padStart(2, '0')}.${x.getFullYear()}`; };
+    const pct = d.pay_percent == null ? 100 : Number(d.pay_percent);
+    const receipt = d.receipts.find((r) => r.kind !== 'final') || d.receipts[0];
+    const items = d.items.map((it) => `${it.name} — ${fmt(it.qty)} ${it.unit}`);
+    const material = [d.service, d.what && d.what !== d.service ? d.what : '', d.sizes].filter(Boolean).join(' · ');
+    return `<div class="order-sheet">
+      <div class="os-top">
+        <div class="os-box os-date">${esc(day(d.date))}</div>
+        <div class="os-box os-code">${esc(d.code)}</div>
+        <div class="os-spacer"></div>
+        <div class="os-box os-manager">${esc(d.manager || '—')}</div>
+      </div>
+      <div class="os-media">
+        <div class="os-images">${d.images.length ? d.images.map((im) => `<figure><img src="/api/lead-photos/${Number(im.id)}" alt="${esc(im.caption)}"></figure>`).join('') : `<div class="os-noimg">${t('templateNoImages')}</div>`}</div>
+        <div class="os-receipt">${receipt ? (receipt.mime === 'application/pdf'
+          ? `<a class="os-pdf" href="/api/receipts/${Number(receipt.id)}" target="_blank" rel="noopener">PDF<br><span>${t('receiptTitle')}</span></a>`
+          : `<img src="/api/receipts/${Number(receipt.id)}" alt="${esc(t('receiptTitle'))}">`) : `<div class="os-noimg">${t('receiptNone')}</div>`}</div>
+      </div>
+      <table class="os-table">
+        <tr><th>${t('osCounterparty')}</th><td>${esc([d.company, d.client_name].filter(Boolean).join(' · '))}${d.phone ? `<div class="os-big">${esc(d.phone)}</div>` : ''}</td><td class="os-side"></td></tr>
+        <tr><th>${t('osMaterial')}</th><td class="os-big">${esc(material || '—')}</td><td class="os-side"></td></tr>
+        <tr><th>${t('osCalc')}</th><td class="os-items">${items.length ? items.map((x) => `<div>${esc(x)}</div>`).join('') : '—'}</td>
+          <td class="os-side"><span class="os-label">${t('osGiven')}</span> <span class="os-big">${fmt(pct)}%</span></td></tr>
+        <tr><th>${t('osCost')}</th><td class="os-big">${money(d.total)}${pct < 100 && !d.paid_full ? ` <span class="os-small">/ ${t('osAdvance')} ${money(d.paid)}</span>` : ''}</td>
+          <td class="os-side"><span class="os-label">${t('osPayment')}</span> <span class="os-big">${d.pay_method ? esc(payName(d.pay_method)) : '—'}</span></td></tr>
+      </table>
+    </div>`;
+  }
+  async function viewTemplateSheet(id) {
+    const d = await api('GET', `/api/templates/${id}`);
+    const main = shell('template', `
+      <div class="page-head no-print">
+        <div><div class="muted"><a href="#/template">${t('templateTitle')}</a> · ${t('leadNo', { n: leadNo(d.lead_id) })}</div><h1>${t('templateCode')} ${esc(d.code)}</h1></div>
+        <div class="actions">
+          ${d.project_id && has('projects') ? `<a class="btn-link" href="#/project/${Number(d.project_id)}">${t('project')}</a>` : ''}
+          <button id="tpl-pdf">${t('ofSavePdf')}</button>
+          <button class="primary" id="tpl-print">${t('print')}</button>
+        </div>
+      </div>
+      <div class="muted small no-print" style="margin-bottom:10px">${t('templateAuto')}</div>
+      <div class="order-wrap">${templateSheetHtml(d)}</div>`);
+    // Картинка бланка для печати и PDF (альбомный A4)
+    const renderSheet = async (scale = 2) => {
+      await loadScript('/vendor/html2canvas.min.js');
+      const holder = document.createElement('div');
+      holder.style.cssText = 'position:fixed;left:-10000px;top:0;background:#fff;';
+      holder.innerHTML = templateSheetHtml(d);
+      document.body.appendChild(holder);
+      try {
+        const sheet = holder.querySelector('.order-sheet');
+        sheet.classList.add('capture');
+        await waitImages(sheet);
+        return await window.html2canvas(sheet, { scale, backgroundColor: '#ffffff', useCORS: true, logging: false });
+      } finally { holder.remove(); }
+    };
+    const busy = async (btn, fn) => {
+      const label = btn.textContent;
+      btn.disabled = true; btn.textContent = t('ofPdfMaking');
+      try { await fn(); } catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
+      finally { btn.disabled = false; btn.textContent = label; }
+    };
+    main.querySelector('#tpl-pdf').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const canvas = await renderSheet(2);
+      await loadScript('/vendor/jspdf.umd.min.js');
+      const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+      const W = 297, H = 210, k = Math.min((W - 16) / canvas.width, (H - 16) / canvas.height);
+      const w = canvas.width * k, h = canvas.height * k;
+      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', (W - w) / 2, (H - h) / 2, w, h);
+      downloadBlob(pdf.output('blob'), `${t('templateFile')}-${d.code}.pdf`);
+      toast(t('ofPdfSaved'));
+    }));
+    main.querySelector('#tpl-print').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      const canvas = await renderSheet(3);
+      const wrap = document.createElement('div');
+      wrap.id = 'print-tpl';
+      const img = new Image();
+      img.src = canvas.toDataURL('image/jpeg', 0.95);
+      await img.decode().catch(() => {});
+      wrap.appendChild(img);
+      document.body.appendChild(wrap);
+      document.body.classList.add('printing-tpl');
+      window.print();
+      document.body.classList.remove('printing-tpl');
+      wrap.remove();
+    }));
   }
 
   async function viewClients() {
@@ -2920,7 +3033,7 @@
   // ---------- Маршрутизация ----------
   // Какой раздел нужен для страницы
   const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
-    : h === 'callcenter' ? 'callcenter' : h === 'clients' ? 'clients' : h === 'template' ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
+    : h === 'callcenter' ? 'callcenter' : h === 'clients' ? 'clients' : /^template(\/\d+)?$/.test(h) ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
@@ -2941,6 +3054,7 @@
       else if (h === 'done') { await viewDone(); markSeen('done'); }
       else if (h === 'clients') await viewClients();
       else if (h === 'calc') await viewCalculator();
+      else if (/^template\/\d+$/.test(h)) await viewTemplateSheet(Number(h.split('/')[1]));
       else if (h === 'template') await viewTemplate();
       else if (/^projects\/\w+$/.test(h)) { await viewProjects(h.split('/')[1]); markSeen('projects'); }
       else if (h === 'new') await viewNew();

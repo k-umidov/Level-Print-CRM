@@ -1164,6 +1164,9 @@ function cleanOffer(offer) {
       caption: String((im && im.caption) ?? '').slice(0, 300),
     }));
   } else delete o.images;
+  for (const [k, max] of [['executor', 120], ['executorPhone', 60], ['term', 200], ['what', 500]]) {
+    if (o[k] != null) o[k] = String(o[k]).slice(0, max);
+  }
   return o;
 }
 // КП по заявке: готовит менеджер до оплаты
@@ -1357,6 +1360,43 @@ route('GET', '/api/clients', (req) => {
   }
   return [...clients.values()].map((c) => ({ ...c, type: c.type || (c.company ? 'company' : 'private'), list: c.list.reverse() }))
     .sort((x, y) => String(y.last_at).localeCompare(String(x.last_at)));
+});
+
+// ---------- Шаблон проекта ----------
+// Менеджер видит шаблоны своих заявок, руководство — все
+const templateWhere = (u) => (isFull(u) ? '' : ' AND l.manager_id = ' + Number(u.id));
+route('GET', '/api/templates', (req) => {
+  const u = requireSection(req, 'template');
+  const settings = getSettings();
+  return db.prepare(`SELECT l.id, l.client_name, l.company, l.phone, l.service, l.pay_method, l.pay_percent, l.closed_at,
+      p.number AS project_number, m.name AS manager_name
+    FROM leads l LEFT JOIN projects p ON p.lead_id = l.id LEFT JOIN users m ON m.id = l.manager_id
+    WHERE l.status = 'won'${templateWhere(u)} ORDER BY l.closed_at DESC, l.id DESC`).all()
+    .map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: paidInFull(l.id) }));
+});
+route('GET', '/api/templates/:id', (req, p) => {
+  const u = requireSection(req, 'template');
+  const l = db.prepare(`SELECT l.*, p.id AS project_id, p.number AS project_number, m.name AS manager_name
+    FROM leads l LEFT JOIN projects p ON p.lead_id = l.id LEFT JOIN users m ON m.id = l.manager_id
+    WHERE l.id = ? AND l.status = 'won'${templateWhere(u)}`).get(p.id);
+  if (!l) throw new HttpError(404, 'not_found');
+  let offer = {};
+  try { offer = JSON.parse(l.offer || '{}') || {}; } catch {}
+  const images = (Array.isArray(offer.images) ? offer.images : []).filter((im) => im && Number(im.photo_id) > 0)
+    .map((im) => ({ id: Number(im.photo_id), caption: String(im.caption || '') }))
+    .filter((im) => db.prepare('SELECT 1 FROM lead_photos WHERE id = ? AND lead_id = ?').get(im.id, l.id));
+  const total = calcTotals('leads', l.id).total;
+  const full = paidInFull(l.id);
+  return {
+    lead_id: l.id, project_id: l.project_id, code: l.project_number || String(l.id).padStart(4, '0'),
+    date: l.closed_at || l.created_at, manager: l.manager_name || '',
+    client_name: l.client_name, company: l.company, phone: l.phone, service: l.service, what: String(offer.what || ''),
+    details: l.details || '', sizes: l.sizes || '',
+    items: db.prepare('SELECT name, unit, qty FROM lead_items WHERE lead_id = ? ORDER BY id').all(l.id),
+    total, pay_method: l.pay_method || '', pay_percent: l.pay_percent, paid_full: full,
+    paid: full ? total : total * (Number(l.pay_percent) || 0) / 100,
+    images, receipts: receiptsOf(l.id).map((r) => ({ id: r.id, mime: r.mime, kind: r.kind })),
+  };
 });
 
 // Начать с чистого листа: удалить ВСЕ заявки и проекты (с файлами). Только руководство, с подтверждением словом.
