@@ -16,7 +16,8 @@
   const isAdmin = () => !!state.user && !!state.user.full;
   const has = (sec) => !!state.user && (state.user.sections || []).includes(sec);
   const homeHash = () => (state.user.position === 'callcenter' && has('callcenter') ? '#/callcenter'
-    : has('leads') && (state.user.position === 'sales' || !has('projects')) ? '#/leads' : has('projects') ? '#/projects' : '#/profile');
+    : has('leads') && (state.user.position === 'sales' || !has('projects')) ? '#/leads' : has('projects') ? '#/projects'
+      : has('materials') ? '#/materials' : '#/profile');
 
   // Единицы измерения: значение хранится коротко, в списке показывается с расшифровкой
   const UNITS = [
@@ -803,12 +804,6 @@
       <div class="card calc-card">
         <!-- Сверху рамки: НДС и итог к оплате (обновляется при каждом изменении) -->
         <div class="calc-head">
-          <div class="calc-vat">
-            <span class="label">${t('vatLabelShort', { v: fmt(vatRate) })}</span>
-            <button type="button" class="switch ${vatOn ? 'on' : ''}" id="c-vat" role="switch" aria-checked="${vatOn}" ${ro ? 'disabled' : ''}>
-              <span class="knob"></span><span class="switch-text">${t(vatOn ? 'vatOn' : 'vatOff')}</span>
-            </button>
-          </div>
           <div class="calc-top-total"><span>${t('totalAll')}</span><b id="top-total">—</b></div>
         </div>
         <div class="table-wrap"><table class="table" id="items">
@@ -843,7 +838,13 @@
         <div><span>${t('totalMarginItems')}</span><span>${money(marked)}</span></div>
         ${retail ? `<div><span>${t('totalPriceItems')}</span><span>${money(retail)}</span></div>
         <div><span>${t('totalNoVat')}</span><span>${money(noVat)}</span></div>` : ''}
-        ${vatOn ? `<div><span>${t('totalVat', { v: fmt(vatRate) })}</span><span>${money(vat)}</span></div>` : `<div class="muted"><span>${t('vatNotApplied')}</span><span>—</span></div>`}
+        <div class="vat-row ${vatOn ? '' : 'muted'}">
+          <span class="vat-ctl">${t('vatLabelShort', { v: fmt(vatRate) })}
+            <button type="button" class="switch ${vatOn ? 'on' : ''}" id="c-vat" role="switch" aria-checked="${vatOn}" ${ro ? 'disabled' : ''}>
+              <span class="knob"></span><span class="switch-text">${t(vatOn ? 'vatOn' : 'vatOff')}</span>
+            </button></span>
+          <span>${vatOn ? money(vat) : '—'}</span>
+        </div>
         <div class="grand"><span>${t(vatOn ? 'totalAll' : 'totalAllNoVat')}</span><span>${money(noVat + vat)}</span></div>`;
       const top = body.querySelector('#top-total');
       if (top) { top.textContent = money(noVat + vat); top.previousElementSibling.textContent = t(vatOn ? 'totalAll' : 'totalAllNoVat'); }
@@ -888,17 +889,18 @@
       } catch (err) { fail(err); }
     });
     marginEl?.addEventListener('keydown', (e) => { if (e.key === 'Enter') marginEl.blur(); });
-    const vatBtn = body.querySelector('#c-vat');
-    vatBtn.addEventListener('click', async () => {
+    // НДС включается/выключается в итогах — итог пересчитывается сразу
+    body.querySelector('#totals').addEventListener('click', async (e) => {
+      const btn = e.target.closest('#c-vat');
+      if (!btn || btn.disabled) return;
       const next = !vatOn;
+      btn.disabled = true;
       try {
         await cfg.save({ vat_on: next });
         vatOn = next;
-        vatBtn.classList.toggle('on', vatOn);
-        vatBtn.setAttribute('aria-checked', vatOn);
-        vatBtn.querySelector('.switch-text').textContent = t(vatOn ? 'vatOn' : 'vatOff');
+        project.vat_on = next ? 1 : 0;
         drawTotals();
-      } catch (err) { fail(err); }
+      } catch (err) { btn.disabled = false; fail(err); }
     });
 
     // Изменение строки — сохраняем сразу
@@ -1203,7 +1205,8 @@
       lead: (brand) => `Компания ${brand} предлагает изготовить`,
       bullets: 'Разработка и согласование макета перед изготовлением',
       pay: (p) => (p >= 100 ? 'Оплата: предоплата 100%' : `Оплата: предоплата ${p}%, остаток ${100 - p}% после сдачи работ`),
-      term: 'Срок изготовления: 5–10 дней после утверждения макета',
+      termPrefix: 'Срок изготовления: ',
+      termDefault: '5–10 дней после утверждения макета',
       payText: 'Оплатить можно перечислением на расчётный счёт или по QR-коду через Click и Payme.',
       closing: 'С уважением,',
       city: 'г. Ташкент',
@@ -1216,7 +1219,8 @@
       lead: (brand) => `${brand} kompaniyasi quyidagini tayyorlashni taklif etadi:`,
       bullets: 'Maketni ishlab chiqish va tayyorlashdan oldin kelishib olish',
       pay: (p) => (p >= 100 ? 'Toʻlov: 100% oldindan toʻlov' : `Toʻlov: ${p}% oldindan toʻlov, qolgan ${100 - p}% ish topshirilgandan soʻng`),
-      term: 'Tayyorlash muddati: maket tasdiqlangandan keyin 5–10 kun',
+      termPrefix: 'Tayyorlash muddati: ',
+      termDefault: 'maket tasdiqlangandan keyin 5–10 kun',
       payText: 'Toʻlovni hisob raqamiga oʻtkazish yoki Click va Payme orqali QR-kod bilan amalga oshirish mumkin.',
       closing: 'Hurmat bilan,',
       city: 'Toshkent sh.',
@@ -1246,20 +1250,21 @@
     const s = saved && typeof saved === 'object' ? saved : {};
     const L = offerLang(s), F = OFFER_FIXED[L], c = companyFor(L), brand = c.brand || 'LevelPrint';
     const prepay = PREPAY.includes(Number(s.prepay)) ? Number(s.prepay) : 50;
+    const term = String(s.term ?? '').trim();
     const to = String(ctx.to || s.to || '').trim();
     const what = String(s.what != null ? s.what : (ctx.name || '')).trim();
     const tr = (s.rowTr && s.rowTr[L]) || {};
     const rows = offerRowsFromCalc(ctx).map((r) => ({ ...r, name: L === 'ru' ? r.name : (tr[r.name] || r.name) }));
     const intro = [F.greet(to), F.lead(brand), what].filter(Boolean).join(' ');
     return {
-      lang: L, what, prepay, to,
+      lang: L, what, prepay, to, term,
       regNo: String(ctx.regNo || s.regNo || ''),
       date: s.date || todayRu(),
       city: c.city || F.city,
       title: F.title,
       intro: what && !/[.!?]$/.test(intro) ? intro + '.' : intro,
       bullets: F.bullets,
-      conditions: [F.pay(prepay), F.term].join('\n'),
+      conditions: [F.pay(prepay), F.termPrefix + (term || F.termDefault)].join('\n'),
       closing: F.closing,
       images: Array.isArray(s.images) ? s.images : F.captions.map((caption) => ({ photo_id: null, caption })),
       rows, vat: ctx.vat_on !== 0,
@@ -1271,7 +1276,7 @@
     };
   }
   // Сохраняется только выбор менеджера; номер, клиент и дата фиксируются при первом сохранении
-  const offerToSave = (o) => ({ lang: o.lang, what: o.what, prepay: o.prepay, images: o.images, fitOne: o.fitOne,
+  const offerToSave = (o) => ({ lang: o.lang, what: o.what, prepay: o.prepay, term: o.term || '', images: o.images, fitOne: o.fitOne,
     regNo: o.regNo, to: o.to, date: o.date, rowTr: o.rowTr || {}, byLang: o.byLang || {} });
   const rowPrice = (r) => (Number(r.qty) ? Math.round((Number(r.sum) || 0) / Number(r.qty) * 100) / 100 : 0);
   const offerTotals = (o) => {
@@ -1506,15 +1511,16 @@
       if (from === lang || switching) return;
       switching = true;
       if (saveTimer) await save();
-      const cur = { what: o.what, caps: o.images.map((im) => im.caption || '') };
+      const cur = { what: o.what, term: o.term || '', caps: o.images.map((im) => im.caption || '') };
       const cached = (o.byLang || {})[lang];
       let next = null;
-      if (cached && cached.from === from && JSON.stringify(cached.src) === JSON.stringify(cur)) next = { what: cached.what, caps: cached.caps };
+      if (cached && cached.from === from && JSON.stringify(cached.src) === JSON.stringify(cur)) next = { what: cached.what, term: cached.term || '', caps: cached.caps };
       const defFrom = OFFER_FIXED[from].captions, defTo = OFFER_FIXED[lang].captions;
       const need = [];
       if (!next) {
-        next = { what: cur.what, caps: cur.caps.map((c) => { const i = defFrom.indexOf(c); return i >= 0 ? defTo[i] : c; }) };
+        next = { what: cur.what, term: cur.term, caps: cur.caps.map((c) => { const i = defFrom.indexOf(c); return i >= 0 ? defTo[i] : c; }) };
         if (cur.what) need.push(['what', cur.what]);
+        if (cur.term) need.push(['term', cur.term]);
         cur.caps.forEach((c, i) => { if (c && defFrom.indexOf(c) < 0) need.push(['cap' + i, c]); });
       }
       // Названия позиций из калькуляции — перевод хранится отдельно (сама калькуляция не меняется)
@@ -1531,6 +1537,7 @@
           const { texts } = await api('POST', '/api/translate', { from: lang === 'uz' ? 'ru' : 'uz', to: lang, texts: ru2 });
           need.forEach(([k], i) => {
             if (k === 'what') next.what = texts[i];
+            else if (k === 'term') next.term = texts[i];
             else if (k.startsWith('cap')) next.caps[Number(k.slice(3))] = texts[i];
             else rowTr.uz[k.slice(4)] = texts[i];
           });
@@ -1539,6 +1546,7 @@
       o.byLang = { ...(o.byLang || {}), [lang]: { ...next, from, src: cur }, [from]: { ...cur, from: lang, src: next } };
       o.rowTr = rowTr;
       o.what = next.what;
+      o.term = next.term || '';
       o.images.forEach((im, i) => { im.caption = next.caps[i] ?? im.caption; });
       o.lang = lang;
       rebuild();
@@ -1586,6 +1594,9 @@
         ${section(t('ofSecTerms'), `
           <span class="label">${t('ofPrepay')}</span>
           <div class="segment prepay" role="radiogroup" aria-label="${esc(t('ofPrepay'))}">${PREPAY.map((p) => `<button type="button" data-prepay="${p}" class="${o.prepay === p ? 'on' : ''}" role="radio" aria-checked="${o.prepay === p}">${p}%</button>`).join('')}</div>
+          <label for="of-term" class="of-term-label">${t('ofTerm')}</label>
+          <div class="of-term-row"><span class="of-what-pre">${esc(F.termPrefix.trim())}</span>
+            <input id="of-term" maxlength="200" value="${esc(o.term || '')}" placeholder="${esc(F.termDefault)}"></div>
           <ul class="of-terms-preview">${lines(o.conditions).map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`, t('ofTermsHint'))}
         ${section(t('ofSecPay'), `
           <div class="form-grid">${stat(t('ofPayText'), fixedOffer(L).payText, true)}</div>
@@ -1597,6 +1608,10 @@
           ${stat(t('ofExecutor'), o.executor)}${stat(t('ofExecutorPhone'), o.executorPhone)}</div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
 
       area.querySelector('#of-what').addEventListener('input', (e) => { o.what = e.target.value; saveSoon(); });
+      area.querySelector('#of-term')?.addEventListener('input', (e) => {
+        o.term = e.target.value; rebuild(); saveSoon();
+        area.querySelector('.of-terms-preview').innerHTML = lines(o.conditions).map((l) => `<li>${esc(l)}</li>`).join('');
+      });
       area.querySelectorAll('[data-prepay]').forEach((b) => b.addEventListener('click', () => {
         o.prepay = Number(b.dataset.prepay); rebuild(); saveSoon();
         area.querySelectorAll('[data-prepay]').forEach((x) => { const on = Number(x.dataset.prepay) === o.prepay; x.classList.toggle('on', on); x.setAttribute('aria-checked', on); });
@@ -1863,13 +1878,15 @@
     return null;
   }
   const inPeriod = (v) => { const r = periodRange(v); return r ? (l) => { const d = leadDay(l); return d >= r[0] && d <= r[1]; } : () => true; };
-  const LEAD_FILTERS = ['active', 'new', 'in_work', 'agreed', 'won', 'lost', 'all'];
-  async function viewLeads(filter = 'active') {
-    if (!LEAD_FILTERS.includes(filter)) filter = 'active';
+  const LEAD_FILTERS = ['all', 'new', 'in_work', 'agreed', 'won', 'lost'];
+  async function viewLeads(filter = 'all') {
+    if (!LEAD_FILTERS.includes(filter)) filter = 'all';
     const leads = await api('GET', '/api/leads');
     const can = canProcessLeads();
     const mineOf = (list) => (leadsView.mine ? list.filter((l) => l.manager_id === state.user.id || (l.status === 'new' && !l.manager_id)) : list);
-    const fits = (f) => (l) => (f === 'all' ? true : f === 'active' ? ['new', 'in_work', 'agreed'].includes(l.status) : l.status === f);
+    const fits = (f) => (l) => (f === 'all' ? true
+      : f === 'agreed' ? l.status === 'agreed' || (l.status === 'won' && !l.paid_full)
+        : f === 'won' ? l.status === 'won' && !!l.paid_full : l.status === f);
     const base = mineOf(leads).filter(inPeriod(leadsView));
     const won = base.filter((l) => l.status === 'won').length, lost = base.filter((l) => l.status === 'lost').length;
     const main = shell('leads', `
@@ -1906,7 +1923,7 @@
       // По дате создания заявки (при равной дате — по номеру)
       const byDate = (x, y) => String(x.created_at).localeCompare(String(y.created_at)) || x.id - y.id;
       if (leadsView.order === 'old') list = [...list].sort(byDate);
-      else if (filter === 'active' && !leadsView.q) list = [...list].sort((a, b) => (isOverdue(b) - isOverdue(a)) || ((b.status === 'new') - (a.status === 'new')) || byDate(b, a));
+      else if (filter === 'all' && !leadsView.q) list = [...list].sort((a, b) => (isOverdue(b) - isOverdue(a)) || ((b.status === 'new') - (a.status === 'new')) || byDate(b, a));
       else list = [...list].sort((a, b) => byDate(b, a));
       listEl.innerHTML = leadTable(list, leads.length ? (leadsView.period !== 'all' ? t('noLeadsPeriod') : t('noResults')) : t('noLeads'));
     };
@@ -1991,7 +2008,7 @@
     // Проект создаётся сразу: код — номер заявки, название — услуга и клиент (заполняет сервер)
     const { project_id, number } = await api('POST', `/api/leads/${lead.id}/convert`, {});
     toast(t('projectCreated', { n: number }));
-    location.hash = `#/project/${project_id}`;
+    if (has('projects')) location.hash = `#/project/${project_id}`; else route();
   }
 
   async function viewLead(id, tab = 'main') {

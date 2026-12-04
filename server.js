@@ -372,12 +372,13 @@ function requireUser(req) {
 const FULL_POSITIONS = ['director', 'cfo', 'administrator'];
 // Права определяются должностью: приводим поле role в соответствие (старые записи)
 db.prepare(`UPDATE users SET role = CASE WHEN position IN (${FULL_POSITIONS.map(() => '?').join(', ')}) THEN 'admin' ELSE 'employee' END`).run(...FULL_POSITIONS);
+// Проекты и готовые проекты — только руководство (директор, финансовый директор, администратор)
 const SECTIONS = {
-  sales: ['leads', 'projects', 'calc'],
+  sales: ['leads', 'calc'],
   callcenter: ['callcenter', 'leads'],
-  supply: ['projects', 'materials', 'pricelist'],
-  printer: ['projects', 'materials', 'pricelist'],
-  worker: ['projects', 'materials', 'pricelist'],
+  supply: ['materials', 'pricelist'],
+  printer: ['materials', 'pricelist'],
+  worker: ['materials', 'pricelist'],
 };
 // calc — отдельный калькулятор для быстрого расчёта (только интерфейс, данные хранятся в браузере сотрудника)
 const ALL_SECTIONS = ['callcenter', 'leads', 'projects', 'calc', 'clients', 'materials', 'pricelist', 'admin'];
@@ -853,7 +854,7 @@ route('GET', '/api/leads', (req) => {
     return list.map((l) => ({ id: l.id, created_at: l.created_at, client_name: l.client_name, company: l.company, client_type: l.client_type, phone: l.phone, service: l.service,
       source: l.source, status: l.status, manager_id: l.manager_id, manager_name: l.manager_name, created_by: l.created_by, limited: true }));
   }
-  return list.map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total }));
+  return list.map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: l.status === 'won' && paidInFull(l.id) }));
 });
 // Число новых заявок для значка в меню: свои и ещё не назначенные
 // Красные значки: заявки и проекты, появившиеся после последнего посещения раздела.

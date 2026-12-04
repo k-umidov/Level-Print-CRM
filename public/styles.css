@@ -1028,3 +1028,13 @@ button.primary.step-next-btn:hover { background: var(--ok); }
 
 .auth .remember { display: flex; align-items: center; gap: 8px; margin: 2px 0 14px; font-size: 14px; color: var(--text-2); cursor: pointer; }
 .auth .remember input { width: 18px; height: 18px; margin: 0; }
+
+/* НДС в итогах калькуляции */
+.totals .vat-row { align-items: center; }
+.totals .vat-ctl { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.totals .vat-row.muted .vat-ctl { color: var(--text-2); }
+/* КП: срок изготовления */
+.of-term-label { display: block; margin-top: 14px; }
+.of-term-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.of-term-row .of-what-pre { margin: 0; white-space: nowrap; }
+.of-term-row input { flex: 1 1 260px; }
