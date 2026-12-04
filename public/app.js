@@ -199,6 +199,7 @@
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
             ${has('projects') ? `<a href="#/projects" class="${active === 'projects' ? 'active' : ''}" title="${esc(t('navProjects'))}">${icon('folder')}<span>${t('navProjects')}</span><span class="nav-badge" id="project-badge" hidden title="${esc(t('badgeNewProjects'))}"></span></a>` : ''}
             ${has('projects') ? `<a href="#/done" class="${active === 'done' ? 'active' : ''}" title="${esc(t('navDone'))}">${icon('check')}<span>${t('navDone')}</span><span class="nav-badge" id="done-badge" hidden title="${esc(t('badgeNewDone'))}"></span></a>` : ''}
+            ${has('template') ? link('template', 'template', 'folder', 'navTemplate') : ''}
             ${has('calc') ? link('calc', 'calc', 'calc', 'navCalc') : ''}
             ${has('clients') ? link('clients', 'clients', 'users', 'navClients') : ''}
             ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
@@ -2008,7 +2009,9 @@
     // Проект создаётся сразу: код — номер заявки, название — услуга и клиент (заполняет сервер)
     const { project_id, number } = await api('POST', `/api/leads/${lead.id}/convert`, {});
     toast(t('projectCreated', { n: number }));
-    if (has('projects')) location.hash = `#/project/${project_id}`; else route();
+    if (has('projects')) location.hash = `#/project/${project_id}`;
+    else if (has('template')) location.hash = '#/template';
+    else route();
   }
 
   async function viewLead(id, tab = 'main') {
@@ -2584,19 +2587,31 @@
 
   // ---------- База клиентов: кто уже заказывал (из готовых проектов) ----------
   const clientsView = { q: '', type: '' };
+  // «Шаблон проекта» — отдельный раздел; содержимое добавим позже
+  function viewTemplate() {
+    shell('template', `
+      <div class="page-head"><div><h1>${t('templateTitle')}</h1><div class="muted">${t('templateHint')}</div></div></div>
+      <div class="card template-empty">
+        <div class="template-icon" aria-hidden="true">${icon('folder')}</div>
+        <b>${t('templateSoon')}</b>
+        <p class="muted small">${t('templateSoonText')}</p>
+      </div>`);
+  }
+
   async function viewClients() {
     const clients = await api('GET', '/api/clients');
     const companies = clients.filter((c) => c.type === 'company').length;
     const revenue = clients.reduce((s, c) => s + c.total, 0);
+    const orders = clients.reduce((s, c) => s + c.orders, 0);
     const title = (c) => c.company || c.name || c.phone || '—';
     const tgUser = (v) => String(v || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@/, '');
     const main = shell('clients', `
       <div class="page-head"><div><h1>${t('clientsTitle')}</h1><div class="muted">${t('clientsHint')}</div></div></div>
       <div class="stats stats-4">
-        <div class="stat"><span class="muted">${t('statClients')}</span><b>${clients.length}</b></div>
-        <div class="stat"><span class="muted">${t('statCompanies')}</span><b>${companies}</b></div>
-        <div class="stat"><span class="muted">${t('statPrivate')}</span><b>${clients.length - companies}</b></div>
+        <div class="stat"><span class="muted">${t('statClients')}</span><b>${clients.length}</b><span class="muted small">${t('statCompanies')}: ${companies} · ${t('statPrivate')}: ${clients.length - companies}</span></div>
+        <div class="stat"><span class="muted">${t('statOrders')}</span><b>${orders}</b></div>
         <div class="stat"><span class="muted">${t('statRevenue')}</span><b class="stat-money">${money(revenue)}</b></div>
+        <div class="stat"><span class="muted">${t('statPaid')}</span><b class="stat-money">${money(clients.reduce((s, c) => s + c.paid, 0))}</b></div>
       </div>
       <div class="card">
         <div class="toolbar">
@@ -2612,9 +2627,37 @@
         </table></div>
       </div>`);
     const rows = main.querySelector('#rows');
+    // Один заказ клиента: дата, услуга, сумма, оплата (способ, процент, чеки), КП и проект
+    const orderHtml = (o) => {
+      const pct = o.pay_percent == null ? null : Number(o.pay_percent);
+      const firstR = o.receipts.filter((r) => r.kind !== 'final'), finalR = o.receipts.filter((r) => r.kind === 'final');
+      const rlinks = (list, label) => list.map((r, i) => `<a href="/api/receipts/${Number(r.id)}" target="_blank" rel="noopener">${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(' · ');
+      return `<li class="client-order">
+        <div class="co-head">
+          <b>${o.lead_id ? t('leadNo', { n: leadNo(o.lead_id) }) : t('project') + ' №' + esc(o.project_number)}</b>
+          <span class="muted small">${when(o.at)}${o.manager ? ' · ' + esc(o.manager) : ''}</span>
+          <b class="co-sum">${money(o.total)}</b>
+        </div>
+        <div class="co-service">${esc(o.service || o.project_name || '—')}</div>
+        <div class="co-grid">
+          <div><span class="muted small">${t('paymentTitle')}</span>
+            <div>${o.pay_method ? esc(payName(o.pay_method)) : '—'}${pct != null ? ` · ${fmt(pct)}%` : ''}
+              <span class="tag ${o.paid_full ? 'ok' : 'warn-tag'}">${o.paid_full ? t('paidFull') : t('paidPart', { s: money(o.paid) })}</span></div>
+            ${firstR.length || finalR.length ? `<div class="small">${[rlinks(firstR, t('receiptShort')), rlinks(finalR, t('receiptShort2'))].filter(Boolean).join(' · ')}</div>` : ''}
+          </div>
+          <div><span class="muted small">${t('tabOffer')}</span>
+            <div>${o.offer && o.lead_id ? `<a href="#/lead/${Number(o.lead_id)}/offer">${t('openOffer')}</a>${o.offer_sent_at ? ` <span class="muted small">· ${t('offerSentShort', { d: when(o.offer_sent_at) })}</span>` : ''}` : `<span class="muted">${t('noOfferShort')}</span>`}</div>
+          </div>
+          <div><span class="muted small">${t('project')}</span>
+            <div>${o.project_id ? `${has('projects') ? `<a href="#/project/${Number(o.project_id)}">№${esc(o.project_number)}</a>` : `№${esc(o.project_number)}`} ${o.stage ? stageTag(o.stage) : ''}` : '<span class="muted">—</span>'}</div>
+          </div>
+        </div>
+        ${o.lead_id ? `<a class="small" href="#/lead/${Number(o.lead_id)}">${t('openLead')}</a>` : ''}
+      </li>`;
+    };
     const draw = () => {
       let list = clientsView.type ? clients.filter((c) => c.type === clientsView.type) : clients;
-      list = searchList(list, clientsView.q, (c) => `${c.name} ${c.company} ${c.phone} ${telHref(c.phone)} ${c.projects.map((p) => `${p.number} ${p.name}`).join(' ')}`);
+      list = searchList(list, clientsView.q, (c) => `${c.name} ${c.company} ${c.phone} ${telHref(c.phone)} ${c.list.map((o) => `${o.project_number} ${o.service} ${leadNo(o.lead_id || 0)}`).join(' ')}`);
       main.querySelector('#count').textContent = t('found', { n: list.length });
       rows.innerHTML = list.length ? list.map((c, i) => {
         const tg = tgUser(c.telegram);
@@ -2628,16 +2671,20 @@
           <td data-label="${esc(t('colLastOrder'))}" class="muted small">${when(c.last_at)}</td>
         </tr>
         <tr class="client-detail" data-for="${i}" hidden><td colspan="6">
-          <div class="muted small">${t('clientOrders')}</div>
-          <ul class="client-projects">${c.projects.map((p) => `<li>${has('projects') ? `<a href="#/project/${Number(p.id)}">№${esc(p.number)} — ${esc(p.name)}</a>` : `№${esc(p.number)} — ${esc(p.name)}`}
-            <span class="muted small">${when(p.done_at)} · ${money(p.total)}</span></li>`).join('')}</ul>
+          <div class="client-sum">
+            <span>${t('clientOrdersCount', { n: c.orders })}</span>
+            <span>${t('clientTotal')}: <b>${money(c.total)}</b></span>
+            <span>${t('clientPaid')}: <b>${money(c.paid)}</b></span>
+            ${c.first_at ? `<span class="muted small">${t('clientSince', { d: when(c.first_at) })}</span>` : ''}
+          </div>
+          <ul class="client-orders">${c.list.map(orderHtml).join('')}</ul>
         </td></tr>`;
       }).join('') : `<tr><td colspan="6" class="empty">${clients.length ? t('noResults') : t('noClients')}</td></tr>`;
     };
     draw();
     main.querySelector('#search').addEventListener('input', (e) => { clientsView.q = e.target.value; draw(); });
     main.querySelector('#f-type').addEventListener('change', (e) => { clientsView.type = e.target.value; draw(); });
-    // Нажатие на клиента раскрывает список его заказов
+    // Нажатие на клиента раскрывает все его заказы
     rows.addEventListener('click', (e) => {
       if (e.target.closest('a')) return;
       const tr = e.target.closest('tr[data-i]');
@@ -2873,7 +2920,7 @@
   // ---------- Маршрутизация ----------
   // Какой раздел нужен для страницы
   const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
-    : h === 'callcenter' ? 'callcenter' : h === 'clients' ? 'clients' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
+    : h === 'callcenter' ? 'callcenter' : h === 'clients' ? 'clients' : h === 'template' ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
@@ -2894,6 +2941,7 @@
       else if (h === 'done') { await viewDone(); markSeen('done'); }
       else if (h === 'clients') await viewClients();
       else if (h === 'calc') await viewCalculator();
+      else if (h === 'template') await viewTemplate();
       else if (/^projects\/\w+$/.test(h)) { await viewProjects(h.split('/')[1]); markSeen('projects'); }
       else if (h === 'new') await viewNew();
       else if (h === 'materials') await viewMaterials();

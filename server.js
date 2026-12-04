@@ -374,14 +374,14 @@ const FULL_POSITIONS = ['director', 'cfo', 'administrator'];
 db.prepare(`UPDATE users SET role = CASE WHEN position IN (${FULL_POSITIONS.map(() => '?').join(', ')}) THEN 'admin' ELSE 'employee' END`).run(...FULL_POSITIONS);
 // Проекты и готовые проекты — только руководство (директор, финансовый директор, администратор)
 const SECTIONS = {
-  sales: ['leads', 'calc'],
+  sales: ['leads', 'calc', 'template'],
   callcenter: ['callcenter', 'leads'],
   supply: ['materials', 'pricelist'],
   printer: ['materials', 'pricelist'],
   worker: ['materials', 'pricelist'],
 };
 // calc — отдельный калькулятор для быстрого расчёта (только интерфейс, данные хранятся в браузере сотрудника)
-const ALL_SECTIONS = ['callcenter', 'leads', 'projects', 'calc', 'clients', 'materials', 'pricelist', 'admin'];
+const ALL_SECTIONS = ['callcenter', 'leads', 'projects', 'template', 'calc', 'clients', 'materials', 'pricelist', 'admin'];
 const isFull = (u) => FULL_POSITIONS.includes(u.position);
 const sectionsOf = (u) => (isFull(u) ? ALL_SECTIONS : SECTIONS[u.position] || []);
 const canSection = (u, sec) => sectionsOf(u).includes(sec);
@@ -1305,34 +1305,58 @@ route('DELETE', '/api/leads/:id', (req, p) => {
 route('GET', '/api/clients', (req) => {
   requireSection(req, 'clients');
   const settings = getSettings();
-  const rows = db.prepare(`
-    SELECT p.id, p.number, p.name, p.client_name, p.client_phone, p.client_telegram, p.done_at,
-      l.client_name AS lead_name, l.company AS lead_company, l.phone AS lead_phone, l.client_type AS lead_type
-    FROM projects p LEFT JOIN leads l ON l.id = p.lead_id
-    WHERE p.stage = 'done' ORDER BY p.done_at, p.id`).all();
+  // Заказ = заявка, по которой клиент оплатил и создан проект (статус «Принят»)
+  const leads = db.prepare(`
+    SELECT l.*, p.id AS project_id, p.number AS project_number, p.name AS project_name, p.stage AS project_stage, p.done_at,
+      p.client_telegram, m.name AS manager_name
+    FROM leads l LEFT JOIN projects p ON p.lead_id = l.id LEFT JOIN users m ON m.id = l.manager_id
+    WHERE l.status = 'won' ORDER BY COALESCE(l.closed_at, l.created_at), l.id`).all();
+  // Старые проекты без заявки — тоже заказы
+  const legacy = db.prepare(`SELECT id, number, name, client_name, client_phone, client_telegram, stage, done_at, created_at
+    FROM projects WHERE lead_id IS NULL ORDER BY id`).all();
   const clients = new Map();
-  for (const r of rows) {
-    const phone = r.lead_phone || r.client_phone || '';
-    // Из заявки: имя и компания раздельно. Старый проект без заявки: всё в поле «Клиент»
-    const name = r.lead_name || (r.lead_company ? '' : r.client_name) || '';
-    const company = r.lead_company || '';
-    const key = phoneKey(phone).length >= 7 ? 'p' + phoneKey(phone) : 'n' + String(name || company || r.client_name).trim().toLowerCase();
-    const c = clients.get(key) || { key, name: '', company: '', phone: '', telegram: '', orders: 0, total: 0, first_at: r.done_at, last_at: '', projects: [], ltype: '' };
-    if (r.lead_type) c.ltype = r.lead_type;
+  const add = (o) => {
+    const key = phoneKey(o.phone).length >= 7 ? 'p' + phoneKey(o.phone) : 'n' + String(o.name || o.company || '').trim().toLowerCase();
+    const c = clients.get(key) || { key, name: '', company: '', phone: '', telegram: '', type: '', orders: 0, total: 0, paid: 0, first_at: o.at, last_at: '', list: [] };
     // Новые данные (более поздний заказ) заменяют старые, пустые — не затирают
-    if (name) c.name = name;
-    if (company) c.company = company;
-    if (!c.name && !c.company) c.name = r.client_name || '';
-    // Телефон: берём последний, но запись с «+» (полный формат) не меняем на сокращённую
-    if (phone && (!c.phone || phone.includes('+') || !c.phone.includes('+'))) c.phone = phone;
-    if (r.client_telegram) c.telegram = r.client_telegram;
-    const total = projectTotals(r.id, settings).total;
-    c.orders++; c.total += total; c.last_at = r.done_at;
-    c.projects.push({ id: r.id, number: r.number, name: r.name, done_at: r.done_at, total });
+    if (o.name) c.name = o.name;
+    if (o.company) c.company = o.company;
+    if (o.type) c.type = o.type;
+    if (o.phone && (!c.phone || o.phone.includes('+') || !c.phone.includes('+'))) c.phone = o.phone;
+    if (o.telegram) c.telegram = o.telegram;
+    c.orders++; c.total += o.order.total; c.paid += o.order.paid; c.last_at = o.at;
+    c.list.push(o.order);
     clients.set(key, c);
+  };
+  for (const l of leads) {
+    const total = calcTotals('leads', l.id, settings).total;
+    const full = paidInFull(l.id);
+    const pct = l.pay_percent == null ? 100 : Number(l.pay_percent);
+    add({
+      phone: l.phone, name: l.client_name, company: l.company, telegram: l.client_telegram,
+      type: l.client_type || (l.company ? 'company' : 'private'), at: l.closed_at || l.created_at,
+      order: {
+        lead_id: l.id, at: l.closed_at || l.created_at, service: l.service, manager: l.manager_name || '',
+        total, paid: full ? total : total * pct / 100,
+        pay_method: l.pay_method || '', pay_percent: l.pay_percent, paid_full: full,
+        offer: !!(l.offer && l.offer !== '{}'), offer_sent_at: l.offer_sent_at || '',
+        receipts: receiptsOf(l.id),
+        project_id: l.project_id || null, project_number: l.project_number || '', project_name: l.project_name || '',
+        stage: l.project_stage || '', done_at: l.done_at || '',
+      },
+    });
   }
-  return [...clients.values()].map(({ ltype, ...c }) => ({ ...c, type: ltype || (c.company ? 'company' : 'private'), projects: c.projects.reverse() }))
-    .sort((a, b) => String(b.last_at).localeCompare(String(a.last_at)));
+  for (const p of legacy) {
+    const total = projectTotals(p.id, settings).total;
+    add({
+      phone: p.client_phone, name: p.client_name, company: '', telegram: p.client_telegram, type: '', at: p.done_at || p.created_at,
+      order: { lead_id: null, at: p.done_at || p.created_at, service: p.name, manager: '', total, paid: total, pay_method: '', pay_percent: null,
+        paid_full: true, offer: false, offer_sent_at: '', receipts: [], project_id: p.id, project_number: p.number, project_name: p.name,
+        stage: p.stage, done_at: p.done_at || '' },
+    });
+  }
+  return [...clients.values()].map((c) => ({ ...c, type: c.type || (c.company ? 'company' : 'private'), list: c.list.reverse() }))
+    .sort((x, y) => String(y.last_at).localeCompare(String(x.last_at)));
 });
 
 // Начать с чистого листа: удалить ВСЕ заявки и проекты (с файлами). Только руководство, с подтверждением словом.
