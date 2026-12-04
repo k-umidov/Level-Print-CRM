@@ -247,7 +247,7 @@ If a material with the same name already exists, the higher price is kept.
 
 - Role-based access is checked on the server for every request.
 - Requests that change data are accepted only as JSON (or as file uploads with a strict content type), which together with `SameSite=Strict` cookies protects against cross-site request forgery.
-- Login brute-force protection: 10 failed attempts per 15 minutes per IP address, with the same response time for unknown and known logins.
+- Login: no lockout after wrong passwords (owner's decision); each attempt is slowed by the scrypt password hash, and known and unknown logins take the same time to answer.
 - Uploaded files are checked by type and content (for example, PDF and CorelDRAW signatures). PDFs open in a sandbox; CorelDRAW files are only downloaded.
 - All user data is escaped before it is inserted into the page.
 - Security headers: `X-Frame-Options: DENY`, `frame-ancestors 'none'`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin`.

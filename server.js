@@ -322,10 +322,6 @@ const isLocalPeer = (req) => {
   const a = req.socket.remoteAddress;
   return !a || a === '127.0.0.1' || a === '::1' || a === '::ffff:127.0.0.1';
 };
-function clientIp(req) {
-  const fwd = String(req.headers['x-forwarded-for'] || '').split(',').map((s) => s.trim()).filter(Boolean);
-  return isLocalPeer(req) && fwd.length ? fwd[fwd.length - 1] : (req.socket.remoteAddress || 'local');
-}
 // Cookie с пометкой Secure (только по HTTPS): включается переменной LP_HTTPS=1 или когда прокси сообщает https
 const isHttps = (req) => process.env.LP_HTTPS === '1' || req.socket.encrypted
   || (isLocalPeer(req) && String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https');
@@ -423,20 +419,9 @@ function adminCount() {
   return db.prepare("SELECT COUNT(*) AS c FROM users WHERE role = 'admin' AND active = 1").get().c;
 }
 
-// Простая защита от подбора пароля: 10 неудачных попыток за 15 минут с одного адреса
-const failedLogins = new Map();
+// Блокировки входа после неверных паролей нет (решение владельца): можно пробовать снова сразу.
+// Хеш пароля (scrypt) сам по себе замедляет подбор — каждая попытка проверяется заметное время.
 const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString('hex'));
-// Старые записи о неудачных входах чистим раз в 15 минут, чтобы память не росла
-setInterval(() => { const now = Date.now(); for (const [ip, r] of failedLogins) if (now - r.first > 15 * 60e3) failedLogins.delete(ip); }, 15 * 60e3).unref();
-function tooManyAttempts(ip) {
-  const rec = failedLogins.get(ip);
-  return rec && rec.count >= 10 && Date.now() - rec.first < 15 * 60e3;
-}
-function noteFailure(ip) {
-  const rec = failedLogins.get(ip);
-  if (!rec || Date.now() - rec.first > 15 * 60e3) failedLogins.set(ip, { count: 1, first: Date.now() });
-  else rec.count++;
-}
 
 // ---------- Маршруты API ----------
 const routes = [];
@@ -461,18 +446,12 @@ route('POST', '/api/setup', async (req, _p, res) => {
 });
 
 route('POST', '/api/login', async (req, _p, res) => {
-  const ip = clientIp(req);
-  if (tooManyAttempts(ip)) throw new HttpError(429, 'too_many');
   const b = await readBody(req);
   const user = db.prepare('SELECT * FROM users WHERE login = ?').get(str(b.login, 50));
   // Для несуществующего логина тоже считаем хеш — по времени ответа нельзя узнать, есть ли такой сотрудник
   const passOk = checkPassword(String(b.password || ''), user ? user.pass_hash : DUMMY_HASH);
-  if (!user || !passOk) {
-    noteFailure(ip);
-    throw new HttpError(401, 'bad_credentials');
-  }
+  if (!user || !passOk) throw new HttpError(401, 'bad_credentials');
   if (!user.active) throw new HttpError(403, 'blocked');
-  failedLogins.delete(ip);
   const token = createSession(user.id);
   send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400, req) });
 });
