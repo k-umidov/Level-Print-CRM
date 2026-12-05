@@ -1376,17 +1376,6 @@ route('GET', '/api/templates', (req) => {
     WHERE l.status = 'won'${templateWhere(u)} ORDER BY l.closed_at DESC, l.id DESC`).all()
     .map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: paidInFull(l.id) }));
 });
-// Размер фото в шаблоне — сохраняется у заявки
-route('PUT', '/api/templates/:id', async (req, p) => {
-  const u = requireSection(req, 'template');
-  const l = db.prepare(`SELECT l.id FROM leads l WHERE l.id = ? AND l.status = 'won'${templateWhere(u)}`).get(p.id);
-  if (!l) throw new HttpError(404, 'not_found');
-  const b = await readBody(req);
-  const v = Math.round(Number(b.img_scale));
-  if (!Number.isFinite(v) || v < 40 || v > 200) throw new HttpError(400, 'bad_number');
-  db.prepare('UPDATE leads SET tpl_img_scale = ? WHERE id = ?').run(v, p.id);
-  return { ok: true };
-});
 route('GET', '/api/templates/:id', (req, p) => {
   const u = requireSection(req, 'template');
   const l = db.prepare(`SELECT l.*, p.id AS project_id, p.number AS project_number, m.name AS manager_name
@@ -1398,7 +1387,7 @@ route('GET', '/api/templates/:id', (req, p) => {
   const images = (Array.isArray(offer.images) ? offer.images : []).filter((im) => im && Number(im.photo_id) > 0)
     .map((im) => ({ id: Number(im.photo_id), caption: String(im.caption || '') }))
     .filter((im) => db.prepare('SELECT 1 FROM lead_photos WHERE id = ? AND lead_id = ?').get(im.id, l.id));
-  const total = calcTotals('leads', l.id).total;
+  const tt = calcTotals('leads', l.id), total = tt.total;
   const full = paidInFull(l.id);
   return {
     lead_id: l.id, project_id: l.project_id, code: l.project_number || String(l.id).padStart(4, '0'),
@@ -1413,8 +1402,8 @@ route('GET', '/api/templates/:id', (req, p) => {
       });
     })(),
     client_type: l.client_type || (l.company ? 'company' : 'private'),
-    img_scale: l.tpl_img_scale || 100,
-    total, pay_method: l.pay_method || '', pay_percent: l.pay_percent, paid_full: full,
+    total, subtotal: tt.withMargin, vat: tt.vat, vat_on: l.vat_on !== 0 && tt.vat > 0, vat_rate: getSettings().vat,
+    pay_method: l.pay_method || '', pay_percent: l.pay_percent, paid_full: full,
     paid: full ? total : total * (Number(l.pay_percent) || 0) / 100,
     images, receipts: receiptsOf(l.id).map((r) => ({ id: r.id, mime: r.mime, kind: r.kind })),
   };

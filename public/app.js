@@ -2631,8 +2631,7 @@
       : `<div class="os-big">${esc(d.client_name || d.company || '—')}</div>`;
     // Фото из КП: одно — крупно, несколько — меньше, без пустых мест; размер можно менять
     const n = d.images.length, cols = n <= 3 ? Math.max(n, 1) : Math.ceil(n / 2);
-    const baseH = n <= 1 ? 320 : n === 2 ? 280 : n === 3 ? 220 : 170;
-    const imgH = Math.round(baseH * (d.img_scale || 100) / 100);
+    const imgH = n <= 1 ? 320 : n === 2 ? 280 : n === 3 ? 220 : 170;
     return `<div class="order-sheet">
       <div class="os-top">
         <div class="os-box os-date">${esc(day(d.date))}</div>
@@ -2648,8 +2647,14 @@
       </div>
       <table class="os-table">
         <tr><th>${t('osCounterparty')}</th><td>${who}</td><td class="os-side"><span class="os-big">${esc(d.phone || '—')}</span></td></tr>
-        <tr><th>${t('osMaterial')}</th><td><div class="os-big">${esc(names.join(' + ') || d.service || '—')}</div>${sizes.length ? `<div class="os-sizes">${esc(sizes.join(' + '))}</div>` : ''}</td><td class="os-side"></td></tr>
-        <tr><th>${t('osCalc')}</th><td class="os-items">${d.items.length ? d.items.map((it) => `<div class="os-calc-row"><span class="os-calc-name">${esc(it.name)}</span><span>${money(it.unit_price)} × ${fmt(it.qty)} ${esc(it.unit)}</span><b>${money(it.sum)}</b></div>`).join('') : '—'}</td>
+        <tr><th>${t('osMaterial')}</th>
+          <td class="os-list">${names.length ? names.map((x) => `<div>${esc(x)}</div>`).join('') : `<div>${esc(d.service || '—')}</div>`}</td>
+          <td class="os-side os-list">${sizes.map((x) => `<div>${esc(x)}</div>`).join('')}</td></tr>
+        <tr><th>${t('osCalc')}</th><td class="os-items">${d.items.length ? d.items.map((it) => `<div class="os-calc-row"><span class="os-calc-name">${esc(it.name)}</span><span>${money(it.unit_price)} × ${fmt(it.qty)} ${esc(it.unit)}</span><b>${money(it.sum)}</b></div>`).join('') : '—'}
+          ${d.items.length ? `<div class="os-calc-total">
+            ${d.vat_on ? `<div><span>${t('osSubtotal')}</span><b>${money(d.subtotal)}</b></div><div><span>${t('totalVat', { v: fmt(d.vat_rate) })}</span><b>${money(d.vat)}</b></div>` : ''}
+            <div class="os-calc-grand"><span>${t(d.vat_on ? 'totalAll' : 'totalAllNoVat')}</span><b>${money(d.total)}</b></div>
+          </div>` : ''}</td>
           <td class="os-side"><span class="os-label">${t('osGiven')}</span> <span class="os-big">${fmt(pct)}%</span></td></tr>
         <tr><th>${t('osCost')}</th><td class="os-big">${money(d.total)}${pct < 100 && !d.paid_full ? ` <span class="os-small">/ ${t('osAdvance')} ${money(d.paid)}</span>` : ''}</td>
           <td class="os-side"><span class="os-label">${t('osPayment')}</span> <span class="os-big">${d.pay_method ? esc(payName(d.pay_method)) : '—'}</span></td></tr>
@@ -2668,24 +2673,7 @@
         </div>
       </div>
       <div class="muted small no-print" style="margin-bottom:10px">${t('templateAuto')}</div>
-      ${d.images.length ? `<div class="tpl-size no-print"><label for="tpl-scale">${t('templateImgSize')}</label>
-        <input type="range" id="tpl-scale" min="40" max="200" step="5" value="${Number(d.img_scale) || 100}"><span id="tpl-scale-v">${Number(d.img_scale) || 100}%</span>
-        <button type="button" class="link small" id="tpl-scale-reset">${t('templateImgReset')}</button></div>` : ''}
       <div class="order-wrap">${templateSheetHtml(d)}</div>`);
-    // Размер фото: сразу видно на бланке, сохраняется у заявки
-    const scaleEl = main.querySelector('#tpl-scale');
-    if (scaleEl) {
-      let timer;
-      const apply = (v) => {
-        d.img_scale = v;
-        main.querySelector('#tpl-scale-v').textContent = v + '%';
-        main.querySelector('.order-wrap').innerHTML = templateSheetHtml(d);
-        clearTimeout(timer);
-        timer = setTimeout(() => api('PUT', `/api/templates/${id}`, { img_scale: v }).catch(fail), 400);
-      };
-      scaleEl.addEventListener('input', () => apply(Number(scaleEl.value)));
-      main.querySelector('#tpl-scale-reset').addEventListener('click', () => { scaleEl.value = 100; apply(100); });
-    }
     // Картинка бланка для печати и PDF (альбомный A4)
     const renderSheet = async (scale = 2) => {
       await loadScript('/vendor/html2canvas.min.js');

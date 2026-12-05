@@ -1124,3 +1124,9 @@ button.primary.step-next-btn:hover { background: var(--ok); }
 .os-calc-row:last-child { border-bottom: none; }
 .os-calc-name { overflow-wrap: anywhere; }
 @media (max-width: 800px) { .os-calc-row { grid-template-columns: 1fr auto; } .os-calc-row .os-calc-name { grid-column: 1 / -1; } }
+/* Шаблон: списки материалов и размеров, итог просчёта */
+.os-list > div { padding: 3px 0; font-size: 17px; line-height: 1.35; border-bottom: 1px dashed #c9c4e0; }
+.os-list > div:last-child { border-bottom: none; }
+.os-calc-total { margin-top: 6px; padding-top: 6px; border-top: 2px solid #c9c4e0; }
+.os-calc-total > div { display: flex; justify-content: space-between; gap: 14px; padding: 2px 0; }
+.os-calc-grand { font-size: 18px; }
