@@ -1,6 +1,6 @@
 # LevelPrint CRM
 
-A lightweight CRM for **LevelPrint**, an advertising production company in Tashkent (signage, banners, 3D letters, lightboxes, printing, installation). It covers the whole path of an order: a client calls, the call center registers a request, a sales manager calculates the price and sends a commercial offer, the client pays, and production takes the project through design, printing, assembly and installation until it is finished and the client goes into the client base.
+A lightweight CRM for **LevelPrint**, an advertising production company in Tashkent (signage, banners, 3D letters, lightboxes, printing, installation). It covers the whole path of an order: a client calls, the call center registers a request, a sales manager calculates the price and sends a commercial offer, the client pays, the manager gets a ready **project template** (order sheet) for production, the client goes into the client base, and management takes the project through design, printing, assembly and installation until it is finished.
 
 The interface is available in **Russian** and **Uzbek (Latin)**, has light and dark themes, and works on phones, tablets and laptops.
 
@@ -27,33 +27,51 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 ## Features
 
 ### Call center
-- A form for incoming calls: phone, client type (**company** — then the company name is required and the name field becomes the contact person — or **private person** — then the name is required), client name, requested service (grouped drop-down with search), source (call, Telegram, Instagram, website, walk-in, other), operator comment and the responsible sales manager.
-- **Duplicate check:** when a phone number is typed, the form shows earlier requests and projects for that number and fills in the client's name.
-- The operator sees only a short list of requests: no prices, offers or payments.
+- A form for incoming calls: phone, client type (**company** — then the company name is required and the name field becomes the contact person — or **private person** — then the name is required), client name, requested service (grouped drop-down with search), source (call, Telegram, Instagram, website, walk-in, other), operator comment and the responsible sales manager (required; only sales managers are listed).
+- **Duplicate check:** when a phone number is typed, the form shows earlier requests for that number and fills in the client's name.
+- The operator sees only a short list of requests: no prices, offers, payments or projects, and cannot open a request card.
 
 ### Requests (leads)
-- A list with status tabs, a search, day/calendar filters, sorting by date, the "only mine" switch and the conversion rate.
+- A list with status tabs — **All** (first, opened by default), **New**, **In process**, **Awaiting payment** (including partly prepaid orders waiting for the rest), **Paid** (paid 100%) and **Lost** — plus a search, day/calendar filters, sorting by date, the "only mine" switch and the conversion rate.
 - A request card with a big **Done** button at the bottom of each step (request → calculation → offer → payment). Pressing it saves the step and moves the request to the next one; on the payment step it creates the project.
 - The request card has:
   - progress steps: *New → Manager called back → Offer sent (optional) → Client agreed, awaiting payment → Paid, project created*, or *Lost*;
   - client details with a one-tap **Call** button;
   - the manager's notes: order details, sizes and a call-back reminder (overdue reminders are highlighted);
-  - a separate **Calculation** tab: materials from the database, items from the price list or manual lines, with a margin per project and per line and a VAT switch;
+  - a separate **Calculation** tab: materials from the database, items from the price list or manual lines, with a margin per project and per line; the **VAT 12%** switch sits in the totals, right above "Total to pay";
   - an optional **Commercial offer** tab (see below);
-  - a separate **Payment** tab (opens when the client agrees): method (bank transfer, Click, Payme, Uzum Bank), prepaid percentage (50%, 100% or custom) and the payment receipt (photo or PDF);
+  - a separate **Payment** tab (opens when the client agrees): method (bank transfer, Click, Payme, Uzum Bank), prepaid percentage (30%, 50%, 100% or custom) and the payment receipt (photo or PDF);
   - a history of every action and free comments.
 - Closing a request as **Lost** requires a reason (too expensive, chose a competitor, timing, no longer relevant, unreachable, other) and a comment.
 
 ### Commercial offer (KP)
 - **Optional.** A manager can prepare and send an offer, but a request can move to "Client agreed" and become a project without one.
 - Generated from the request's calculation and the company's details.
-- The manager edits only **what is to be made** (the end of the sentence "Dear client, <company or name>! LevelPrint offers to make …"), the images and the **prepayment** (30%, 50% or 100%; the remainder line disappears at 100%).
-- Everything else is fixed: the number (= request number), city, date, client, title (КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ / TIJORAT TAKLIFI), prices (always taken from the calculation), terms (prepayment and "5–10 days after the layout is approved"), closing and signature.
+- The manager edits only:
+  - **what is to be made** (the end of the sentence "Dear client, <company or name>! LevelPrint offers to make …");
+  - **photos** — one upload button, several photos at once; their size in the document is chosen automatically by the number of photos (one photo large, several smaller) so they fill the space without gaps;
+  - the **prepayment** (30%, 50% or 100%; the remainder line disappears at 100%);
+  - the **production time** (by default "5–10 days after the layout is approved");
+  - the **executor** and the **executor's phone** (by default taken from the company details).
+- Everything else is fixed: the number (= request number), city, date, client, title (КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ / TIJORAT TAKLIFI), prices (always taken from the calculation), payment methods with bank details and QR codes, closing and the director's signature.
 - Russian and Uzbek versions; texts can be translated automatically through Google Translate.
 - Export to **PDF**, fitted onto a single A4 page. There is no print button.
 - Payment block with bank details and Click/Payme QR codes.
 
+### Project template (order sheet)
+- When a manager closes a request (the client paid and the project is created), the **project template** of that request opens automatically. It is also available as a separate menu item with a searchable list.
+- The template is a printable order sheet with the request code, filled in **automatically** from the request:
+  - top: date, code (= request number) and the manager;
+  - photos from the commercial offer (sized automatically by their number) and the payment receipt;
+  - **Counterparty / Contact phone:** the client's name for a private person, or the company name and the contact person for a company; the phone in the next column;
+  - **Material / Size:** the list of materials from the calculation, and next to each one the quantity with its unit (m², sheets, pcs…);
+  - **Calculation:** each material on its own line with the unit price × quantity and the line total, then the total below the list (with VAT and the amount without VAT if VAT is on);
+  - **Order cost / Advance** and the paid percentage and payment method.
+- Save as PDF or print (landscape A4).
+- Sales managers see the templates of their own requests; management sees all.
+
 ### Projects
+- Visible to **management only** (director, financial director, administrator). Sales managers and the call center do not see projects at all: in requests they get a link to the project template instead.
 - A project is created **only from an approved request**: the client agreed, the payment method and percentage are set and the first receipt is uploaded. A commercial offer is not required. The project is created at once: its code is the request number (0001, or 0001-2 if taken) and its name is the service and the client.
 - The request's calculation, margin, VAT and commercial offer are copied into the project and **locked**: the price and the offer cannot change in the project, and later edits of the offer in the request do not affect it.
 - Tabs: calculation (read-only), payment, client, project info (address, map link, current location, description, photos) and commercial offer. The offer tab is always present; if no offer was prepared for the request, it says so.
@@ -72,11 +90,12 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 
 ### Client base
 - Visible to management only (director, financial director, administrator).
-- Every client with at least one finished project.
+- A client appears here **as soon as an order is accepted** (the client paid and the project is created), not only after the project is finished.
 - Name, phone (tap to call), Telegram, and the type: **company** or **private person**.
-- Number of orders, total amount, date of the last order, and the list of the client's orders with links to the projects.
+- Totals at the top: clients, orders, total amount and the amount actually paid.
+- For each client: how many times they ordered, the total amount, the paid amount and the date of the last order. Tapping a client opens **all their orders**, each with the date, manager, service and amount, the **payment** (method, percentage, paid in full or partly, links to the receipts including the final one), the **commercial offer** (link and the date it was sent) and the **project** with its current stage.
 - Clients are merged by phone number (the last 9 digits), so repeat orders appear under one client even if the number was typed differently.
-- Search by name, company, phone or project code; filter by client type.
+- Search by name, company, phone, service or code; filter by client type.
 
 ### Materials and price list
 - **Materials and services:** cost prices with categories, units, a category filter and sorting.
@@ -105,15 +124,17 @@ Client calls
 Call center ── creates a request and assigns a sales manager
    │
    ▼
-Request: New ──► In work ──► (Offer sent, optional) ──► Awaiting payment ──► Paid ──► Project
-                    │                             │
-                    └──────────► Lost (reason + comment) ◄────────┘
+Request: New ──► In process ──► (Offer sent, optional) ──► Awaiting payment ──► Paid ──► Project
+                    │                                │
+                    └────────────► Lost (reason + comment) ◄─────────┘
+                                                                         │
+                                         ┌───────────────────────────────┤
+                                         ▼                               ▼
+                         Project template (order sheet)            Client base
+                         for the sales manager
 
-Project: Order accepted ─► Design ─► Print ─► Assembly ─► Installation ─► Done
-                                                             (result photo + full payment)
-   │
-   ▼
-Client base
+Project (management): Order accepted ─► Design ─► Print ─► Assembly ─► Installation ─► Done
+                                                                    (result photo + full payment)
 ```
 
 ---
@@ -124,10 +145,10 @@ Access is checked on the **server**. A closed section does not open even by a di
 
 | Position | Sections |
 |---|---|
-| Director, Financial director, Administrator | Everything, including the client base and the admin panel; deleting any requests and projects (also won requests and finished projects); clearing all orders; reopening finished projects |
-| Sales manager | Requests, projects, finished projects, calculator; calculations, offers, payments, project creation, work stages |
-| Call center operator | Call center and a short list of requests (no prices, offers or payments) |
-| Supply manager, Printer, Worker | Projects, finished projects, materials, price list; changing work stages, uploading design and result photos |
+| Director, Financial director, Administrator | Everything: projects, finished projects, project templates, client base, admin panel; deleting any requests and projects (also won requests and finished projects); clearing all orders; reopening finished projects |
+| Sales manager | Requests, project templates (of their own requests), calculator; calculations, offers, payments, closing requests. No access to projects |
+| Call center operator | Call center and a short list of requests (no prices, offers, payments or projects; request cards do not open) |
+| Supply manager, Printer, Worker | Materials and price list |
 
 ---
 
@@ -141,7 +162,7 @@ For each line:
 
 For the whole order:
 
-- `VAT = (with margin) × VAT rate` (12% by default, can be switched off per request or project)
+- `VAT = (with margin) × VAT rate` (12% by default, can be switched off per request with the switch in the totals)
 - `total = with margin + VAT`
 
 ---
@@ -170,7 +191,7 @@ levelprint-crm/
 │   ├── styles.css       # Styles, dark theme, responsive layout
 │   ├── payments/        # Click and Payme logos and QR codes
 │   └── vendor/          # html2canvas, jsPDF
-├── scripts/             # Import of materials and the price list
+├── scripts/             # Import of materials and the price list, password reset (reset-password.js)
 ├── import/              # Source data for the import (JSON)
 ├── DEPLOY.md            # Step-by-step deployment to the ahost (cPanel) hosting, in Russian
 └── data/                # Created automatically, not in git: database and uploaded files
@@ -213,7 +234,7 @@ LP_DATA_DIR=/tmp/lp-test PORT=3123 node server.js
 Production runs on **ahost.uz** shared hosting (cPanel, *Setup Node.js App*) at https://levelprintcrm.uz. Step-by-step instructions in Russian are in [DEPLOY.md](DEPLOY.md).
 
 To update the site:
-1. Upload an archive with `server.js`, `package.json` and the `public/` folder into the application folder.
+1. Upload an archive with `server.js`, `package.json`, the `public/` and `scripts/` folders into the application folder.
 2. Extract it; the `data/` folder is not touched.
 3. Press **Restart** in *Setup Node.js App*.
 

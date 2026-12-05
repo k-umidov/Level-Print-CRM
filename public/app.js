@@ -1742,7 +1742,7 @@
           <td class="${l.manager_name ? '' : 'muted'}" data-label="${esc(t('manager'))}">${esc(l.manager_name || t('notAssigned'))}</td>
           <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? `<b>${money(l.total)}</b>` : '<span class="muted">—</span>'}</td>
           <td class="m-status">${statusTag(l.status)}${l.next_call_at && ['new', 'in_work', 'agreed'].includes(l.status)
-            ? `<div class="small ${isOverdue(l) ? 'overdue' : 'muted'}">${t('nextCall')}: ${whenLocal(l.next_call_at)}</div>` : ''}${l.project_number ? `<div class="small muted">${t('project')} №${esc(l.project_number)}</div>` : ''}</td>
+            ? `<div class="small ${isOverdue(l) ? 'overdue' : 'muted'}">${t('nextCall')}: ${whenLocal(l.next_call_at)}</div>` : ''}${l.project_number && has('projects') ? `<div class="small muted">${t('project')} №${esc(l.project_number)}</div>` : ''}</td>
           ${isAdmin() ? `<td class="num m-del"><button class="icon" data-del-lead="${l.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button></td>` : ''}
         </tr>`).join('') : `<tr><td colspan="9" class="empty">${emptyText}</td></tr>`}</tbody>
     </table></div>`;
@@ -2104,7 +2104,7 @@
       </div>
       <ol class="steps ${lead.status === 'lost' ? 'is-lost' : ''}">${steps.map((s, i) => `<li class="${stepClass(s, i)}">${t('step_' + s)}${s === 'offer' && !offerSent ? `<small>${t(i < at ? 'stepSkipped' : 'stepOptional')}</small>` : ''}</li>`).join('')}${lead.status === 'lost' ? `<li class="lost">${t('lead_lost')}</li>` : ''}</ol>
       ${lead.status === 'lost' ? `<div class="card banner banner-lost"><b>${t('lostReason')}: ${t('lost_' + lead.lost_reason)}</b><p>${esc(lead.lost_comment)}</p><div class="muted small">${when(lead.closed_at)}</div></div>` : ''}
-      ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id && has('projects') ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}</div>` : ''}
+      ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id && has('projects') ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}${!has('projects') && has('template') ? ` <a class="btn-link" href="#/template/${Number(lead.id)}">${t('navTemplate')}</a>` : ''}</div>` : ''}
       ${can && actions ? `<div class="card lead-actions"><div class="muted">${t(lead.status === 'lost' ? 'hint_lost' : 'hint_flow')}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
       <nav class="tabs" role="tablist">
         <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
