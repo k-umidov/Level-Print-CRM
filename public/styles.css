@@ -1097,3 +1097,30 @@ button.primary.step-next-btn:hover { background: var(--ok); }
   .os-table th { width: 30%; font-size: 13px; }
   .os-big { font-size: 17px; }
 }
+
+/* КП: фото по количеству — одно крупно, несколько меньше, без пустых мест */
+.of-imgs { display: grid; gap: 4mm; margin: 3mm 0 4mm; }
+.of-imgs .of-img img { width: 100%; height: 100%; max-height: none; object-fit: contain; }
+.of-imgs .of-img { height: var(--of-h); display: flex; align-items: center; justify-content: center; }
+.of-n-1 { grid-template-columns: 1fr; --of-h: 100mm; }
+.of-n-2 { grid-template-columns: 1fr 1fr; --of-h: 72mm; }
+.of-n-3 { grid-template-columns: repeat(3, 1fr); --of-h: 56mm; }
+.of-n-4 { grid-template-columns: 1fr 1fr; --of-h: 50mm; }
+.of-n-5, .of-n-6 { grid-template-columns: repeat(3, 1fr); --of-h: 44mm; }
+/* Редактор КП: миниатюры загруженных фото */
+.of-photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px; }
+.of-photo { position: relative; margin: 0; aspect-ratio: 4 / 3; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; background: var(--bg); }
+.of-photo img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.of-photo .ph-del { position: absolute; top: 6px; right: 6px; background: rgba(0, 0, 0, .55); color: #fff; border: none; }
+/* Шаблон: фото по количеству и регулятор размера */
+.os-images { display: grid; gap: 14px; width: 100%; align-items: center; }
+.os-images figure { margin: 0; max-width: none; height: var(--os-img-h, 300px); display: flex; align-items: center; justify-content: center; }
+.os-images img { width: 100%; height: 100%; max-height: none; object-fit: contain; }
+.os-media { min-height: 0; }
+.tpl-size { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin: 0 0 12px; }
+.tpl-size input[type=range] { width: 220px; height: auto; padding: 0; }
+.os-sizes { font-size: 16px; color: #333; margin-top: 4px; }
+.os-calc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 14px; padding: 3px 0; border-bottom: 1px dashed #c9c4e0; }
+.os-calc-row:last-child { border-bottom: none; }
+.os-calc-name { overflow-wrap: anywhere; }
+@media (max-width: 800px) { .os-calc-row { grid-template-columns: 1fr auto; } .os-calc-row .os-calc-name { grid-column: 1 / -1; } }

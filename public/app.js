@@ -1268,7 +1268,7 @@
       bullets: F.bullets,
       conditions: [F.pay(prepay), F.termPrefix + (term || F.termDefault)].join('\n'),
       closing: F.closing,
-      images: Array.isArray(s.images) ? s.images : F.captions.map((caption) => ({ photo_id: null, caption })),
+      images: (Array.isArray(s.images) ? s.images : []).filter((im) => im && im.photo_id),
       rows, vat: ctx.vat_on !== 0,
       signerName: state.company.director || '',
       // Исполнитель и телефон: вводит менеджер; по умолчанию — из реквизитов компании
@@ -1306,10 +1306,7 @@
     // В документ попадают только загруженные изображения; пустые места не показываются
     const shown = (o.images || []).filter((im) => im.photo_id);
     const imgs = shown.map((im) => `
-      <figure class="of-img">
-        <img src="${esc(offerPhotoUrl(im.photo_id))}" alt="${esc(im.caption)}">
-        ${im.caption ? `<figcaption>${esc(im.caption)}</figcaption>` : ''}
-      </figure>`).join('');
+      <figure class="of-img"><img src="${esc(offerPhotoUrl(im.photo_id))}" alt=""></figure>`).join('');
     return `
       <article class="offer-sheet" lang="${L}">
         <header class="of-head"><img src="/offer-logo.png" alt="LevelPrint by Sports Unlimited"></header>
@@ -1321,7 +1318,7 @@
         <h1 class="of-title">${esc(o.title)}</h1>
         ${o.intro ? `<p class="of-intro">${esc(o.intro)}</p>` : ''}
         ${lines(o.bullets).length ? `<ul class="of-list">${lines(o.bullets).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
-        ${shown.length ? `<div class="of-imgs of-imgs-${Math.min(shown.length, 3)}">${imgs}</div>` : ''}
+        ${shown.length ? `<div class="of-imgs of-n-${Math.min(shown.length, 6)}">${imgs}</div>` : ''}
         <h2 class="of-h2">${d('price')}</h2>
         <table class="of-table ${o.vat ? 'with-vat' : ''}">
           <thead><tr>
@@ -1578,7 +1575,8 @@
             <div class="of-what-pre">${esc(F.greet(o.to))} ${esc(F.lead(brand))} …</div>
             <textarea id="of-what" rows="2" maxlength="500" placeholder="${esc(t('ofWhatPh'))}">${esc(o.what)}</textarea></div>
           ${stat(t('ofBullets'), F.bullets, true)}</div>`)}
-        ${section(t('ofSecImages'), `<div class="of-slots" id="of-slots"></div><button type="button" id="of-add-img" style="margin-top:10px">${t('ofAddImage')}</button>`, t('ofImagesHint'))}
+        ${section(t('ofSecImages'), `<div class="of-photos" id="of-slots"></div>
+          <label class="upload-btn" style="margin-top:10px"><input type="file" id="of-up" accept="image/*" multiple hidden>${t('ofUploadPhotos')}</label>`, t('ofImagesHint'))}
         ${section(t('ofSecPrice'), `
           <div class="table-wrap"><table class="table of-rows m-cards">
             <thead><tr><th style="width:36px">№</th><th>${t('materialName')}</th><th>${t('unit')}</th><th class="num">${t('colQty')}</th><th class="num">${t('ofUnitPrice')}</th><th class="num">${t('ofSum')}</th></tr></thead>
@@ -1626,43 +1624,41 @@
 
       // Изображения
       const drawSlots = () => {
-        area.querySelector('#of-slots').innerHTML = o.images.map((im, i) => `
-          <div class="of-slot" data-i="${i}">
-            <div class="of-slot-img">${im.photo_id ? `<img src="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" alt="">` : `<span class="muted">${t('offerImageSpace')}</span>`}</div>
-            <input data-cap value="${esc(im.caption)}" placeholder="${esc(t('ofCaption'))}" aria-label="${esc(t('ofCaption'))}" maxlength="300">
-            <div class="of-slot-actions">
-              <label class="upload-btn small"><input type="file" accept="image/*" hidden data-up>${t(im.photo_id ? 'ofReplace' : 'ofUpload')}</label>
-              ${im.photo_id ? `<button type="button" data-clear>${t('ofRemovePhoto')}</button>` : ''}
-              <button type="button" class="icon" data-drop title="${t('ofRemoveSlot')}" aria-label="${t('ofRemoveSlot')}">✕</button>
-            </div>
-          </div>`).join('') || `<div class="muted">${t('ofNoImages')}</div>`;
+        o.images = o.images.filter((im) => im.photo_id);
+        area.querySelector('#of-slots').innerHTML = o.images.length ? o.images.map((im, i) => `
+          <figure class="of-photo" data-i="${i}">
+            <img src="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" alt="">
+            <button type="button" class="icon ph-del" data-drop title="${t('ofRemovePhoto')}" aria-label="${t('ofRemovePhoto')}">✕</button>
+          </figure>`).join('') : `<div class="receipt-empty">${t('ofNoImages')}</div>`;
       };
       drawSlots();
       const slots = area.querySelector('#of-slots');
       const dropPhoto = (id) => { if (id) cfg.deletePhoto(id).catch(() => {}); };
-      slots.addEventListener('input', (e) => { if (e.target.matches('[data-cap]')) { o.images[Number(e.target.closest('.of-slot').dataset.i)].caption = e.target.value; saveSoon(); } });
       slots.addEventListener('click', (e) => {
-        const slot = e.target.closest('.of-slot'); if (!slot) return;
-        const i = Number(slot.dataset.i);
-        if (e.target.closest('[data-clear]')) { dropPhoto(o.images[i].photo_id); o.images[i].photo_id = null; drawSlots(); save(); }
-        else if (e.target.closest('[data-drop]')) { dropPhoto(o.images[i].photo_id); o.images.splice(i, 1); drawSlots(); save(); }
+        const fig = e.target.closest('.of-photo'); if (!fig || !e.target.closest('[data-drop]')) return;
+        const i = Number(fig.dataset.i);
+        dropPhoto(o.images[i].photo_id); o.images.splice(i, 1); drawSlots(); save();
       });
-      slots.addEventListener('change', async (e) => {
-        if (!e.target.matches('[data-up]') || !e.target.files[0]) return;
-        const i = Number(e.target.closest('.of-slot').dataset.i);
-        const f = e.target.files[0];
-        status.textContent = t('uploading', { n: 1, total: 1 });
-        try {
-          const file = await shrinkImage(f);
-          const res = await fetch(cfg.uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'offer' }, body: file });
-          const data = await res.json().catch(() => ({}));
-          if (!res.ok) throw Object.assign(new Error(data.error || 'unknown'), { code: data.error });
-          dropPhoto(o.images[i].photo_id);
-          o.images[i].photo_id = data.id;
-          drawSlots(); save();
-        } catch (err) { status.textContent = ''; toast(errText(err), true); }
+      // Несколько фото сразу: размер в документе подбирается по количеству
+      area.querySelector('#of-up').addEventListener('change', async (e) => {
+        const files = [...e.target.files];
+        e.target.value = '';
+        let ok = 0;
+        for (const [n, f] of files.entries()) {
+          status.textContent = t('uploading', { n: n + 1, total: files.length });
+          try {
+            const file = await shrinkImage(f);
+            const res = await fetch(cfg.uploadUrl, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'offer' }, body: file });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw Object.assign(new Error(data.error || 'unknown'), { code: data.error });
+            o.images.push({ photo_id: data.id, caption: '' });
+            ok++;
+          } catch (err) { toast(errText(err), true); }
+        }
+        status.textContent = '';
+        drawSlots(); save();
+        if (ok) toast(t('photosUploaded', { n: ok }));
       });
-      area.querySelector('#of-add-img').addEventListener('click', () => { o.images.push({ photo_id: null, caption: '' }); drawSlots(); saveSoon(); });
     };
 
     const drawDoc = () => { area.innerHTML = `<div class="offer-wrap">${offerSheetHtml(o)}</div>`; };
@@ -2627,8 +2623,16 @@
     const day = (s) => { if (!s) return ''; const x = new Date(String(s).replace(' ', 'T') + 'Z'); return `${String(x.getDate()).padStart(2, '0')}.${String(x.getMonth() + 1).padStart(2, '0')}.${x.getFullYear()}`; };
     const pct = d.pay_percent == null ? 100 : Number(d.pay_percent);
     const receipt = d.receipts.find((r) => r.kind !== 'final') || d.receipts[0];
-    const items = d.items.map((it) => `${it.name} — ${fmt(it.qty)} ${it.unit}`);
-    const material = [d.service, d.what && d.what !== d.service ? d.what : '', d.sizes].filter(Boolean).join(' · ');
+    // Материал: названия из калькуляции; размер: количество и ед. изм. каждой позиции
+    const names = d.items.map((it) => it.name).filter(Boolean);
+    const sizes = d.items.map((it) => `${fmt(it.qty)} ${it.unit}`);
+    const who = d.client_type === 'company' && d.company
+      ? `<div class="os-big"><b>${esc(d.company)}</b></div>${d.client_name ? `<div>${esc(d.client_name)}</div>` : ''}`
+      : `<div class="os-big">${esc(d.client_name || d.company || '—')}</div>`;
+    // Фото из КП: одно — крупно, несколько — меньше, без пустых мест; размер можно менять
+    const n = d.images.length, cols = n <= 3 ? Math.max(n, 1) : Math.ceil(n / 2);
+    const baseH = n <= 1 ? 320 : n === 2 ? 280 : n === 3 ? 220 : 170;
+    const imgH = Math.round(baseH * (d.img_scale || 100) / 100);
     return `<div class="order-sheet">
       <div class="os-top">
         <div class="os-box os-date">${esc(day(d.date))}</div>
@@ -2637,15 +2641,15 @@
         <div class="os-box os-manager">${esc(d.manager || '—')}</div>
       </div>
       <div class="os-media">
-        <div class="os-images">${d.images.length ? d.images.map((im) => `<figure><img src="/api/lead-photos/${Number(im.id)}" alt="${esc(im.caption)}"></figure>`).join('') : `<div class="os-noimg">${t('templateNoImages')}</div>`}</div>
+        <div class="os-images" style="grid-template-columns:repeat(${cols}, minmax(0, 1fr));--os-img-h:${imgH}px">${n ? d.images.map((im) => `<figure><img src="/api/lead-photos/${Number(im.id)}" alt=""></figure>`).join('') : `<div class="os-noimg">${t('templateNoImages')}</div>`}</div>
         <div class="os-receipt">${receipt ? (receipt.mime === 'application/pdf'
           ? `<a class="os-pdf" href="/api/receipts/${Number(receipt.id)}" target="_blank" rel="noopener">PDF<br><span>${t('receiptTitle')}</span></a>`
           : `<img src="/api/receipts/${Number(receipt.id)}" alt="${esc(t('receiptTitle'))}">`) : `<div class="os-noimg">${t('receiptNone')}</div>`}</div>
       </div>
       <table class="os-table">
-        <tr><th>${t('osCounterparty')}</th><td>${esc([d.company, d.client_name].filter(Boolean).join(' · '))}${d.phone ? `<div class="os-big">${esc(d.phone)}</div>` : ''}</td><td class="os-side"></td></tr>
-        <tr><th>${t('osMaterial')}</th><td class="os-big">${esc(material || '—')}</td><td class="os-side"></td></tr>
-        <tr><th>${t('osCalc')}</th><td class="os-items">${items.length ? items.map((x) => `<div>${esc(x)}</div>`).join('') : '—'}</td>
+        <tr><th>${t('osCounterparty')}</th><td>${who}</td><td class="os-side"><span class="os-big">${esc(d.phone || '—')}</span></td></tr>
+        <tr><th>${t('osMaterial')}</th><td><div class="os-big">${esc(names.join(' + ') || d.service || '—')}</div>${sizes.length ? `<div class="os-sizes">${esc(sizes.join(' + '))}</div>` : ''}</td><td class="os-side"></td></tr>
+        <tr><th>${t('osCalc')}</th><td class="os-items">${d.items.length ? d.items.map((it) => `<div class="os-calc-row"><span class="os-calc-name">${esc(it.name)}</span><span>${money(it.unit_price)} × ${fmt(it.qty)} ${esc(it.unit)}</span><b>${money(it.sum)}</b></div>`).join('') : '—'}</td>
           <td class="os-side"><span class="os-label">${t('osGiven')}</span> <span class="os-big">${fmt(pct)}%</span></td></tr>
         <tr><th>${t('osCost')}</th><td class="os-big">${money(d.total)}${pct < 100 && !d.paid_full ? ` <span class="os-small">/ ${t('osAdvance')} ${money(d.paid)}</span>` : ''}</td>
           <td class="os-side"><span class="os-label">${t('osPayment')}</span> <span class="os-big">${d.pay_method ? esc(payName(d.pay_method)) : '—'}</span></td></tr>
@@ -2664,7 +2668,24 @@
         </div>
       </div>
       <div class="muted small no-print" style="margin-bottom:10px">${t('templateAuto')}</div>
+      ${d.images.length ? `<div class="tpl-size no-print"><label for="tpl-scale">${t('templateImgSize')}</label>
+        <input type="range" id="tpl-scale" min="40" max="200" step="5" value="${Number(d.img_scale) || 100}"><span id="tpl-scale-v">${Number(d.img_scale) || 100}%</span>
+        <button type="button" class="link small" id="tpl-scale-reset">${t('templateImgReset')}</button></div>` : ''}
       <div class="order-wrap">${templateSheetHtml(d)}</div>`);
+    // Размер фото: сразу видно на бланке, сохраняется у заявки
+    const scaleEl = main.querySelector('#tpl-scale');
+    if (scaleEl) {
+      let timer;
+      const apply = (v) => {
+        d.img_scale = v;
+        main.querySelector('#tpl-scale-v').textContent = v + '%';
+        main.querySelector('.order-wrap').innerHTML = templateSheetHtml(d);
+        clearTimeout(timer);
+        timer = setTimeout(() => api('PUT', `/api/templates/${id}`, { img_scale: v }).catch(fail), 400);
+      };
+      scaleEl.addEventListener('input', () => apply(Number(scaleEl.value)));
+      main.querySelector('#tpl-scale-reset').addEventListener('click', () => { scaleEl.value = 100; apply(100); });
+    }
     // Картинка бланка для печати и PDF (альбомный A4)
     const renderSheet = async (scale = 2) => {
       await loadScript('/vendor/html2canvas.min.js');

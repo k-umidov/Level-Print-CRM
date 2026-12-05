@@ -206,6 +206,8 @@ if (!hasColumn('leads', 'offer')) db.exec("ALTER TABLE leads ADD COLUMN offer TE
 if (!hasColumn('leads', 'offer_sent_at')) db.exec("ALTER TABLE leads ADD COLUMN offer_sent_at TEXT NOT NULL DEFAULT ''");
 // Чек первой оплаты (заявка) или второй оплаты — остатка (проект)
 if (!hasColumn('lead_receipts', 'kind')) db.exec("ALTER TABLE lead_receipts ADD COLUMN kind TEXT NOT NULL DEFAULT 'first'");
+// Размер фото в шаблоне проекта (в процентах, 100 — по умолчанию)
+if (!hasColumn('leads', 'tpl_img_scale')) db.exec('ALTER TABLE leads ADD COLUMN tpl_img_scale INTEGER NOT NULL DEFAULT 100');
 if (!hasColumn('leads', 'pay_percent')) db.exec('ALTER TABLE leads ADD COLUMN pay_percent REAL');
 if (!hasColumn('leads', 'pay_method')) db.exec("ALTER TABLE leads ADD COLUMN pay_method TEXT NOT NULL DEFAULT ''");
 const PAY_METHODS = ['transfer', 'click', 'payme', 'uzum'];
@@ -1374,6 +1376,17 @@ route('GET', '/api/templates', (req) => {
     WHERE l.status = 'won'${templateWhere(u)} ORDER BY l.closed_at DESC, l.id DESC`).all()
     .map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: paidInFull(l.id) }));
 });
+// Размер фото в шаблоне — сохраняется у заявки
+route('PUT', '/api/templates/:id', async (req, p) => {
+  const u = requireSection(req, 'template');
+  const l = db.prepare(`SELECT l.id FROM leads l WHERE l.id = ? AND l.status = 'won'${templateWhere(u)}`).get(p.id);
+  if (!l) throw new HttpError(404, 'not_found');
+  const b = await readBody(req);
+  const v = Math.round(Number(b.img_scale));
+  if (!Number.isFinite(v) || v < 40 || v > 200) throw new HttpError(400, 'bad_number');
+  db.prepare('UPDATE leads SET tpl_img_scale = ? WHERE id = ?').run(v, p.id);
+  return { ok: true };
+});
 route('GET', '/api/templates/:id', (req, p) => {
   const u = requireSection(req, 'template');
   const l = db.prepare(`SELECT l.*, p.id AS project_id, p.number AS project_number, m.name AS manager_name
@@ -1392,7 +1405,15 @@ route('GET', '/api/templates/:id', (req, p) => {
     date: l.closed_at || l.created_at, manager: l.manager_name || '',
     client_name: l.client_name, company: l.company, phone: l.phone, service: l.service, what: String(offer.what || ''),
     details: l.details || '', sizes: l.sizes || '',
-    items: db.prepare('SELECT name, unit, qty FROM lead_items WHERE lead_id = ? ORDER BY id').all(l.id),
+    items: (() => {
+      const m = l.margin ?? getSettings().margin;
+      return db.prepare('SELECT name, unit, qty, price, margin, source FROM lead_items WHERE lead_id = ? ORDER BY id').all(l.id).map((it) => {
+        const unitPrice = Math.round(it.price * (it.source === 'price' ? 1 : (it.margin ?? m)) * 100) / 100;
+        return { name: it.name, unit: it.unit, qty: it.qty, unit_price: unitPrice, sum: Math.round(unitPrice * it.qty * 100) / 100 };
+      });
+    })(),
+    client_type: l.client_type || (l.company ? 'company' : 'private'),
+    img_scale: l.tpl_img_scale || 100,
     total, pay_method: l.pay_method || '', pay_percent: l.pay_percent, paid_full: full,
     paid: full ? total : total * (Number(l.pay_percent) || 0) / 100,
     images, receipts: receiptsOf(l.id).map((r) => ({ id: r.id, mime: r.mime, kind: r.kind })),
