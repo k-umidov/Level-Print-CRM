@@ -2668,7 +2668,7 @@
         <div><div class="muted"><a href="#/template">${t('templateTitle')}</a> · ${t('leadNo', { n: leadNo(d.lead_id) })}</div><h1>${t('templateCode')} ${esc(d.code)}</h1></div>
         <div class="actions">
           ${d.project_id && has('projects') ? `<a class="btn-link" href="#/project/${Number(d.project_id)}">${t('project')}</a>` : ''}
-          <button id="tpl-pdf">${t('ofSavePdf')}</button>
+          <button id="tpl-pdf">${t('templateSaveImg')}</button>
           <button class="primary" id="tpl-print">${t('print')}</button>
         </div>
       </div>
@@ -2695,14 +2695,12 @@
       finally { btn.disabled = false; btn.textContent = label; }
     };
     main.querySelector('#tpl-pdf').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+      // Бланк сохраняется картинкой (JPG) — удобно отправить в Telegram или открыть на телефоне
       const canvas = await renderSheet(2);
-      await loadScript('/vendor/jspdf.umd.min.js');
-      const pdf = new window.jspdf.jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
-      const W = 297, H = 210, k = Math.min((W - 16) / canvas.width, (H - 16) / canvas.height);
-      const w = canvas.width * k, h = canvas.height * k;
-      pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', (W - w) / 2, (H - h) / 2, w, h);
-      downloadBlob(pdf.output('blob'), `${t('templateFile')}-${d.code}.pdf`);
-      toast(t('ofPdfSaved'));
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.92));
+      if (!blob) throw new Error('image');
+      downloadBlob(blob, `${t('templateFile')}-${d.code}.jpg`);
+      toast(t('templateImgSaved'));
     }));
     main.querySelector('#tpl-print').addEventListener('click', (e) => busy(e.currentTarget, async () => {
       const canvas = await renderSheet(3);

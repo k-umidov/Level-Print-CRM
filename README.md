@@ -67,7 +67,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
   - **Material / Size:** the list of materials from the calculation, and next to each one the quantity with its unit (m², sheets, pcs…);
   - **Calculation:** each material on its own line with the unit price × quantity and the line total, then the total below the list (with VAT and the amount without VAT if VAT is on);
   - **Order cost / Advance** and the paid percentage and payment method.
-- Save as PDF or print (landscape A4).
+- Save as an image (JPG) or print (landscape A4).
 - Sales managers see the templates of their own requests; management sees all.
 
 ### Projects
