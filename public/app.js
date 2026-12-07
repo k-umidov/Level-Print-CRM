@@ -1214,6 +1214,7 @@
       director: 'Директор',
       captions: ['Макет с размерами', 'Визуализация'],
       design: 'Дизайн проекта',
+      tplLabel: 'Шаблон проекта',
       visual: 'Визуализация',
     },
     uz: {
@@ -1229,6 +1230,7 @@
       director: 'Direktor',
       captions: ['Oʻlchamlari koʻrsatilgan maket', 'Vizualizatsiya'],
       design: 'Loyiha dizayni',
+      tplLabel: 'Loyiha shabloni',
       visual: 'Vizualizatsiya',
     },
   };
@@ -1283,6 +1285,7 @@
     const intro = [F.greet(to), F.lead(brand)].join(' ');
     return {
       lang: L, what, prepay, to, term,
+      tplName: String(s.tplName ?? ''), // «Шаблон проекта» возле номера КП
       // Раздел «Стоимость»: текст вводит менеджер; сумма — из калькуляции, не меняется
       priceRows: priceRowsOf(s),
       showUnit: s.showUnit !== false, // колонки «Ед. изм.», «Кол-во», «Цена» в КП (включены по умолчанию)
@@ -1307,7 +1310,7 @@
     };
   }
   // Сохраняется только выбор менеджера; номер, клиент и дата фиксируются при первом сохранении
-  const offerToSave = (o) => ({ lang: o.lang, what: o.what, priceRows: o.priceRows || [], showUnit: o.showUnit !== false, showQty: o.showQty !== false, showPrice: o.showPrice !== false, prepay: o.prepay, term: o.term || '', executor: o.executor, executorPhone: o.executorPhone, images: o.images, fitOne: o.fitOne,
+  const offerToSave = (o) => ({ lang: o.lang, what: o.what, tplName: o.tplName || '', priceRows: o.priceRows || [], showUnit: o.showUnit !== false, showQty: o.showQty !== false, showPrice: o.showPrice !== false, prepay: o.prepay, term: o.term || '', executor: o.executor, executorPhone: o.executorPhone, images: o.images, fitOne: o.fitOne,
     regNo: o.regNo, to: o.to, date: o.date, rowTr: o.rowTr || {}, byLang: o.byLang || {} });
   const rowPrice = (r) => (Number(r.qty) ? Math.round((Number(r.sum) || 0) / Number(r.qty) * 100) / 100 : 0);
   const offerTotals = (o) => {
@@ -1341,7 +1344,7 @@
         <header class="of-head"><img src="/offer-logo.png" alt="LevelPrint by Sports Unlimited"></header>
         <div class="of-req">${req.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
         <div class="of-meta">
-          <div class="of-meta-left">${o.regNo ? `<div class="of-regno">№ ${esc(o.regNo)}</div>` : ''}<div>${esc([o.city, o.date].filter(Boolean).join(', '))}</div></div>
+          <div class="of-meta-left">${o.regNo || o.tplName.trim() ? `<div class="of-regno">${o.regNo ? `№ ${esc(o.regNo)}` : ''}${o.tplName.trim() ? `<span class="of-tpl${o.regNo ? ' sep' : ''}">${esc(OFFER_FIXED[L].tplLabel)}: ${esc(o.tplName.trim())}</span>` : ''}</div>` : ''}<div>${esc([o.city, o.date].filter(Boolean).join(', '))}</div></div>
           <div class="of-meta-right">${d('to')}: <span class="of-to">${esc(o.to) || '&nbsp;'}</span></div>
         </div>
         <h1 class="of-title">${esc(o.title)}</h1>
@@ -1524,7 +1527,8 @@
     };
     const saveSoon = () => { status.textContent = t('unsaved'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); };
     // Номер, клиент и дата фиксируются при первом открытии КП
-    if (!project.offer || !saved.date || !saved.regNo) saveSoon();
+    // (у закрытой отказом заявки КП только просматривается — сервер не даст его сохранить)
+    if (!cfg.closed && (!project.offer || !saved.date || !saved.regNo)) saveSoon();
 
     // Смена языка документа: «что изготовить», подписи к изображениям и названия позиций переводятся через Google.
     // Для каждого языка запоминается своя версия — если текст не меняли, при возврате вернётся прежний вариант.
@@ -1594,7 +1598,7 @@
             <img src="/offer-logo.png" alt="LevelPrint by Sports Unlimited"><div>
             <b>${esc(c.name)}</b><br>${esc(c.address)}<br>${d('account')}: ${esc(c.account)} · ${esc(c.bank)} · ${d('mfo')}: ${esc(c.mfo)}<br>${d('inn')}: ${esc(c.inn)} · ${d('oked')}: ${esc(c.oked)}</div>
           </div>`, isAdmin() ? t('ofHeaderHintAdmin') : t('ofHeaderHint'))}
-        ${section(t('ofSecTo'), `<div class="form-grid">${stat(t('ofRegNo'), '№ ' + o.regNo)}${stat(t('ofCity'), o.city)}${stat(t('ofDate'), o.date)}${stat(t('ofTo'), o.to)}</div>`, t('ofLockedHint'))}
+        ${section(t('ofSecTo'), `<div class="form-grid">${stat(t('ofRegNo'), '№ ' + o.regNo)}<div><label for="of-tpl">${t('navTemplate')}</label><input id="of-tpl" maxlength="200" value="${esc(o.tplName)}" placeholder="${esc(t('ofTplPh'))}"></div>${stat(t('ofCity'), o.city)}${stat(t('ofDate'), o.date)}${stat(t('ofTo'), o.to)}</div>`, t('ofLockedHint'))}
         ${section(t('ofSecText'), `<div class="form-grid">
           ${stat(t('ofTitle'), F.title, true)}
           <div class="wide"><label for="of-what">${t('ofWhat')}</label>
@@ -1630,7 +1634,8 @@
           <div><label for="of-exec">${t('ofExecutor')}</label><input id="of-exec" maxlength="120" value="${esc(o.executor)}" placeholder="${esc(state.company.executor || '')}"></div>
           <div><label for="of-exec-phone">${t('ofExecutorPhone')}</label><input id="of-exec-phone" type="tel" inputmode="tel" maxlength="60" value="${esc(o.executorPhone)}" placeholder="+998 90 123 45 67"></div></div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
 
-      area.querySelector('#of-what').addEventListener('input', (e) => { o.what = e.target.value; saveSoon(); });
+      // bullets — то, что показывает документ: обновляем вместе с текстом, иначе список менялся только после перезагрузки
+      area.querySelector('#of-what').addEventListener('input', (e) => { o.what = e.target.value; o.bullets = o.what.trim(); saveSoon(); });
       // Строки стоимости: текст и необязательная сумма; суммы должны сойтись с итогом калькуляции
       const pricesEl = area.querySelector('#of-prices'), checkEl = area.querySelector('#of-price-check');
       const drawCheck = () => {
@@ -1689,6 +1694,7 @@
         o.priceRows.push(newPriceRow()); drawPrices(); saveSoon();
         pricesEl.querySelector('.of-price-row:last-child textarea')?.focus();
       });
+      area.querySelector('#of-tpl').addEventListener('input', (e) => { o.tplName = e.target.value; saveSoon(); });
       area.querySelector('#of-exec')?.addEventListener('input', (e) => { o.executor = e.target.value; saveSoon(); });
       area.querySelector('#of-exec-phone')?.addEventListener('input', (e) => { o.executorPhone = e.target.value; saveSoon(); });
       area.querySelector('#of-term')?.addEventListener('input', (e) => {
@@ -2240,6 +2246,7 @@
         deletePhoto: (pid) => api('DELETE', `/api/lead-photos/${pid}`),
         reload: () => api('GET', `/api/leads/${id}`),
         markSent: () => api('POST', `/api/leads/${id}/offer-sent`),
+        closed: lead.status === 'lost',
         sentHtml: offerSent ? `<span class="tag ok offer-sent-tag">✓ ${t('offerSentAt', { d: when(lead.offer_sent_at) })}</span>` : '',
       });
       if (lead.status === 'in_work' && !offerSent) {

@@ -53,6 +53,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
   - the **price lines** — text, unit, quantity, unit price and sum; the unit, quantity and price columns can each be switched on or off. The sum is quantity × price when both are filled in, otherwise it is typed in or left empty. If sums are given, they must add up to the calculation subtotal (before VAT), otherwise the PDF and the next step are blocked;
   - the **prepayment** (30%, 50% or 100%; the remainder line disappears at 100%);
   - the **production time** (by default "5–10 days after the layout is approved");
+  - the **project template** name shown next to the offer number (optional);
   - the **executor** and the **executor's phone** (by default taken from the company details).
 - Everything else is fixed: the number (= request number), city, date, client, title (КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ / TIJORAT TAKLIFI), the totals — subtotal, VAT and amount due (always taken from the calculation), payment methods with bank details and QR codes, closing and the director's signature.
 - Russian and Uzbek versions; texts can be translated automatically through Google Translate.

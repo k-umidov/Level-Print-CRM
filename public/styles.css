@@ -1174,3 +1174,5 @@ button.primary.step-next-btn:hover { background: var(--ok); }
 }
 .of-table.of-total.cols td:first-child { width: auto; }
 .of-table.of-total.cols th.c-money, .of-table.of-total.cols th.c-qty, .of-table.of-total.cols th.c-unit { white-space: nowrap; width: 1%; }
+/* КП: «Шаблон проекта» рядом с номером */
+.of-regno .of-tpl.sep { margin-left: 5mm; }

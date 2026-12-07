@@ -1174,7 +1174,7 @@ function cleanOffer(offer) {
     }));
   } else delete o.priceRows;
   for (const k of ['showUnit', 'showQty', 'showPrice']) if (o[k] != null) o[k] = o[k] !== false;
-  for (const [k, max] of [['executor', 120], ['executorPhone', 60], ['term', 200], ['what', 2000], ['priceText', 3000]]) {
+  for (const [k, max] of [['executor', 120], ['executorPhone', 60], ['term', 200], ['what', 2000], ['tplName', 200], ['priceText', 3000]]) {
     if (o[k] != null) o[k] = String(o[k]).slice(0, max);
   }
   return o;
