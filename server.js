@@ -1166,7 +1166,15 @@ function cleanOffer(offer) {
       caption: String((im && im.caption) ?? '').slice(0, 300),
     }));
   } else delete o.images;
-  for (const [k, max] of [['executor', 120], ['executorPhone', 60], ['term', 200], ['what', 500]]) {
+  if (Array.isArray(o.priceRows)) {
+    const num = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) / 100 : null);
+    o.priceRows = o.priceRows.slice(0, 50).map((x) => ({
+      text: String((x && x.text) ?? '').slice(0, 500), unit: String((x && x.unit) ?? '').slice(0, 20),
+      qty: num(x && x.qty), price: num(x && x.price), sum: num(x && x.sum),
+    }));
+  } else delete o.priceRows;
+  for (const k of ['showUnit', 'showQty', 'showPrice']) if (o[k] != null) o[k] = o[k] !== false;
+  for (const [k, max] of [['executor', 120], ['executorPhone', 60], ['term', 200], ['what', 2000], ['priceText', 3000]]) {
     if (o[k] != null) o[k] = String(o[k]).slice(0, max);
   }
   return o;

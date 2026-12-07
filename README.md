@@ -48,12 +48,13 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 - **Optional.** A manager can prepare and send an offer, but a request can move to "Client agreed" and become a project without one.
 - Generated from the request's calculation and the company's details.
 - The manager edits only:
-  - **what is to be made** (the end of the sentence "Dear client, <company or name>! LevelPrint offers to make …");
-  - **photos** — one upload button, several photos at once; their size in the document is chosen automatically by the number of photos (one photo large, several smaller) so they fill the space without gaps;
+  - the **list of services** under "Dear client, <company or name>! LevelPrint offers you the following services:" (one service per line);
+  - **photos** (shown under the heading "Project design" with the caption "Visualization") — one upload button, several photos at once; their size in the document is chosen automatically by the number of photos (one photo large, several smaller) so they fill the space without gaps;
+  - the **price lines** — text, unit, quantity, unit price and sum; the unit, quantity and price columns can each be switched on or off. The sum is quantity × price when both are filled in, otherwise it is typed in or left empty. If sums are given, they must add up to the calculation subtotal (before VAT), otherwise the PDF and the next step are blocked;
   - the **prepayment** (30%, 50% or 100%; the remainder line disappears at 100%);
   - the **production time** (by default "5–10 days after the layout is approved");
   - the **executor** and the **executor's phone** (by default taken from the company details).
-- Everything else is fixed: the number (= request number), city, date, client, title (КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ / TIJORAT TAKLIFI), prices (always taken from the calculation), payment methods with bank details and QR codes, closing and the director's signature.
+- Everything else is fixed: the number (= request number), city, date, client, title (КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ / TIJORAT TAKLIFI), the totals — subtotal, VAT and amount due (always taken from the calculation), payment methods with bank details and QR codes, closing and the director's signature.
 - Russian and Uzbek versions; texts can be translated automatically through Google Translate.
 - Export to **PDF**, fitted onto a single A4 page. There is no print button.
 - Payment block with bank details and Click/Payme QR codes.

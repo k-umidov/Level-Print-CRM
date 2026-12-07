@@ -1204,8 +1204,7 @@
     ru: {
       title: 'КОММЕРЧЕСКОЕ ПРЕДЛОЖЕНИЕ',
       greet: (to) => `Уважаемый клиент${to ? `, ${to}` : ''}!`,
-      lead: (brand) => `Компания ${brand} предлагает изготовить`,
-      bullets: 'Разработка и согласование макета перед изготовлением',
+      lead: (brand) => `Компания ${brand} предлагает вам следующие услуги:`,
       pay: (p) => (p >= 100 ? 'Оплата: предоплата 100%' : `Оплата: предоплата ${p}%, остаток ${100 - p}% после сдачи работ`),
       termPrefix: 'Срок изготовления: ',
       termDefault: '5–10 дней после утверждения макета',
@@ -1214,12 +1213,13 @@
       city: 'г. Ташкент',
       director: 'Директор',
       captions: ['Макет с размерами', 'Визуализация'],
+      design: 'Дизайн проекта',
+      visual: 'Визуализация',
     },
     uz: {
       title: 'TIJORAT TAKLIFI',
       greet: (to) => `Hurmatli mijoz${to ? `, ${to}` : ''}!`,
-      lead: (brand) => `${brand} kompaniyasi quyidagini tayyorlashni taklif etadi:`,
-      bullets: 'Maketni ishlab chiqish va tayyorlashdan oldin kelishib olish',
+      lead: (brand) => `${brand} kompaniyasi sizga quyidagi xizmatlarni taklif etadi:`,
       pay: (p) => (p >= 100 ? 'Toʻlov: 100% oldindan toʻlov' : `Toʻlov: ${p}% oldindan toʻlov, qolgan ${100 - p}% ish topshirilgandan soʻng`),
       termPrefix: 'Tayyorlash muddati: ',
       termDefault: 'maket tasdiqlangandan keyin 5–10 kun',
@@ -1228,6 +1228,8 @@
       city: 'Toshkent sh.',
       director: 'Direktor',
       captions: ['Oʻlchamlari koʻrsatilgan maket', 'Vizualizatsiya'],
+      design: 'Loyiha dizayni',
+      visual: 'Vizualizatsiya',
     },
   };
   const PREPAY = [30, 50, 100];
@@ -1246,6 +1248,26 @@
       return { name: it.name, unit: it.unit, qty: it.qty, sum: Math.round(it.qty * it.price * k * 100) / 100 };
     });
   }
+  const PRICE_UNIT = 'шт'; // единица измерения новой строки стоимости по умолчанию
+  const newPriceRow = () => ({ text: '', unit: PRICE_UNIT, qty: 1, price: null, sum: null });
+  const numOrNull = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null);
+  // Колонки строк стоимости, которые можно включать и выключать (все включены по умолчанию)
+  const PRICE_COLS = ['showUnit', 'showQty', 'showPrice'];
+  const priceSpan = (o) => 1 + PRICE_COLS.filter((k) => o[k]).length;
+  // Строки раздела «Стоимость»: текст + необязательная сумма (старые КП — из текста priceText)
+  const priceRowsOf = (s) => {
+    const src = Array.isArray(s.priceRows) ? s.priceRows : lines(s.priceText).map((text) => ({ text, sum: null }));
+    const rows = src.map((x) => ({ text: String((x && x.text) ?? ''), unit: String((x && x.unit) || PRICE_UNIT), qty: x && x.qty !== undefined ? numOrNull(x.qty) : 1, price: numOrNull(x && x.price), sum: numOrNull(x && x.sum) }));
+    return rows.length ? rows : [newPriceRow()];
+  };
+  // Суммы строк должны совпадать с «Итого» калькуляции (без НДС); если сумм нет — проверять нечего
+  const round2 = (n) => Math.round(n * 100) / 100;
+  const priceCheck = (o) => {
+    const withSum = (o.priceRows || []).filter((x) => x.sum != null);
+    const entered = round2(withSum.reduce((s, x) => s + x.sum, 0));
+    const target = round2(offerTotals(o).sum);
+    return { any: withSum.length > 0, entered, target, ok: !withSum.length || entered === target };
+  };
   // Собирает КП для показа: выбор менеджера (saved) + неизменяемые части.
   // ctx — данные заявки или проекта: items, margin, vat_on, regNo, to (клиент), name (услуга).
   function buildOffer(saved, ctx) {
@@ -1257,15 +1279,21 @@
     const what = String(s.what != null ? s.what : (ctx.name || '')).trim();
     const tr = (s.rowTr && s.rowTr[L]) || {};
     const rows = offerRowsFromCalc(ctx).map((r) => ({ ...r, name: L === 'ru' ? r.name : (tr[r.name] || r.name) }));
-    const intro = [F.greet(to), F.lead(brand), what].filter(Boolean).join(' ');
+    // Услуги — список: каждая строка поля «what» становится пунктом под вступлением
+    const intro = [F.greet(to), F.lead(brand)].join(' ');
     return {
       lang: L, what, prepay, to, term,
+      // Раздел «Стоимость»: текст вводит менеджер; сумма — из калькуляции, не меняется
+      priceRows: priceRowsOf(s),
+      showUnit: s.showUnit !== false, // колонки «Ед. изм.», «Кол-во», «Цена» в КП (включены по умолчанию)
+      showQty: s.showQty !== false,
+      showPrice: s.showPrice !== false,
       regNo: String(ctx.regNo || s.regNo || ''),
       date: s.date || todayRu(),
       city: c.city || F.city,
       title: F.title,
-      intro: what && !/[.!?]$/.test(intro) ? intro + '.' : intro,
-      bullets: F.bullets,
+      intro,
+      bullets: what,
       conditions: [F.pay(prepay), F.termPrefix + (term || F.termDefault)].join('\n'),
       closing: F.closing,
       images: (Array.isArray(s.images) ? s.images : []).filter((im) => im && im.photo_id),
@@ -1279,7 +1307,7 @@
     };
   }
   // Сохраняется только выбор менеджера; номер, клиент и дата фиксируются при первом сохранении
-  const offerToSave = (o) => ({ lang: o.lang, what: o.what, prepay: o.prepay, term: o.term || '', executor: o.executor, executorPhone: o.executorPhone, images: o.images, fitOne: o.fitOne,
+  const offerToSave = (o) => ({ lang: o.lang, what: o.what, priceRows: o.priceRows || [], showUnit: o.showUnit !== false, showQty: o.showQty !== false, showPrice: o.showPrice !== false, prepay: o.prepay, term: o.term || '', executor: o.executor, executorPhone: o.executorPhone, images: o.images, fitOne: o.fitOne,
     regNo: o.regNo, to: o.to, date: o.date, rowTr: o.rowTr || {}, byLang: o.byLang || {} });
   const rowPrice = (r) => (Number(r.qty) ? Math.round((Number(r.sum) || 0) / Number(r.qty) * 100) / 100 : 0);
   const offerTotals = (o) => {
@@ -1298,6 +1326,7 @@
     const c = companyFor(L), fx = fixedOffer(L);
     const tot = offerTotals(o);
     const v = fmt(state.settings.vat);
+    const span = priceSpan(o) > 1 ? ` colspan="${priceSpan(o)}"` : ''; // итоговые строки — под названием и включёнными колонками
     const req = [
       [c.name, c.address && `${d('address')}: ${c.address}`].filter(Boolean).join(' · '),
       [c.account && `${d('account')}: ${c.account}`, c.bank && `${d('bank')}: ${c.bank}`, c.mfo && `${d('mfo')}: ${c.mfo}`].filter(Boolean).join(' · '),
@@ -1318,24 +1347,17 @@
         <h1 class="of-title">${esc(o.title)}</h1>
         ${o.intro ? `<p class="of-intro">${esc(o.intro)}</p>` : ''}
         ${lines(o.bullets).length ? `<ul class="of-list">${lines(o.bullets).map((b) => `<li>${esc(b)}</li>`).join('')}</ul>` : ''}
-        ${shown.length ? `<div class="of-imgs of-n-${Math.min(shown.length, 6)}">${imgs}</div>` : ''}
+        ${shown.length ? `<h2 class="of-h2">${esc(OFFER_FIXED[L].design)}</h2>
+        <div class="of-imgs of-n-${Math.min(shown.length, 6)}">${imgs}</div>
+        <p class="of-visual">${esc(OFFER_FIXED[L].visual)}</p>` : ''}
         <h2 class="of-h2">${d('price')}</h2>
-        <table class="of-table ${o.vat ? 'with-vat' : ''}">
-          <thead><tr>
-            <th class="c-no">${d('no')}</th><th>${d('name')}</th><th class="c-unit">${d('unit')}</th><th class="c-qty">${d('qty')}</th>
-            <th class="c-money">${d('unitPrice')}</th>
-            ${o.vat ? `<th class="c-money">${d('sumNoVat')}</th><th class="c-money">${d('vatCol', { v })}</th><th class="c-money">${d('sumVat')}</th>` : `<th class="c-money">${d('sum')}</th>`}
-          </tr></thead>
+        <table class="of-table of-total ${priceSpan(o) > 1 ? 'cols' : ''}">
           <tbody>
-            ${(o.rows || []).map((r, i) => {
-              const rv = o.vat ? (Number(r.sum) || 0) * state.settings.vat / 100 : 0;
-              return `<tr><td>${i + 1}</td><td>${esc(r.name)}</td><td>${esc(docUnit(L, r.unit))}</td><td class="num">${fmt(r.qty)}</td>
-                <td class="num">${fmt(rowPrice(r))}</td><td class="num">${fmt(r.sum)}</td>
-                ${o.vat ? `<td class="num">${fmt(rv)}</td><td class="num">${fmt((Number(r.sum) || 0) + rv)}</td>` : ''}</tr>`;
-            }).join('')}
-            <tr class="of-sum"><td></td><td colspan="4"><b>${d('itogo')}</b></td><td class="num"><b>${fmt(tot.sum)}</b></td>
-              ${o.vat ? `<td class="num"><b>${fmt(tot.vat)}</b></td><td class="num"><b>${fmt(tot.total)}</b></td>` : ''}</tr>
-            <tr class="of-grand"><td></td><td colspan="${o.vat ? 6 : 4}"><b>${d('totalPay')}</b>${o.vat ? ` <span class="of-note">(${d('withVat', { v })})</span>` : ` <span class="of-note">(${d('noVat')})</span>`}</td>
+            ${priceSpan(o) > 1 ? `<tr class="of-phead"><th>${d('name')}</th>${o.showUnit ? `<th class="c-unit">${d('unit')}</th>` : ''}${o.showQty ? `<th class="c-qty">${d('qty')}</th>` : ''}${o.showPrice ? `<th class="c-money">${d('unitPrice')}</th>` : ''}<th class="c-money">${d('sum')}</th></tr>` : ''}
+            ${(o.priceRows || []).filter((x) => x.text.trim() || x.sum != null).map((x, i) => `<tr class="of-prow"><td>${i + 1}. ${esc(x.text.trim()).replace(/\n/g, '<br>')}</td>${o.showUnit ? `<td class="c-unit">${esc(docUnit(L, x.unit))}</td>` : ''}${o.showQty ? `<td class="num c-qty">${x.qty != null ? fmt(x.qty) : ''}</td>` : ''}${o.showPrice ? `<td class="num">${x.price != null ? fmt(x.price) : ''}</td>` : ''}<td class="num">${x.sum != null ? `${fmt(x.sum)} ${d('cur')}` : ''}</td></tr>`).join('')}
+            ${o.vat ? `<tr class="of-sum"><td${span}>${d('itogo')}</td><td class="num">${fmt(tot.sum)} ${d('cur')}</td></tr>
+            <tr class="of-sum"><td${span}>${d('vatCol', { v })}</td><td class="num">${fmt(tot.vat)} ${d('cur')}</td></tr>` : ''}
+            <tr class="of-grand"><td${span}><b>${d('totalPay')}</b>${o.vat ? ` <span class="of-note">(${d('withVat', { v })})</span>` : ` <span class="of-note">(${d('noVat')})</span>`}</td>
               <td class="num"><b>${fmt(tot.total)} ${d('cur')}</b></td></tr>
           </tbody>
         </table>
@@ -1485,6 +1507,7 @@
       <div id="of-body"></div>`;
     const status = body.querySelector('#of-status'), area = body.querySelector('#of-body');
     body.querySelector('#of-sent')?.addEventListener('click', async (e) => {
+      { const pc = priceCheck(o); if (!pc.ok) { toast(t('ofPriceDiff', { s: money(pc.entered), total: money(pc.target), d: money(round2(pc.target - pc.entered)) }), true); return; } }
       e.currentTarget.disabled = true;
       try { await save(); await cfg.markSent(); toast(t('offerSentSaved')); route(); }
       catch (err) { e.currentTarget.disabled = false; fail(err); }
@@ -1511,16 +1534,17 @@
       if (from === lang || switching) return;
       switching = true;
       if (saveTimer) await save();
-      const cur = { what: o.what, term: o.term || '', caps: o.images.map((im) => im.caption || '') };
+      const cur = { what: o.what, prices: o.priceRows.map((x) => x.text), term: o.term || '', caps: o.images.map((im) => im.caption || '') };
       const cached = (o.byLang || {})[lang];
       let next = null;
-      if (cached && cached.from === from && JSON.stringify(cached.src) === JSON.stringify(cur)) next = { what: cached.what, term: cached.term || '', caps: cached.caps };
+      if (cached && cached.from === from && JSON.stringify(cached.src) === JSON.stringify(cur)) next = { what: cached.what, prices: cached.prices || cur.prices, term: cached.term || '', caps: cached.caps };
       const defFrom = OFFER_FIXED[from].captions, defTo = OFFER_FIXED[lang].captions;
       const need = [];
       if (!next) {
-        next = { what: cur.what, term: cur.term, caps: cur.caps.map((c) => { const i = defFrom.indexOf(c); return i >= 0 ? defTo[i] : c; }) };
+        next = { what: cur.what, prices: [...cur.prices], term: cur.term, caps: cur.caps.map((c) => { const i = defFrom.indexOf(c); return i >= 0 ? defTo[i] : c; }) };
         if (cur.what) need.push(['what', cur.what]);
         if (cur.term) need.push(['term', cur.term]);
+        cur.prices.forEach((p, i) => { if (p.trim()) need.push(['price' + i, p]); });
         cur.caps.forEach((c, i) => { if (c && defFrom.indexOf(c) < 0) need.push(['cap' + i, c]); });
       }
       // Названия позиций из калькуляции — перевод хранится отдельно (сама калькуляция не меняется)
@@ -1538,6 +1562,7 @@
           need.forEach(([k], i) => {
             if (k === 'what') next.what = texts[i];
             else if (k === 'term') next.term = texts[i];
+            else if (k.startsWith('price')) next.prices[Number(k.slice(5))] = texts[i];
             else if (k.startsWith('cap')) next.caps[Number(k.slice(3))] = texts[i];
             else rowTr.uz[k.slice(4)] = texts[i];
           });
@@ -1547,6 +1572,7 @@
       o.rowTr = rowTr;
       o.what = next.what;
       o.term = next.term || '';
+      o.priceRows.forEach((x, i) => { x.text = next.prices[i] ?? x.text; });
       o.images.forEach((im, i) => { im.caption = next.caps[i] ?? im.caption; });
       o.lang = lang;
       rebuild();
@@ -1572,21 +1598,16 @@
         ${section(t('ofSecText'), `<div class="form-grid">
           ${stat(t('ofTitle'), F.title, true)}
           <div class="wide"><label for="of-what">${t('ofWhat')}</label>
-            <div class="of-what-pre">${esc(F.greet(o.to))} ${esc(F.lead(brand))} …</div>
-            <textarea id="of-what" rows="2" maxlength="500" placeholder="${esc(t('ofWhatPh'))}">${esc(o.what)}</textarea></div>
-          ${stat(t('ofBullets'), F.bullets, true)}</div>`)}
+            <div class="of-what-pre">${esc(F.greet(o.to))} ${esc(F.lead(brand))}</div>
+            <textarea id="of-what" rows="5" maxlength="2000" placeholder="${esc(t('ofWhatPh'))}">${esc(o.what)}</textarea></div></div>`)}
         ${section(t('ofSecImages'), `<div class="of-photos" id="of-slots"></div>
           <label class="upload-btn" style="margin-top:10px"><input type="file" id="of-up" accept="image/*" multiple hidden>${t('ofUploadPhotos')}</label>`, t('ofImagesHint'))}
         ${section(t('ofSecPrice'), `
-          <div class="table-wrap"><table class="table of-rows m-cards">
-            <thead><tr><th style="width:36px">№</th><th>${t('materialName')}</th><th>${t('unit')}</th><th class="num">${t('colQty')}</th><th class="num">${t('ofUnitPrice')}</th><th class="num">${t('ofSum')}</th></tr></thead>
-            <tbody>${o.rows.length ? o.rows.map((r, i) => `<tr>
-              <td class="m-no muted">${i + 1}</td><td class="m-title">${esc(r.name)}</td>
-              <td data-label="${esc(t('unit'))}">${esc(docUnit(L, r.unit))}</td>
-              <td class="num" data-label="${esc(t('colQty'))}">${fmt(r.qty)}</td>
-              <td class="num" data-label="${esc(t('ofUnitPrice'))}">${fmt(rowPrice(r))}</td>
-              <td class="num" data-label="${esc(t('ofSum'))}"><b>${fmt(r.sum)}</b></td></tr>`).join('') : `<tr><td colspan="6" class="empty">${t('ofNoRows')}</td></tr>`}</tbody>
-          </table></div>
+          <div class="of-col-toggles"><span class="muted">${t('ofShowCols')}</span>
+            ${[['showUnit', 'unit'], ['showQty', 'colQty'], ['showPrice', 'ofUnitPrice']].map(([k, label]) => `<label class="check"><input type="checkbox" data-col="${k}" ${o[k] ? 'checked' : ''}> ${t(label)}</label>`).join('')}</div>
+          <div class="of-prices" id="of-prices"></div>
+          <button type="button" class="ghost" id="of-price-add" style="margin-top:8px">+ ${t('ofPriceAdd')}</button>
+          <div class="of-price-check" id="of-price-check"></div>
           <div class="totals" style="margin-top:12px">
             <div><span>${t('ofItogo')}</span><span>${money(tt.sum)}</span></div>
             ${o.vat ? `<div><span>${t('totalVat', { v: fmt(state.settings.vat) })}</span><span>${money(tt.vat)}</span></div>` : `<div class="muted"><span>${t('vatNotApplied')}</span><span>—</span></div>`}
@@ -1610,6 +1631,64 @@
           <div><label for="of-exec-phone">${t('ofExecutorPhone')}</label><input id="of-exec-phone" type="tel" inputmode="tel" maxlength="60" value="${esc(o.executorPhone)}" placeholder="+998 90 123 45 67"></div></div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
 
       area.querySelector('#of-what').addEventListener('input', (e) => { o.what = e.target.value; saveSoon(); });
+      // Строки стоимости: текст и необязательная сумма; суммы должны сойтись с итогом калькуляции
+      const pricesEl = area.querySelector('#of-prices'), checkEl = area.querySelector('#of-price-check');
+      const drawCheck = () => {
+        const c = priceCheck(o);
+        checkEl.className = 'of-price-check ' + (!c.any ? 'muted' : c.ok ? 'ok' : 'bad');
+        checkEl.textContent = !c.any ? t('ofPriceNoSums')
+          : c.ok ? t('ofPriceMatch', { s: money(c.entered) })
+          : t('ofPriceDiff', { s: money(c.entered), total: money(c.target), d: money(round2(c.target - c.entered)) });
+      };
+      // Сумма строки считается сама, если включены и заполнены количество и цена
+      const autoSum = (x) => o.showQty && o.showPrice && x.qty != null && x.price != null;
+      const applyAuto = (x) => { if (autoSum(x)) x.sum = round2(x.qty * x.price); };
+      const drawPrices = () => {
+        o.priceRows.forEach(applyAuto);
+        pricesEl.style.setProperty('--of-cols', ['24px', 'minmax(0,1fr)', o.showUnit && '90px', o.showQty && '90px', o.showPrice && '130px', '150px', '36px'].filter(Boolean).join(' '));
+        pricesEl.innerHTML = o.priceRows.map((x, i) => `
+          <div class="of-price-row" data-i="${i}">
+            <span class="muted">${i + 1}.</span>
+            <textarea data-k="text" rows="1" maxlength="500" placeholder="${esc(t('ofPriceTextPh'))}">${esc(x.text)}</textarea>
+            ${o.showUnit ? unitSelect(`data-k="unit" aria-label="${esc(t('unit'))}"`, x.unit, true) : ''}
+            ${o.showQty ? `<input data-k="qty" inputmode="decimal" maxlength="12" placeholder="${esc(t('colQty'))}" aria-label="${esc(t('colQty'))}" value="${x.qty != null ? esc(fmt(x.qty)) : ''}">` : ''}
+            ${o.showPrice ? `<input data-k="price" inputmode="decimal" maxlength="20" placeholder="${esc(t('ofUnitPrice'))}" aria-label="${esc(t('ofUnitPrice'))}" value="${x.price != null ? esc(fmt(x.price)) : ''}">` : ''}
+            <input data-k="sum" inputmode="decimal" maxlength="20" placeholder="${esc(t('ofPriceSumPh'))}" aria-label="${esc(t('ofPriceSumPh'))}" value="${x.sum != null ? esc(fmt(x.sum)) : ''}" ${autoSum(x) ? 'readonly title="' + esc(t('ofSumAuto')) + '"' : ''}>
+            <button type="button" class="icon" data-del title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>
+          </div>`).join('');
+        drawCheck();
+      };
+      drawPrices();
+      pricesEl.addEventListener('input', (e) => {
+        const row = e.target.closest('.of-price-row'); if (!row) return;
+        const x = o.priceRows[Number(row.dataset.i)];
+        if (e.target.dataset.k === 'text') x.text = e.target.value;
+        else if (e.target.dataset.k === 'unit') x.unit = e.target.value;
+        else {
+          const k = e.target.dataset.k, v = e.target.value.trim(), n = parseNum(v);
+          x[k] = v === '' || !Number.isFinite(n) ? null : round2(n);
+          if (k !== 'sum' && autoSum(x)) { applyAuto(x); row.querySelector('[data-k="sum"]').value = fmt(x.sum); }
+          // поле суммы становится «только для чтения», когда сумма считается сама
+          const sumEl = row.querySelector('[data-k="sum"]'); sumEl.readOnly = autoSum(x);
+          drawCheck();
+        }
+        saveSoon();
+      });
+      pricesEl.addEventListener('change', (e) => { if (e.target.dataset.k === 'unit') { o.priceRows[Number(e.target.closest('.of-price-row').dataset.i)].unit = e.target.value; saveSoon(); } });
+      area.querySelectorAll('[data-col]').forEach((cb) => cb.addEventListener('change', () => {
+        o[cb.dataset.col] = cb.checked; drawPrices(); saveSoon();
+      }));
+      pricesEl.addEventListener('click', (e) => {
+        if (!e.target.closest('[data-del]')) return;
+        o.priceRows.splice(Number(e.target.closest('.of-price-row').dataset.i), 1);
+        if (!o.priceRows.length) o.priceRows.push(newPriceRow());
+        drawPrices(); saveSoon();
+      });
+      area.querySelector('#of-price-add').addEventListener('click', () => {
+        if (o.priceRows.length >= 50) return;
+        o.priceRows.push(newPriceRow()); drawPrices(); saveSoon();
+        pricesEl.querySelector('.of-price-row:last-child textarea')?.focus();
+      });
       area.querySelector('#of-exec')?.addEventListener('input', (e) => { o.executor = e.target.value; saveSoon(); });
       area.querySelector('#of-exec-phone')?.addEventListener('input', (e) => { o.executorPhone = e.target.value; saveSoon(); });
       area.querySelector('#of-term')?.addEventListener('input', (e) => {
@@ -1677,6 +1756,7 @@
     };
     body.querySelector('#of-pdf').addEventListener('click', async (e) => {
       const btn = e.currentTarget, label = btn.textContent;
+      { const pc = priceCheck(o); if (!pc.ok) { toast(t('ofPriceDiff', { s: money(pc.entered), total: money(pc.target), d: money(round2(pc.target - pc.entered)) }), true); return; } }
       if (saveTimer) await save();
       btn.disabled = true; btn.textContent = t('ofPdfMaking');
       try { downloadBlob(await offerPdfBlob(o), pdfName()); toast(t('ofPdfSaved')); }
@@ -1684,7 +1764,7 @@
       finally { btn.disabled = false; btn.textContent = label; }
     });
     draw();
-    return { flush: async () => { if (saveTimer) await save(); } };
+    return { flush: async () => { if (saveTimer) await save(); }, priceOk: () => priceCheck(o).ok };
   }
 
   // ---------- Заявки и call-центр ----------
@@ -2257,6 +2337,7 @@
         } else if (tab === 'offer') {
           // КП сохраняется; клиент согласен — заявка переходит к оплате
           await offerCtl?.flush();
+          if (offerCtl && !offerCtl.priceOk()) { toast(t('ofPriceMismatch'), true); return; }
           if (lead.status !== 'agreed') {
             if (!offerSent) await api('POST', `/api/leads/${id}/offer-sent`).catch(() => {});
             await api('POST', `/api/leads/${id}/status`, { status: 'agreed' });

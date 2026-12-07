@@ -1130,3 +1130,47 @@ button.primary.step-next-btn:hover { background: var(--ok); }
 .os-calc-total { margin-top: 6px; padding-top: 6px; border-top: 2px solid #c9c4e0; }
 .os-calc-total > div { display: flex; justify-content: space-between; gap: 14px; padding: 2px 0; }
 .os-calc-grand { font-size: 18px; }
+/* КП: подпись под изображениями («Визуализация») */
+.of-visual { text-align: center; font-size: 10pt; color: #555; margin: -2mm 0 4mm; }
+/* КП: текст стоимости и итоговая сумма */
+.of-price-text { margin: 0 0 3mm; line-height: 1.45; }
+.of-table.of-total td:first-child { width: 70%; }
+/* КП: строки стоимости в редакторе */
+.of-prices { display: grid; gap: 8px; }
+.of-price-row { display: grid; grid-template-columns: 24px 1fr 170px 36px; gap: 8px; align-items: start; }
+.of-price-row > span { padding-top: 10px; text-align: right; }
+.of-price-row textarea { min-height: 40px; resize: vertical; }
+.of-price-row input { text-align: right; }
+.of-price-check { margin-top: 10px; font-size: 14px; }
+.of-price-check.ok { color: var(--ok, #2e7d32); }
+.of-price-check.bad { color: var(--danger, #c62828); font-weight: 600; }
+@media (max-width: 640px) {
+  .of-price-row { grid-template-columns: 20px 1fr 36px; }
+  .of-price-row input { grid-column: 2; grid-row: 2; }
+}
+/* КП: единица измерения в строках стоимости */
+.of-unit-toggle { margin-bottom: 10px; }
+.of-prices.with-unit .of-price-row { grid-template-columns: 24px 1fr 120px 170px 36px; }
+.of-table.of-total .of-phead th { text-align: left; }
+.of-table.of-total .of-phead th.c-money { text-align: right; }
+.of-table.of-total td.c-unit, .of-table.of-total th.c-unit { width: 14%; white-space: nowrap; }
+.of-table.of-total.unit td:first-child { width: auto; }
+@media (max-width: 640px) {
+  .of-prices.with-unit .of-price-row { grid-template-columns: 20px 1fr 36px; }
+  .of-prices.with-unit .of-price-row select { grid-column: 2; grid-row: 2; }
+  .of-prices.with-unit .of-price-row input { grid-column: 2; grid-row: 3; }
+}
+/* КП: колонки строк стоимости (ед. изм., кол-во, цена) — включаются галочками */
+.of-col-toggles { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-bottom: 10px; }
+.of-prices .of-price-row, .of-prices.with-unit .of-price-row { grid-template-columns: var(--of-cols, 24px 1fr 150px 36px); }
+.of-price-row input[readonly] { background: var(--bg); color: var(--text-2); }
+.of-table.of-total td.c-qty, .of-table.of-total th.c-qty { width: 9%; text-align: right; white-space: nowrap; }
+@media (max-width: 640px) {
+  .of-prices .of-price-row, .of-prices.with-unit .of-price-row { grid-template-columns: 1fr 1fr; }
+  .of-price-row > span { display: none; }
+  .of-price-row textarea { grid-column: 1 / -1; }
+  .of-price-row > select, .of-price-row > input { grid-column: auto; grid-row: auto; }
+  .of-price-row > [data-del] { justify-self: end; }
+}
+.of-table.of-total.cols td:first-child { width: auto; }
+.of-table.of-total.cols th.c-money, .of-table.of-total.cols th.c-qty, .of-table.of-total.cols th.c-unit { white-space: nowrap; width: 1%; }
