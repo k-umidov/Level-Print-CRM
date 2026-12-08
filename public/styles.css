@@ -1233,3 +1233,44 @@ button:disabled { cursor: default; opacity: .6; }
 .btn-link.primary:hover { background: var(--red-hover); border-color: var(--red-hover); }
 /* Профиль: приветствие и быстрые ссылки на разделы */
 .quick-links { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 18px; }
+
+/* Меню: первый пункт — фото (или инициалы) и имя сотрудника */
+.avatar-nav { width: 24px; height: 24px; min-width: 24px; flex: none; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; background: var(--red); color: #fff; font-size: 10px; font-weight: 600; overflow: hidden; }
+.avatar-nav img { width: 100%; height: 100%; object-fit: cover; }
+.nav a span.avatar.avatar-nav { display: inline-flex; }
+.nav a.nav-me > span:not(.avatar) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+/* Кнопка «Выйти» — крупная, красная */
+.sidebar .bottom .logout-btn { width: 100%; height: 40px; margin-top: 12px; background: var(--red); border: none; color: #fff; font-size: 14px; font-weight: 600; border-radius: var(--radius); }
+.sidebar .bottom .logout-btn:hover { background: var(--red-hover); color: #fff; }
+/* Кнопка «Назад» в заказе и шаблоне проекта */
+.back-btn { margin-bottom: 12px; height: 36px; padding: 0 16px; font-weight: 500; }
+/* Профиль: язык и тема */
+.prefs.profile-prefs { margin: 6px 0 0; }
+.prefs.profile-prefs .langs { margin: 0; }
+.prefs.profile-prefs .langs button { height: 32px; padding: 0 16px; font-size: 13px; }
+.prefs.profile-prefs .theme-btn { width: 38px; height: 38px; }
+/* КП: «Кому» жирным, без черты под названием */
+.of-to { border-bottom: none !important; font-weight: 700; }
+/* КП: подпись одной строкой — должность и компания, линия, ФИО директора */
+.of-sign-row.of-sign-line { flex-wrap: nowrap; justify-content: flex-start; align-items: flex-end; gap: 3mm; }
+.of-sign-line > span { white-space: nowrap; }
+.of-sign-line .of-sign-fill { flex: 1; min-width: 25mm; border-bottom: 1px solid #555; margin-bottom: 1mm; }
+.of-sign-line .of-stamp { margin-left: 3mm; }
+/* КП: переключатели «Редактор / Документ» и язык документа — крупнее */
+.offer-bar .segment { padding: 4px; }
+.offer-bar .segment button { height: 38px; padding: 0 18px; font-size: 15px; font-weight: 500; }
+.offer-bar .segment .muted.small { font-size: 13px; }
+/* Шаблон: чеки по порядку — каждый отдельным блоком с номером над картинкой */
+.os-receipt.list { display: flex; flex-direction: column; align-items: stretch; gap: 0; }
+.os-receipt.list .os-rc { flex-direction: column; align-items: center; justify-content: flex-start; height: auto; padding: 6px 0; }
+.os-receipt.list .os-rc + .os-rc { border-top: 1px dashed var(--os-line); }
+.os-receipt.list .os-rc img { max-height: var(--rc-h, 145px); }
+.os-rc-cap { align-self: flex-start; font-size: 12px; font-weight: 600; margin-bottom: 4px; }
+/* «Назад» — в правом верхнем углу страницы */
+.back-btn { display: flex; align-items: center; margin: 0 0 10px auto; }
+/* Шаблон: два и больше чеков — рядом, слева направо, по порядку; колонка чеков шире */
+.os-media.rc-many { grid-template-columns: minmax(0, 1fr) calc(var(--rc-cols, 2) * 200px); }
+.os-receipt.list { display: grid; grid-template-columns: repeat(var(--rc-cols, 2), minmax(0, 1fr)); flex-direction: initial; gap: 0; align-items: start; }
+.os-receipt.list .os-rc { padding: 0 6px; }
+.os-receipt.list .os-rc + .os-rc { border-top: none; border-left: 1px dashed var(--os-line); }
+@media (max-width: 800px) { .os-media.rc-many { grid-template-columns: 1fr; } }

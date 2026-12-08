@@ -38,6 +38,8 @@
   const avatarHtml = (u, cls = 'avatar') => (u.avatar
     ? `<span class="${cls}"><img src="/api/users/${u.id}/avatar?v=${encodeURIComponent(u.avatar)}" alt=""></span>`
     : `<span class="${cls}" aria-hidden="true">${esc(initials(u))}</span>`);
+  // Имя и фамилия сотрудника (для меню)
+  const fullNameOf = (u) => [u.first_name, u.last_name].filter(Boolean).join(' ') || u.name || '';
   const positionOptions = () => POSITIONS.map((p) => ({ value: p, label: t('pos_' + p) }));
 
   // Тема оформления
@@ -52,11 +54,14 @@
     root.querySelectorAll('[data-theme-toggle]').forEach((b) => b.addEventListener('click', () => {
       localStorage.setItem('lp_theme', getTheme() === 'dark' ? 'light' : 'dark');
       applyTheme();
-      const tmp = document.createElement('div');
-      tmp.innerHTML = themeButton();
-      const fresh = tmp.firstElementChild;
-      b.replaceWith(fresh);
-      bindTheme(fresh.parentElement);
+      // обновляем все переключатели темы (в меню и в профиле)
+      document.querySelectorAll('[data-theme-toggle]').forEach((old) => {
+        const tmp = document.createElement('div');
+        tmp.innerHTML = themeButton();
+        const fresh = tmp.firstElementChild;
+        old.replaceWith(fresh);
+        bindTheme(fresh.parentElement);
+      });
     }));
   }
 
@@ -195,7 +200,7 @@
           </button>
           <div class="drawer" id="drawer">
           <nav class="nav">
-            ${link('profile', 'profile', 'user', 'navProfile')}
+            <a href="#/profile" class="nav-me ${active === 'profile' ? 'active' : ''}" title="${esc(t('navProfile'))}">${avatarHtml(state.user, 'avatar avatar-nav')}<span>${esc(fullNameOf(state.user))}</span></a>
             ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
             ${has('projects') ? `<a href="#/projects" class="${active === 'projects' ? 'active' : ''}" title="${esc(t('navProjects'))}">${icon('folder')}<span>${t('navProjects')}</span><span class="nav-badge" id="project-badge" hidden title="${esc(t('badgeNewProjects'))}"></span></a>` : ''}
@@ -208,9 +213,7 @@
             ${isAdmin() ? link('admin', 'admin', 'settings', 'navAdmin') : ''}
           </nav>
           <div class="bottom">
-            <a class="user" href="#/profile">${avatarHtml(state.user, 'avatar avatar-sm')}<span class="user-text">${esc(state.user.name)}<span class="muted">${t('pos_' + (state.user.position || 'worker'))}</span></span></a>
-            <div class="prefs">${langSwitch()}${themeButton()}</div>
-            <div><button class="link" id="logout">${t('logout')}</button></div>
+            <div><button type="button" class="logout-btn" id="logout">${t('logout')}</button></div>
           </div>
           </div>
         </aside>
@@ -230,7 +233,7 @@
     document.body.classList.remove('menu-open');
     burger.addEventListener('click', () => setMenu(!document.body.classList.contains('menu-open')));
     document.getElementById('nav-backdrop').addEventListener('click', () => setMenu(false));
-    document.querySelectorAll('#drawer .nav a, #drawer .user').forEach((a) => a.addEventListener('click', () => setMenu(false)));
+    document.querySelectorAll('#drawer .nav a').forEach((a) => a.addEventListener('click', () => setMenu(false)));
     if (!window.__menuEsc) {
       window.__menuEsc = true;
       document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && document.body.classList.contains('menu-open')) document.getElementById('burger')?.click(); });
@@ -240,8 +243,13 @@
       state.user = null;
       renderLogin();
     });
+    // «Назад»: на прошлый экран сайта; если открыли сразу по ссылке — в список раздела
+    document.querySelectorAll('[data-back]').forEach((b) => b.addEventListener('click', () => {
+      if (state.navCount > 1) history.back(); else location.hash = b.dataset.back;
+    }));
     return document.getElementById('main');
   }
+  const backButton = (fallback) => `<button type="button" class="back-btn no-print" data-back="${fallback}">← ${t('back')}</button>`;
 
   // ---------- Создать проект: только из одобренной заявки ----------
   // Проект появляется, когда клиент согласен и готов заказывать (заявка «Ждёт оплаты»).
@@ -1345,7 +1353,7 @@
         <div class="of-req">${req.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
         <div class="of-meta">
           <div class="of-meta-left">${o.regNo ? `<div class="of-regno">${esc(OFFER_FIXED[L].tplLabel)} № ${esc(o.regNo)}</div>` : ''}<div>${esc([o.city, o.date].filter(Boolean).join(', '))}</div></div>
-          <div class="of-meta-right">${d('to')}: <span class="of-to">${esc(o.to) || '&nbsp;'}</span></div>
+          <div class="of-meta-right"><b>${d('to')}:</b> <span class="of-to">${esc(o.to) || '&nbsp;'}</span></div>
         </div>
         <h1 class="of-title">${esc(o.title)}</h1>
         ${o.intro ? `<p class="of-intro">${esc(o.intro)}</p>` : ''}
@@ -1387,7 +1395,7 @@
         </section>
         <div class="of-sign">
           <div>${esc(o.closing)}</div>
-          <div class="of-sign-row"><span>${esc([fx.signerTitle, c.name].filter(Boolean).join(' '))}</span><span>_______________ / ${esc(fx.signerName)} /&nbsp;&nbsp;${d('stamp')}</span></div>
+          <div class="of-sign-row of-sign-line"><span>${esc([fx.signerTitle, c.name].filter(Boolean).join(' '))}</span><span class="of-sign-fill" aria-hidden="true"></span><span>${esc(fx.signerName)}</span></div>
           ${o.executor || o.executorPhone ? `<div class="of-exec">${o.executor ? `<div>${d('executor')}: ${esc(o.executor)}</div>` : ''}${o.executorPhone ? `<div>${d('phone')}: ${esc(o.executorPhone)}</div>` : ''}</div>` : ''}
         </div>
       </article>`;
@@ -2214,6 +2222,7 @@
         <button type="button" class="primary step-next-btn" id="step-next">✓ ${t('stepDone')}<span>→ ${t(nextKey)}</span></button>
       </div>` : '';
     const main = shell('leads', `
+      ${backButton('#/leads')}
       <div class="page-head">
         <div>
           <div class="muted"><a href="#/leads">${t('navLeads')}</a> · ${t('leadNo', { n: leadNo(lead.id) })} · ${when(lead.created_at)}${lead.creator_name ? ` · ${t('acceptedBy', { name: esc(lead.creator_name) })}` : ''}</div>
@@ -2748,7 +2757,9 @@
     const day = (s) => { if (!s) return ''; const x = new Date(String(s).replace(' ', 'T') + 'Z'); return `${String(x.getDate()).padStart(2, '0')}.${String(x.getMonth() + 1).padStart(2, '0')}.${x.getFullYear()}`; };
     const pct = d.pay_percent == null ? 100 : Number(d.pay_percent);
     // Чеки: первый и (если есть) второй — оба попадают в бланк
-    const shownReceipts = [d.receipts.find((r) => r.kind !== 'final') || d.receipts[0], d.receipts.filter((r) => r.kind === 'final').pop()].filter(Boolean);
+    // Чеки по порядку загрузки: сначала первый (предоплата), затем вторые — каждый отдельным блоком под предыдущим
+    const shownReceipts = [...d.receipts.filter((r) => r.kind !== 'final').slice(0, 1), ...d.receipts.filter((r) => r.kind === 'final')];
+    const rcLabel = (i) => `${i + 1}. ${t(i ? 'receiptShort2' : 'receiptShort')}`;
     const paidP = paidPercent(d);
     // Материал: названия из калькуляции; размер: количество и ед. изм. каждой позиции
     const names = d.items.map((it) => it.name).filter(Boolean);
@@ -2758,7 +2769,9 @@
       : `<div class="os-big">${esc(d.client_name || d.company || '—')}</div>`;
     // Фото из КП: одно — крупно, несколько — меньше, без пустых мест; размер можно менять
     const n = d.images.length, cols = n <= 3 ? Math.max(n, 1) : Math.ceil(n / 2);
-    const imgH = n <= 1 ? 320 : n === 2 ? 280 : n === 3 ? 220 : 170;
+    // Два и больше чеков стоят рядом (слева направо) — фото из КП немного меньше
+    const nR = shownReceipts.length, small = nR > 1 ? 0.8 : 1;
+    const imgH = Math.round((n <= 1 ? 320 : n === 2 ? 280 : n === 3 ? 220 : 170) * small);
     return `<div class="order-sheet">
       <div class="os-top">
         <div class="os-box os-date">${esc(day(d.date))}</div>
@@ -2766,11 +2779,11 @@
         <div class="os-spacer"></div>
         <div class="os-box os-manager">${esc(d.manager || '—')}</div>
       </div>
-      <div class="os-media">
+      <div class="os-media ${nR > 1 ? 'rc-many' : ''}" style="--rc-cols:${Math.min(nR, 3)}">
         <div class="os-images" style="grid-template-columns:repeat(${cols}, minmax(0, 1fr));--os-img-h:${imgH}px">${n ? d.images.map((im) => `<figure><img src="/api/lead-photos/${Number(im.id)}" alt=""></figure>`).join('') : `<div class="os-noimg">${t('templateNoImages')}</div>`}</div>
-        <div class="os-receipt ${shownReceipts.length > 1 ? 'two' : ''}">${shownReceipts.length ? shownReceipts.map((receipt, i) => `<div class="os-rc">${receipt.mime === 'application/pdf'
+        <div class="os-receipt ${shownReceipts.length > 1 ? 'list' : ''}" style="--rc-h:${nR > 3 ? 140 : 300}px">${shownReceipts.length ? shownReceipts.map((receipt, i) => `<div class="os-rc">${shownReceipts.length > 1 ? `<div class="os-rc-cap">${rcLabel(i)}</div>` : ''}${receipt.mime === 'application/pdf'
           ? `<a class="os-pdf" href="/api/receipts/${Number(receipt.id)}" target="_blank" rel="noopener">PDF<br><span>${t(i ? 'receiptShort2' : 'receiptTitle')}</span></a>`
-          : `<img src="/api/receipts/${Number(receipt.id)}" alt="${esc(t(i ? 'receiptShort2' : 'receiptTitle'))}">`}${shownReceipts.length > 1 ? `<span class="os-rc-label">${t(i ? 'receiptShort2' : 'receiptShort')}</span>` : ''}</div>`).join('') : `<div class="os-noimg">${t('receiptNone')}</div>`}</div>
+          : `<img src="/api/receipts/${Number(receipt.id)}" alt="${esc(t(i ? 'receiptShort2' : 'receiptTitle'))}">`}</div>`).join('') : `<div class="os-noimg">${t('receiptNone')}</div>`}</div>
       </div>
       <table class="os-table">
         <tr><th>${t('osCounterparty')}</th><td>${who}</td><td class="os-side"><span class="os-big">${esc(d.phone || '—')}</span></td></tr>
@@ -2791,12 +2804,12 @@
   async function viewTemplateSheet(id) {
     const d = await api('GET', `/api/templates/${id}`);
     const main = shell('template', `
+      ${backButton('#/template')}
       <div class="page-head no-print">
         <div><div class="muted"><a href="#/template">${t('templateTitle')}</a> · ${t('leadNo', { n: leadNo(d.lead_id) })}</div><h1>${t('templateCode')} ${esc(d.code)}</h1></div>
         <div class="actions">
           ${d.project_id && has('projects') ? `<a class="btn-link" href="#/project/${Number(d.project_id)}">${t('project')}</a>` : ''}
-          <button id="tpl-pdf">${t('templateSaveImg')}</button>
-          <button class="primary" id="tpl-print">${t('print')}</button>
+          <button class="primary" id="tpl-pdf">${t('templateSaveImg')}</button>
         </div>
       </div>
       <div class="muted small no-print" style="margin-bottom:10px">${t('templateAuto')}</div>
@@ -2806,7 +2819,7 @@
         <span class="muted small" id="fr-status"></span>
       </div>
       <div class="order-wrap">${templateSheetHtml(d)}</div>`);
-    // Картинка бланка для печати и PDF (альбомный A4)
+    // Картинка бланка (JPG)
     const renderSheet = async (scale = 2) => {
       await loadScript('/vendor/html2canvas.min.js');
       const holder = document.createElement('div');
@@ -2835,20 +2848,7 @@
       downloadBlob(blob, `${t('templateFile')}-${d.code}.jpg`);
       toast(t('templateImgSaved'));
     }));
-    main.querySelector('#tpl-print').addEventListener('click', (e) => busy(e.currentTarget, async () => {
-      const canvas = await renderSheet(3);
-      const wrap = document.createElement('div');
-      wrap.id = 'print-tpl';
-      const img = new Image();
-      img.src = canvas.toDataURL('image/jpeg', 0.95);
-      await img.decode().catch(() => {});
-      wrap.appendChild(img);
-      document.body.appendChild(wrap);
-      document.body.classList.add('printing-tpl');
-      window.print();
-      document.body.classList.remove('printing-tpl');
-      wrap.remove();
-    }));
+
   }
 
   async function viewClients() {
@@ -2949,14 +2949,11 @@
   }
 
   // ---------- Профиль ----------
-  // Быстрые ссылки в профиле: раздел → адрес
-  const QUICK = [['leads', '#/leads'], ['callcenter', '#/callcenter'], ['template', '#/template'], ['projects', '#/projects'], ['clients', '#/clients'], ['calc', '#/calc'], ['materials', '#/materials'], ['pricelist', '#/pricelist'], ['admin', '#/admin']];
   async function viewProfile() {
     const u = state.user;
     const first = !u.profile_done;
     const main = shell('profile', `
-      <div class="page-head"><div><h1>${first ? t('profileWelcome') : esc(t('welcomeName', { name: u.first_name || u.name || '' }))}</h1><div class="muted">${t(first ? 'profileWelcomeText' : 'welcomeText')}</div></div></div>
-      ${first ? '' : `<nav class="quick-links" aria-label="${esc(t('quickLinks'))}">${QUICK.filter((x) => has(x[0])).map(([sec, href]) => `<a class="btn-link" href="${href}">${esc(t('sec_' + sec))}</a>`).join('')}</nav>`}
+      <div class="page-head"><div><h1>${first ? t('profileWelcome') : esc(t('welcomeName', { name: u.first_name || u.name || '' }))}</h1>${first ? `<div class="muted">${t('profileWelcomeText')}</div>` : ''}</div></div>
       <form class="card profile-card" id="profile-form" novalidate>
         <div class="profile-head">
           <div class="avatar-edit">${avatarHtml(u, 'avatar avatar-lg')}
@@ -2974,7 +2971,7 @@
           <div><label for="pr-phone">${t('clientPhone')} *</label><input id="pr-phone" name="phone" type="tel" inputmode="tel" value="${esc(u.phone)}" placeholder="+998 90 123 45 67" autocomplete="tel"></div>
           <div><span class="label">${t('position')}</span><div class="static">${t('pos_' + (u.position || 'worker'))}</div><div class="muted small">${t('positionByAdmin')}</div></div>
           <div><span class="label">${t('login')}</span><div class="static">${esc(u.login)}</div></div>
-          <div><span class="label">${t('mySections')}</span><div class="static">${(u.sections || []).map((x) => t('sec_' + x)).join(', ')}</div></div>
+          <div><span class="label">${t('langAndTheme')}</span><div class="prefs profile-prefs">${langSwitch()}${themeButton()}</div></div>
         </div>
         ${first ? '' : `<details class="pass-box"><summary>${t('changePassword')}</summary>
           <div class="form-grid">
@@ -3180,6 +3177,7 @@
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
+    state.navCount = (state.navCount || 0) + 1;   // сколько экранов открыто за сеанс — для кнопки «Назад»
     // Первый вход: сначала профиль
     if (!state.user.profile_done && h !== 'profile') { location.hash = '#/profile'; return; }
     const sec = sectionOf(h);

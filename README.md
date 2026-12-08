@@ -69,7 +69,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
   - **Material / Size:** the list of materials from the calculation, and next to each one the quantity with its unit (m², sheets, pcs…);
   - **Calculation:** each material on its own line with the unit price × quantity and the line total, then the total below the list (with VAT and the amount without VAT if VAT is on);
   - **Order cost / Advance** and the paid percentage and payment method.
-- Save as an image (JPG) or print (landscape A4).
+- Save as an image (JPG). Receipts are shown on the sheet side by side, numbered in upload order.
 - Sales managers see the templates of their own requests; management sees all.
 - Above the sheet: how much is paid (red until 100%, green when fully paid) and a **second receipt** upload button once the first receipt is in. The second receipt is shown on the sheet next to the first one. The same block is in the order's payment tab.
 - In the Russian interface requests are called **orders** (Заказы); in Uzbek — Buyurtmalar.
