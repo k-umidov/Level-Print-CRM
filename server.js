@@ -376,7 +376,7 @@ const FULL_POSITIONS = ['director', 'cfo', 'administrator'];
 db.prepare(`UPDATE users SET role = CASE WHEN position IN (${FULL_POSITIONS.map(() => '?').join(', ')}) THEN 'admin' ELSE 'employee' END`).run(...FULL_POSITIONS);
 // Проекты и готовые проекты — только руководство (директор, финансовый директор, администратор)
 const SECTIONS = {
-  sales: ['leads', 'calc', 'template'],
+  sales: ['leads', 'template'],
   callcenter: ['callcenter', 'leads'],
   supply: ['materials', 'pricelist'],
   printer: ['materials', 'pricelist'],
@@ -938,6 +938,9 @@ route('GET', '/api/leads/:id', (req, p) => {
   if (lead.margin == null) lead.margin = getSettings().margin;
   lead.total = calcTotals('leads', lead.id).total;
   lead.receipts = receiptsOf(lead.id);
+  lead.paid_full = paidInFull(lead.id);
+  // второй чек можно добавить, пока проект (если есть) не готов
+  lead.project_done = db.prepare('SELECT stage FROM projects WHERE lead_id = ?').get(lead.id)?.stage === 'done';
   lead.events = db.prepare(`SELECT e.*, u.name AS user_name FROM lead_events e LEFT JOIN users u ON u.id = e.user_id
     WHERE e.lead_id = ? ORDER BY e.id DESC`).all(p.id);
   return lead;
@@ -1245,15 +1248,12 @@ route('DELETE', '/api/lead-photos/:id', (req, p) => {
   fs.rm(path.join(UPLOADS, ph.file), { force: true }, () => {});
   return { ok: true };
 });
-route('POST', '/api/projects/:id/receipts', async (req, p) => {
-  const u = requireSection(req, 'leads');
-  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
-  const pr = db.prepare('SELECT id, lead_id, stage FROM projects WHERE id = ?').get(p.id);
-  if (!pr) throw new HttpError(404, 'not_found');
-  if (!pr.lead_id) throw new HttpError(409, 'no_lead');
-  if (pr.stage === 'done') throw new HttpError(409, 'project_done');
-  const lead = getLead(pr.lead_id);
+// Второй чек (остаток оплаты): после первого чека, пока оплата не 100% и проект не готов
+async function addFinalReceipt(req, u, lead) {
+  const pr = db.prepare('SELECT id, stage FROM projects WHERE lead_id = ?').get(lead.id);
+  if (pr && pr.stage === 'done') throw new HttpError(409, 'project_done');
   if (lead.pay_percent >= 100) throw new HttpError(409, 'already_paid');
+  if (!db.prepare("SELECT 1 FROM lead_receipts WHERE lead_id = ? AND kind = 'first'").get(lead.id)) throw new HttpError(409, 'receipt_required');
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = RECEIPT_TYPES[mime];
   if (!ext) throw new HttpError(415, 'bad_receipt');
@@ -1273,9 +1273,25 @@ route('POST', '/api/projects/:id/receipts', async (req, p) => {
   try { original = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch {}
   const { lastInsertRowid } = db.prepare("INSERT INTO lead_receipts (lead_id, file, mime, original_name, uploaded_by, kind) VALUES (?, ?, ?, ?, ?, 'final')")
     .run(lead.id, file, mime, original.slice(0, 200), u.id);
-  projectEvent(pr.id, u.id, 'receipt_final', original.slice(0, 200));
+  if (pr) projectEvent(pr.id, u.id, 'receipt_final', original.slice(0, 200));
   leadEvent(lead.id, u.id, 'receipt_final', original.slice(0, 200));
   return { id: Number(lastInsertRowid) };
+}
+route('POST', '/api/projects/:id/receipts', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const pr = db.prepare('SELECT id, lead_id FROM projects WHERE id = ?').get(p.id);
+  if (!pr) throw new HttpError(404, 'not_found');
+  if (!pr.lead_id) throw new HttpError(409, 'no_lead');
+  return addFinalReceipt(req, u, getLead(pr.lead_id));
+});
+// Второй чек из заказа или шаблона проекта (те же права, что и у первого чека)
+route('POST', '/api/leads/:id/final-receipt', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const lead = getLead(p.id);
+  if (!['agreed', 'won'].includes(lead.status)) throw new HttpError(409, 'pay_after_offer');
+  return addFinalReceipt(req, u, lead);
 });
 route('GET', '/api/receipts/:id', (req, p, res) => {
   const u = requireUser(req);
@@ -1351,7 +1367,7 @@ route('GET', '/api/clients', (req) => {
       order: {
         lead_id: l.id, at: l.closed_at || l.created_at, service: l.service, manager: l.manager_name || '',
         total, paid: full ? total : total * pct / 100,
-        pay_method: l.pay_method || '', pay_percent: l.pay_percent, paid_full: full,
+        pay_method: l.pay_method || '', pay_percent: l.pay_percent, paid_full: full, project_done: l.project_stage === 'done',
         offer: !!(l.offer && l.offer !== '{}'), offer_sent_at: l.offer_sent_at || '',
         receipts: receiptsOf(l.id),
         project_id: l.project_id || null, project_number: l.project_number || '', project_name: l.project_name || '',
@@ -1386,7 +1402,7 @@ route('GET', '/api/templates', (req) => {
 });
 route('GET', '/api/templates/:id', (req, p) => {
   const u = requireSection(req, 'template');
-  const l = db.prepare(`SELECT l.*, p.id AS project_id, p.number AS project_number, m.name AS manager_name
+  const l = db.prepare(`SELECT l.*, p.id AS project_id, p.number AS project_number, p.stage AS project_stage, m.name AS manager_name
     FROM leads l LEFT JOIN projects p ON p.lead_id = l.id LEFT JOIN users m ON m.id = l.manager_id
     WHERE l.id = ? AND l.status = 'won'${templateWhere(u)}`).get(p.id);
   if (!l) throw new HttpError(404, 'not_found');
@@ -1630,7 +1646,7 @@ async function handle(req, res) {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (!pathname.startsWith('/api/')) return serveStatic(req, res);
   // Запросы, меняющие данные, принимаем только как JSON — это защищает от подделки форм с чужих сайтов
-  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos)$/.test(pathname) || pathname === '/api/profile/avatar');
+  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos|final-receipt)$/.test(pathname) || pathname === '/api/profile/avatar');
   if (req.method !== 'GET' && !isPhotoUpload && !(req.headers['content-type'] || '').includes('application/json')) {
     return send(res, 415, { error: 'json_only' });
   }

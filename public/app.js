@@ -195,6 +195,7 @@
           </button>
           <div class="drawer" id="drawer">
           <nav class="nav">
+            ${link('profile', 'profile', 'user', 'navProfile')}
             ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
             ${has('projects') ? `<a href="#/projects" class="${active === 'projects' ? 'active' : ''}" title="${esc(t('navProjects'))}">${icon('folder')}<span>${t('navProjects')}</span><span class="nav-badge" id="project-badge" hidden title="${esc(t('badgeNewProjects'))}"></span></a>` : ''}
@@ -205,7 +206,6 @@
             ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
             ${has('pricelist') ? link('pricelist', 'pricelist', 'tag', 'navPrice') : ''}
             ${isAdmin() ? link('admin', 'admin', 'settings', 'navAdmin') : ''}
-            ${link('profile', 'profile', 'user', 'navProfile')}
           </nav>
           <div class="bottom">
             <a class="user" href="#/profile">${avatarHtml(state.user, 'avatar avatar-sm')}<span class="user-text">${esc(state.user.name)}<span class="muted">${t('pos_' + (state.user.position || 'worker'))}</span></span></a>
@@ -1344,7 +1344,7 @@
         <header class="of-head"><img src="/offer-logo.png" alt="LevelPrint by Sports Unlimited"></header>
         <div class="of-req">${req.map((l) => `<div>${esc(l)}</div>`).join('')}</div>
         <div class="of-meta">
-          <div class="of-meta-left">${o.regNo || o.tplName.trim() ? `<div class="of-regno">${o.regNo ? `№ ${esc(o.regNo)}` : ''}${o.tplName.trim() ? `<span class="of-tpl${o.regNo ? ' sep' : ''}">${esc(OFFER_FIXED[L].tplLabel)}: ${esc(o.tplName.trim())}</span>` : ''}</div>` : ''}<div>${esc([o.city, o.date].filter(Boolean).join(', '))}</div></div>
+          <div class="of-meta-left">${o.regNo ? `<div class="of-regno">${esc(OFFER_FIXED[L].tplLabel)} № ${esc(o.regNo)}</div>` : ''}<div>${esc([o.city, o.date].filter(Boolean).join(', '))}</div></div>
           <div class="of-meta-right">${d('to')}: <span class="of-to">${esc(o.to) || '&nbsp;'}</span></div>
         </div>
         <h1 class="of-title">${esc(o.title)}</h1>
@@ -1598,7 +1598,7 @@
             <img src="/offer-logo.png" alt="LevelPrint by Sports Unlimited"><div>
             <b>${esc(c.name)}</b><br>${esc(c.address)}<br>${d('account')}: ${esc(c.account)} · ${esc(c.bank)} · ${d('mfo')}: ${esc(c.mfo)}<br>${d('inn')}: ${esc(c.inn)} · ${d('oked')}: ${esc(c.oked)}</div>
           </div>`, isAdmin() ? t('ofHeaderHintAdmin') : t('ofHeaderHint'))}
-        ${section(t('ofSecTo'), `<div class="form-grid">${stat(t('ofRegNo'), '№ ' + o.regNo)}<div><label for="of-tpl">${t('navTemplate')}</label><input id="of-tpl" maxlength="200" value="${esc(o.tplName)}" placeholder="${esc(t('ofTplPh'))}"></div>${stat(t('ofCity'), o.city)}${stat(t('ofDate'), o.date)}${stat(t('ofTo'), o.to)}</div>`, t('ofLockedHint'))}
+        ${section(t('ofSecTo'), `<div class="form-grid">${stat(t('ofRegNo'), '№ ' + o.regNo)}${stat(t('ofCity'), o.city)}${stat(t('ofDate'), o.date)}${stat(t('ofTo'), o.to)}</div>`, t('ofLockedHint'))}
         ${section(t('ofSecText'), `<div class="form-grid">
           ${stat(t('ofTitle'), F.title, true)}
           <div class="wide"><label for="of-what">${t('ofWhat')}</label>
@@ -1694,7 +1694,6 @@
         o.priceRows.push(newPriceRow()); drawPrices(); saveSoon();
         pricesEl.querySelector('.of-price-row:last-child textarea')?.focus();
       });
-      area.querySelector('#of-tpl').addEventListener('input', (e) => { o.tplName = e.target.value; saveSoon(); });
       area.querySelector('#of-exec')?.addEventListener('input', (e) => { o.executor = e.target.value; saveSoon(); });
       area.querySelector('#of-exec-phone')?.addEventListener('input', (e) => { o.executorPhone = e.target.value; saveSoon(); });
       area.querySelector('#of-term')?.addEventListener('input', (e) => {
@@ -1815,11 +1814,15 @@
   if (!window.__badgeTimer) window.__badgeTimer = setInterval(() => { if (!document.hidden) refreshBadge(); }, 30000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBadge(); });
 
+  // На каком шаге заказ: новый — карточка; в процессе — калькуляция, а если она готова — КП;
+  // ждёт оплаты или оплачен не полностью — оплата
+  const leadStepTab = (l) => (l.status === 'in_work' ? (l.total > 0 ? 'offer' : 'calc')
+    : l.status === 'agreed' || (l.status === 'won' && !l.paid_full) ? 'payment' : '');
   function leadTable(list, emptyText) {
     return `<div class="table-wrap"><table class="table leads-table m-cards">
       <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th><th>${t('colStatus')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
       <tbody>${list.length ? list.map((l) => `
-        <tr ${canProcessLeads() ? `class="click" data-lead="${l.id}"` : ''}>
+        <tr ${canProcessLeads() ? `class="click" data-lead="${l.id}" data-step="${leadStepTab(l)}"` : ''}>
           <td class="m-no"><b>${leadNo(l.id)}</b></td>
           <td class="muted small m-date">${when(l.created_at)}</td>
           <td class="m-title">${esc(leadClient(l) || '—')}</td>
@@ -1828,7 +1831,7 @@
           <td class="${l.manager_name ? '' : 'muted'}" data-label="${esc(t('manager'))}">${esc(l.manager_name || t('notAssigned'))}</td>
           <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? `<b>${money(l.total)}</b>` : '<span class="muted">—</span>'}</td>
           <td class="m-status">${statusTag(l.status)}${l.next_call_at && ['new', 'in_work', 'agreed'].includes(l.status)
-            ? `<div class="small ${isOverdue(l) ? 'overdue' : 'muted'}">${t('nextCall')}: ${whenLocal(l.next_call_at)}</div>` : ''}${l.project_number && has('projects') ? `<div class="small muted">${t('project')} №${esc(l.project_number)}</div>` : ''}</td>
+            ? `<div class="small ${isOverdue(l) ? 'overdue' : 'muted'}">${t('nextCall')}: ${whenLocal(l.next_call_at)}</div>` : ''}${l.project_number && has('projects') ? `<div class="small muted">${t('project')} №${esc(l.project_number)}</div>` : ''}${l.status === 'won' ? `<div class="pay-cell small ${l.paid_full ? 'ok' : 'bad'}">${t('paidPct', { p: fmt(l.paid_full ? 100 : Number(l.pay_percent) || 0) })}</div>` : ''}</td>
           ${isAdmin() ? `<td class="num m-del"><button class="icon" data-del-lead="${l.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button></td>` : ''}
         </tr>`).join('') : `<tr><td colspan="9" class="empty">${emptyText}</td></tr>`}</tbody>
     </table></div>`;
@@ -1845,7 +1848,7 @@
         return;
       }
       const tr = e.target.closest('tr[data-lead]');
-      if (tr) location.hash = `#/lead/${tr.dataset.lead}`;
+      if (tr) location.hash = `#/lead/${tr.dataset.lead}${tr.dataset.step ? '/' + tr.dataset.step : ''}`;
     });
   }
 
@@ -2073,6 +2076,30 @@
     : m === 'uzum' ? '<img class="pm-logo" src="/payments/logo-uzum.png" alt="Uzum Bank">'
       : `<span class="pm-text">${t('pay_transfer')}</span>`);
   const payName = (m) => (m ? t('pay_' + m) : '');
+  // Сколько процентов оплачено: 100%, если оплачено полностью (второй чек или 100% сразу)
+  const paidPercent = (x) => (x.paid_full ? 100 : Number(x.pay_percent) || 0);
+  // Плашка «Оплачено N%»: красная, пока не оплачено полностью, зелёная — когда 100%
+  const paidBadge = (x, total) => {
+    const p = paidPercent(x), full = p >= 100;
+    return `<div class="paid-badge ${full ? 'ok' : 'bad'}">${t('paidPct', { p: fmt(p) })}${!full && total ? ` · ${t('paidLeft', { p: fmt(100 - p), s: money(total * (100 - p) / 100) })}` : ''}</div>`;
+  };
+  // Второй чек можно загрузить после первого, пока не оплачено 100% и проект не готов
+  const canFinalReceipt = (x) => canProcessLeads() && !x.paid_full && Number(x.pay_percent) < 100 && !x.project_done
+    && (x.receipts || []).some((r) => r.kind !== 'final');
+  async function uploadFinalReceipts(leadId, files, st) {
+    let ok = 0;
+    for (const [i, f] of files.entries()) {
+      if (st) st.textContent = t('receiptUploading', { i: i + 1, n: files.length });
+      try {
+        const file = f.type === 'application/pdf' ? f : await shrinkImage(f);
+        const res = await fetch(`/api/leads/${leadId}/final-receipt`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name) }, body: file });
+        if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
+        ok++;
+      } catch (err) { toast(errText(err), true); }
+    }
+    if (ok) toast(t('receiptUploaded'));
+    route();
+  }
   function receiptsHtml(list, canDel) {
     if (!list.length) return `<div class="receipt-empty">${t('receiptNone')}</div>`;
     return `<div class="receipts">${list.map((r) => {
@@ -2131,8 +2158,8 @@
     if (tab === 'payment' && !payTab) tab = 'main';
     const payDone = !!(lead.pay_method && lead.pay_percent > 0 && lead.receipts.length);
     const payHtml = payTab ? `
-      <div class="card receipt-card ${lead.status === 'agreed' && !lead.receipts.length ? 'need' : ''}" id="receipt-card">
-        <h2>${t('paymentTitle')} ${lead.pay_method && lead.pay_percent > 0 && lead.receipts.length ? '<span class="tag ok">✓</span>' : ''}</h2>
+      <div class="card receipt-card ${(lead.status === 'agreed' && !lead.receipts.length) || (lead.status === 'won' && !lead.paid_full) ? 'need' : ''}" id="receipt-card">
+        <h2>${t('paymentTitle')} ${lead.status === 'won' && !lead.paid_full ? `<span class="tag red">${t('paidPct', { p: fmt(paidPercent(lead)) })}</span>` : lead.pay_method && lead.pay_percent > 0 && lead.receipts.length ? '<span class="tag ok">✓</span>' : ''}</h2>
         ${lead.status !== 'won' ? `<p class="muted small" style="margin:-4px 0 12px">${t('receiptHint')}</p>` : ''}
         <div class="pay-step">
           <div class="pay-step-title"><span class="step-no">1</span>${t('payMethod')}</div>
@@ -2164,8 +2191,17 @@
           </div>
           ${lead.pay_method && lead.pay_percent > 0 ? '' : `<div class="muted small" style="margin-bottom:8px">${t('payPercentFirst')}</div>`}
         <div class="muted small" id="rc-status"></div>
-        ${receiptsHtml(lead.receipts, work && lead.status === 'agreed')}
+        ${receiptsHtml(lead.receipts.filter((x) => x.kind !== 'final'), work && lead.status === 'agreed')}
         </div>
+        ${lead.receipts.some((x) => x.kind !== 'final') ? `<div class="pay-step">
+          <div class="photos-head">
+            <div class="pay-step-title"><span class="step-no">4</span>${t('receiptSecond', { p: fmt(Math.max(0, 100 - (Number(lead.pay_percent) || 0))) })}</div>
+            ${canFinalReceipt(lead) ? `<label class="upload-btn"><input type="file" id="fr-lead-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptSecondUpload')}</label>` : ''}
+          </div>
+          ${paidBadge(lead, lead.total)}
+          <div class="muted small" id="fr-status"></div>
+          ${Number(lead.pay_percent) >= 100 ? '' : receiptsHtml(lead.receipts.filter((x) => x.kind === 'final'), can && !lead.project_done)}
+        </div>` : ''}
       </div>` : '';
     // Кнопка «Готово» внизу шага: заявка → калькуляция → КП → оплата → проект
     const nextKey = !work ? null
@@ -2192,11 +2228,11 @@
       ${lead.status === 'lost' ? `<div class="card banner banner-lost"><b>${t('lostReason')}: ${t('lost_' + lead.lost_reason)}</b><p>${esc(lead.lost_comment)}</p><div class="muted small">${when(lead.closed_at)}</div></div>` : ''}
       ${lead.status === 'won' ? `<div class="card banner banner-won"><b>${t('leadWon')}</b>${lead.project_id && has('projects') ? ` <a class="btn-link" href="#/project/${lead.project_id}">${t('openProject', { n: esc(lead.project_number) })}</a>` : ''}${!has('projects') && has('template') ? ` <a class="btn-link" href="#/template/${Number(lead.id)}">${t('navTemplate')}</a>` : ''}</div>` : ''}
       ${can && actions ? `<div class="card lead-actions"><div class="muted">${t(lead.status === 'lost' ? 'hint_lost' : 'hint_flow')}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
-      <nav class="tabs" role="tablist">
+      <nav class="tabs tabs-big" role="tablist">
         <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
         <a role="tab" href="#/lead/${id}/calc" class="${tab === 'calc' ? 'on' : ''}" aria-selected="${tab === 'calc'}">${t('tabCalc')} <span class="count" id="lead-total">${lead.total ? money(lead.total) : lead.items.length}</span></a>
         ${offerTab ? `<a role="tab" href="#/lead/${id}/offer" class="${tab === 'offer' ? 'on' : ''}" aria-selected="${tab === 'offer'}">${t('tabOffer')}${lead.offer ? ' <span class="count">✓</span>' : ''}</a>` : ''}
-        ${payTab ? `<a role="tab" href="#/lead/${id}/payment" class="${tab === 'payment' ? 'on' : ''}" aria-selected="${tab === 'payment'}">${t('paymentTitle')}${payDone ? ' <span class="count">✓</span>' : lead.status === 'agreed' ? ' <span class="count warn">!</span>' : ''}</a>` : ''}
+        ${payTab ? `<a role="tab" href="#/lead/${id}/payment" class="${tab === 'payment' ? 'on' : ''} ${lead.paid_full && lead.status === 'won' ? 'pay-ok' : 'pay-bad'}" aria-selected="${tab === 'payment'}">${t('paymentTitle')} <span class="count ${lead.paid_full && lead.status === 'won' ? '' : 'warn'}">${lead.status === 'won' ? fmt(paidPercent(lead)) + '%' : payDone ? '✓' : '!'}</span></a>` : ''}
       </nav>
       ${tab === 'calc' ? `<div id="lead-calc"></div>${nextHtml}` : tab === 'offer' ? `<div id="lead-offer"></div>${nextHtml}` : tab === 'payment' ? payHtml + nextHtml : `
       <div class="lead-grid">
@@ -2360,6 +2396,7 @@
       if (!(await confirmBox(t('confirmDeleteLead', { n: leadNo(id) })))) return;
       try { await api('DELETE', `/api/leads/${id}`); toast(t('leadDeleted')); location.hash = '#/leads'; } catch (err) { fail(err); }
     });
+    main.querySelector('#fr-lead-input')?.addEventListener('change', (e) => uploadFinalReceipts(id, [...e.target.files], main.querySelector('#fr-status')));
     main.querySelector('#rc-input')?.addEventListener('change', async (e) => {
       const files = [...e.target.files];
       const st = main.querySelector('#rc-status');
@@ -2697,7 +2734,7 @@
         <td data-label="${esc(t('service'))}">${esc(x.service)}</td>
         <td data-label="${esc(t('manager'))}">${esc(x.manager_name || '—')}</td>
         <td class="num" data-label="${esc(t('colTotal'))}"><b>${money(x.total)}</b></td>
-        <td data-label="${esc(t('paymentTitle'))}">${x.pay_method ? esc(payName(x.pay_method)) : '—'}${x.pay_percent != null ? ` · ${fmt(x.pay_percent)}%` : ''}</td>
+        <td data-label="${esc(t('paymentTitle'))}"><span class="pay-cell ${paidPercent(x) >= 100 ? 'ok' : 'bad'}">${x.pay_method ? esc(payName(x.pay_method)) : '—'} · ${fmt(paidPercent(x))}%</span></td>
         <td class="muted small" data-label="${esc(t('colCreated'))}">${when(x.closed_at)}</td>
       </tr>`).join('') : `<tr><td colspan="7" class="empty">${list.length ? t('noResults') : t('noTemplates')}</td></tr>`;
     };
@@ -2710,7 +2747,9 @@
   function templateSheetHtml(d) {
     const day = (s) => { if (!s) return ''; const x = new Date(String(s).replace(' ', 'T') + 'Z'); return `${String(x.getDate()).padStart(2, '0')}.${String(x.getMonth() + 1).padStart(2, '0')}.${x.getFullYear()}`; };
     const pct = d.pay_percent == null ? 100 : Number(d.pay_percent);
-    const receipt = d.receipts.find((r) => r.kind !== 'final') || d.receipts[0];
+    // Чеки: первый и (если есть) второй — оба попадают в бланк
+    const shownReceipts = [d.receipts.find((r) => r.kind !== 'final') || d.receipts[0], d.receipts.filter((r) => r.kind === 'final').pop()].filter(Boolean);
+    const paidP = paidPercent(d);
     // Материал: названия из калькуляции; размер: количество и ед. изм. каждой позиции
     const names = d.items.map((it) => it.name).filter(Boolean);
     const sizes = d.items.map((it) => `${fmt(it.qty)} ${it.unit}`);
@@ -2729,9 +2768,9 @@
       </div>
       <div class="os-media">
         <div class="os-images" style="grid-template-columns:repeat(${cols}, minmax(0, 1fr));--os-img-h:${imgH}px">${n ? d.images.map((im) => `<figure><img src="/api/lead-photos/${Number(im.id)}" alt=""></figure>`).join('') : `<div class="os-noimg">${t('templateNoImages')}</div>`}</div>
-        <div class="os-receipt">${receipt ? (receipt.mime === 'application/pdf'
-          ? `<a class="os-pdf" href="/api/receipts/${Number(receipt.id)}" target="_blank" rel="noopener">PDF<br><span>${t('receiptTitle')}</span></a>`
-          : `<img src="/api/receipts/${Number(receipt.id)}" alt="${esc(t('receiptTitle'))}">`) : `<div class="os-noimg">${t('receiptNone')}</div>`}</div>
+        <div class="os-receipt ${shownReceipts.length > 1 ? 'two' : ''}">${shownReceipts.length ? shownReceipts.map((receipt, i) => `<div class="os-rc">${receipt.mime === 'application/pdf'
+          ? `<a class="os-pdf" href="/api/receipts/${Number(receipt.id)}" target="_blank" rel="noopener">PDF<br><span>${t(i ? 'receiptShort2' : 'receiptTitle')}</span></a>`
+          : `<img src="/api/receipts/${Number(receipt.id)}" alt="${esc(t(i ? 'receiptShort2' : 'receiptTitle'))}">`}${shownReceipts.length > 1 ? `<span class="os-rc-label">${t(i ? 'receiptShort2' : 'receiptShort')}</span>` : ''}</div>`).join('') : `<div class="os-noimg">${t('receiptNone')}</div>`}</div>
       </div>
       <table class="os-table">
         <tr><th>${t('osCounterparty')}</th><td>${who}</td><td class="os-side"><span class="os-big">${esc(d.phone || '—')}</span></td></tr>
@@ -2743,8 +2782,8 @@
             ${d.vat_on ? `<div><span>${t('osSubtotal')}</span><b>${money(d.subtotal)}</b></div><div><span>${t('totalVat', { v: fmt(d.vat_rate) })}</span><b>${money(d.vat)}</b></div>` : ''}
             <div class="os-calc-grand"><span>${t(d.vat_on ? 'totalAll' : 'totalAllNoVat')}</span><b>${money(d.total)}</b></div>
           </div>` : ''}</td>
-          <td class="os-side"><span class="os-label">${t('osGiven')}</span> <span class="os-big">${fmt(pct)}%</span></td></tr>
-        <tr><th>${t('osCost')}</th><td class="os-big">${money(d.total)}${pct < 100 && !d.paid_full ? ` <span class="os-small">/ ${t('osAdvance')} ${money(d.paid)}</span>` : ''}</td>
+          <td class="os-side"><span class="os-label">${t('osGiven')}</span> <span class="os-big os-paid ${paidP >= 100 ? 'ok' : 'bad'}">${fmt(paidP)}%</span></td></tr>
+        <tr><th>${t('osCost')}</th><td class="os-big">${money(d.total)}${paidP < 100 ? ` <span class="os-small">/ ${t('osAdvance')} ${money(d.paid)}</span>` : ''}</td>
           <td class="os-side"><span class="os-label">${t('osPayment')}</span> <span class="os-big">${d.pay_method ? esc(payName(d.pay_method)) : '—'}</span></td></tr>
       </table>
     </div>`;
@@ -2761,6 +2800,11 @@
         </div>
       </div>
       <div class="muted small no-print" style="margin-bottom:10px">${t('templateAuto')}</div>
+      <div class="card tpl-pay no-print">
+        ${paidBadge(d, d.total)}
+        ${canFinalReceipt(d) ? `<label class="upload-btn"><input type="file" id="fr-tpl-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptSecondUpload')}</label>` : ''}
+        <span class="muted small" id="fr-status"></span>
+      </div>
       <div class="order-wrap">${templateSheetHtml(d)}</div>`);
     // Картинка бланка для печати и PDF (альбомный A4)
     const renderSheet = async (scale = 2) => {
@@ -2782,6 +2826,7 @@
       try { await fn(); } catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
       finally { btn.disabled = false; btn.textContent = label; }
     };
+    main.querySelector('#fr-tpl-input')?.addEventListener('change', (e) => uploadFinalReceipts(d.lead_id, [...e.target.files], main.querySelector('#fr-status')));
     main.querySelector('#tpl-pdf').addEventListener('click', (e) => busy(e.currentTarget, async () => {
       // Бланк сохраняется картинкой (JPG) — удобно отправить в Telegram или открыть на телефоне
       const canvas = await renderSheet(2);

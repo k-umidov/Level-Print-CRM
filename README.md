@@ -71,6 +71,9 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
   - **Order cost / Advance** and the paid percentage and payment method.
 - Save as an image (JPG) or print (landscape A4).
 - Sales managers see the templates of their own requests; management sees all.
+- Above the sheet: how much is paid (red until 100%, green when fully paid) and a **second receipt** upload button once the first receipt is in. The second receipt is shown on the sheet next to the first one. The same block is in the order's payment tab.
+- In the Russian interface requests are called **orders** (Заказы); in Uzbek — Buyurtmalar.
+- Clicking an order in the list opens its current step (calculation, offer or payment). Orders not fully paid are marked red in the orders list, the template list and the payment tab.
 
 ### Projects
 - Visible to **management only** (director, financial director, administrator). Sales managers and the call center do not see projects at all: in requests they get a link to the project template instead.
@@ -148,7 +151,7 @@ Access is checked on the **server**. A closed section does not open even by a di
 | Position | Sections |
 |---|---|
 | Director, Financial director, Administrator | Everything: projects, finished projects, project templates, client base, admin panel; deleting any requests and projects (also won requests and finished projects); clearing all orders; reopening finished projects |
-| Sales manager | Requests, project templates (of their own requests), calculator; calculations, offers, payments, closing requests. No access to projects |
+| Sales manager | Orders (requests), project templates (of their own orders); calculations, offers, payments (first and second receipt), closing orders. No access to projects or the calculator |
 | Call center operator | Call center and a short list of requests (no prices, offers, payments or projects; request cards do not open) |
 | Supply manager, Printer, Worker | Materials and price list |
 

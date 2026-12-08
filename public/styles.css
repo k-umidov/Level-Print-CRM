@@ -1176,3 +1176,54 @@ button.primary.step-next-btn:hover { background: var(--ok); }
 .of-table.of-total.cols th.c-money, .of-table.of-total.cols th.c-qty, .of-table.of-total.cols th.c-unit { white-space: nowrap; width: 1%; }
 /* КП: «Шаблон проекта» рядом с номером */
 .of-regno .of-tpl.sep { margin-left: 5mm; }
+/* Оплата: «Оплачено N%» — красным, пока не 100% */
+.paid-badge { display: inline-block; margin: 4px 0 10px; padding: 8px 12px; border-radius: 8px; font-weight: 700; }
+.paid-badge.bad { background: var(--red-soft, #fdecec); color: var(--red, #c62828); }
+.paid-badge.ok { background: var(--ok-bg, #e8f5e9); color: var(--ok, #2e7d32); }
+.tpl-pay { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; padding: 12px 16px; margin-bottom: 12px; }
+.tpl-pay .paid-badge { margin: 0; }
+.os-paid.bad { color: #c62828; }
+.os-paid.ok { color: #2e7d32; }
+.os-receipt.two { display: grid; grid-template-rows: 1fr 1fr; gap: 8px; }
+.os-receipt .os-rc { position: relative; min-height: 0; display: flex; align-items: center; justify-content: center; height: 100%; }
+.os-receipt.two .os-rc img { max-height: 160px; }
+.os-rc-label { position: absolute; left: 4px; top: 4px; background: rgba(255,255,255,.9); font-size: 11px; padding: 1px 5px; border-radius: 4px; }
+
+/* ===== Вкладки и кнопки: единый стиль, наведение и нажатие ===== */
+.tabs { gap: 6px; border-bottom: none; background: var(--white); border: 1px solid var(--line); border-radius: 12px; padding: 5px; margin: 0 0 18px; box-shadow: 0 1px 2px rgba(0,0,0,.04); }
+.tabs a { display: inline-flex; align-items: center; gap: 6px; padding: 8px 14px; border: none; margin: 0; border-radius: 8px; font-weight: 500;
+  transition: background-color .18s ease, color .18s ease, transform .12s ease, box-shadow .18s ease; }
+.tabs a:hover { background: var(--hover); color: var(--text); }
+.tabs a:active { transform: scale(.96); }
+.tabs a.on { background: var(--seg-on); color: #fff; border: none; box-shadow: 0 2px 6px rgba(0,0,0,.15); }
+.tabs a.on .count { background: rgba(255,255,255,.2); color: #fff; }
+.tabs a.on .count.warn { background: var(--red); }
+.tabs .tab-done { margin-left: auto; }
+.tabs .tab-done.on, .tabs a.tab-done.on { background: var(--ok); }
+/* Вкладки заказа: Заказ, Калькуляция, КП, Оплата — крупнее */
+.tabs.tabs-big { padding: 6px; gap: 8px; border-radius: 14px; }
+.tabs.tabs-big a { padding: 12px 20px; font-size: 15px; font-weight: 600; border-radius: 10px; flex: 1 1 auto; justify-content: center; }
+.tabs.tabs-big a.pay-bad:not(.on) { color: var(--red); background: var(--red-soft); }
+.tabs.tabs-big a.pay-bad.on { background: var(--red); }
+.tabs.tabs-big a.pay-ok:not(.on) { color: var(--ok); }
+.tabs.tabs-big a.pay-ok.on { background: var(--ok); }
+@media (max-width: 640px) {
+  .tabs.tabs-big { display: grid; grid-template-columns: 1fr 1fr; overflow: visible; gap: 6px; }
+  .tabs.tabs-big a { padding: 10px 8px; font-size: 14px; white-space: normal; text-align: center; line-height: 1.25; flex-wrap: wrap; }
+}
+
+/* Кнопки: плавное наведение и «нажатие» */
+button, .btn-link, .upload-btn { transition: background-color .18s ease, border-color .18s ease, color .18s ease, box-shadow .18s ease, transform .12s ease; }
+button:not(:disabled):hover, .btn-link:hover, .upload-btn:hover { box-shadow: 0 2px 8px rgba(0,0,0,.08); }
+button.icon:not(:disabled):hover { box-shadow: none; }
+button:not(:disabled):active, .btn-link:active, .upload-btn:active { transform: scale(.96); }
+button.primary:not(:disabled):hover, .upload-btn:hover { box-shadow: 0 3px 10px rgba(217,38,28,.28); }
+.upload-btn:hover { background: var(--red-hover); }
+.segment button { transition: background-color .18s ease, color .18s ease, transform .12s ease; }
+.segment button:not(.on):hover { background: var(--hover); color: var(--text); }
+button:disabled { cursor: default; opacity: .6; }
+@media (prefers-reduced-motion: reduce) { button, .btn-link, .upload-btn, .tabs a, .segment button { transition: none; } button:active, .tabs a:active { transform: none; } }
+
+/* Оплата в списках: красная, пока не оплачено 100% */
+.pay-cell.bad { color: var(--red); font-weight: 600; }
+.pay-cell.ok { color: var(--ok); }
