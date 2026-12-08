@@ -175,7 +175,7 @@
       }
       try {
         await api('POST', setup ? '/api/setup' : '/api/login', body);
-        await boot();
+        await boot(true);
       } catch (e) {
         document.getElementById('auth-error').textContent = errText(e);
       }
@@ -1983,7 +1983,7 @@
     const main = shell('leads', `
       <div class="page-head">
         <div><h1>${t('leadsTitle')}</h1>${won + lost ? `<div class="muted">${t('conversion', { p: Math.round(won * 100 / (won + lost)), won, total: won + lost })}</div>` : ''}</div>
-        <div class="actions">${has('callcenter') ? `<button class="primary" onclick="location.hash='#/callcenter'">+ ${t('newLeadTitle')}</button>` : ''}</div>
+        <div class="actions">${has('callcenter') ? `<a class="btn-link primary" href="#/callcenter">+ ${t('newLeadTitle')}</a>` : ''}</div>
       </div>
       <nav class="tabs" role="tablist">
         ${LEAD_FILTERS.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`; }).join('')}
@@ -2949,11 +2949,14 @@
   }
 
   // ---------- Профиль ----------
+  // Быстрые ссылки в профиле: раздел → адрес
+  const QUICK = [['leads', '#/leads'], ['callcenter', '#/callcenter'], ['template', '#/template'], ['projects', '#/projects'], ['clients', '#/clients'], ['calc', '#/calc'], ['materials', '#/materials'], ['pricelist', '#/pricelist'], ['admin', '#/admin']];
   async function viewProfile() {
     const u = state.user;
     const first = !u.profile_done;
     const main = shell('profile', `
-      <div class="page-head"><div><h1>${t(first ? 'profileWelcome' : 'profileTitle')}</h1><div class="muted">${t(first ? 'profileWelcomeText' : 'profileText')}</div></div></div>
+      <div class="page-head"><div><h1>${first ? t('profileWelcome') : esc(t('welcomeName', { name: u.first_name || u.name || '' }))}</h1><div class="muted">${t(first ? 'profileWelcomeText' : 'welcomeText')}</div></div></div>
+      ${first ? '' : `<nav class="quick-links" aria-label="${esc(t('quickLinks'))}">${QUICK.filter((x) => has(x[0])).map(([sec, href]) => `<a class="btn-link" href="${href}">${esc(t('sec_' + sec))}</a>`).join('')}</nav>`}
       <form class="card profile-card" id="profile-form" novalidate>
         <div class="profile-head">
           <div class="avatar-edit">${avatarHtml(u, 'avatar avatar-lg')}
@@ -3211,7 +3214,8 @@
     }
   }
 
-  async function boot() {
+  // fresh = только что вошёл: сначала «Мой профиль» с приветствием
+  async function boot(fresh = false) {
     document.documentElement.lang = state.lang;
     try {
       const { needed } = await api('GET', '/api/setup');
@@ -3221,7 +3225,7 @@
       state.settings = me.settings;
       state.company = me.company || {};
       if (!state.user.profile_done) { if (location.hash === '#/profile') route(); else location.hash = '#/profile'; }
-      else if (!location.hash || location.hash === '#/') location.hash = homeHash();
+      else if (fresh || !location.hash || location.hash === '#/') { if (location.hash === '#/profile') route(); else location.hash = '#/profile'; }
       else route();
     } catch (err) {
       if (err.message !== 'unauthorized') renderLogin();

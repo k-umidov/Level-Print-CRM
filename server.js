@@ -431,9 +431,12 @@ function adminCount() {
 // пауза 1 минута. Ошибки одного сотрудника не мешают входить другим.
 const DUMMY_HASH = hashPassword(crypto.randomBytes(16).toString('hex'));
 const LOGIN_LIMIT = 10, LOGIN_PAUSE = 60e3;
+// Перебор разных логинов с одного адреса: после 30 неверных попыток — тоже пауза
+const IP_LIMIT = 30;
+const PASS_MAX = 200;   // слишком длинный пароль не проверяем — защита от нагрузки на сервер
 const failedLogins = new Map();
 setInterval(() => { const now = Date.now(); for (const [k, r] of failedLogins) if (now - r.last > LOGIN_PAUSE) failedLogins.delete(k); }, LOGIN_PAUSE).unref();
-const loginPaused = (key) => { const r = failedLogins.get(key); return r && r.count >= LOGIN_LIMIT && Date.now() - r.last < LOGIN_PAUSE; };
+const loginPaused = (key, limit = LOGIN_LIMIT) => { const r = failedLogins.get(key); return r && r.count >= limit && Date.now() - r.last < LOGIN_PAUSE; };
 function noteLoginFailure(key) {
   const r = failedLogins.get(key);
   if (!r || Date.now() - r.last > LOGIN_PAUSE) failedLogins.set(key, { count: 1, last: Date.now() });
@@ -465,13 +468,17 @@ route('POST', '/api/setup', async (req, _p, res) => {
 route('POST', '/api/login', async (req, _p, res) => {
   const b = await readBody(req);
   const login = str(b.login, 50);
-  const key = `${clientIp(req)}|${login.toLowerCase()}`;
-  if (loginPaused(key)) throw new HttpError(429, 'too_many');
+  const ip = clientIp(req), key = `${ip}|${login.toLowerCase()}`;
+  // Общий лимит по адресу — только если адрес посетителя известен (иначе все сотрудники были бы «одним адресом»)
+  const ipKey = ['local', '127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(ip) ? `nolimit|${crypto.randomBytes(4).toString('hex')}` : `${ip}|*`;
+  if (loginPaused(key) || loginPaused(ipKey, IP_LIMIT)) throw new HttpError(429, 'too_many');
+  const password = String(b.password || '');
+  if (password.length > PASS_MAX) { noteLoginFailure(key); noteLoginFailure(ipKey); throw new HttpError(401, 'bad_credentials'); }
   // Логин без учёта регистра: «admin» = «Admin»
   const user = db.prepare('SELECT * FROM users WHERE login = ? COLLATE NOCASE').get(login);
   // Для несуществующего логина тоже считаем хеш — по времени ответа нельзя узнать, есть ли такой сотрудник
-  const passOk = checkPassword(String(b.password || ''), user ? user.pass_hash : DUMMY_HASH);
-  if (!user || !passOk) { noteLoginFailure(key); throw new HttpError(401, 'bad_credentials'); }
+  const passOk = checkPassword(password, user ? user.pass_hash : DUMMY_HASH);
+  if (!user || !passOk) { noteLoginFailure(key); noteLoginFailure(ipKey); throw new HttpError(401, 'bad_credentials'); }
   if (!user.active) throw new HttpError(403, 'blocked');
   failedLogins.delete(key);
   const remember = b.remember !== false && b.remember !== 'off' && b.remember !== '0';
@@ -500,6 +507,7 @@ route('PUT', '/api/profile', async (req) => {
     const row = db.prepare('SELECT pass_hash FROM users WHERE id = ?').get(u.id);
     if (!checkPassword(String(b.current_password || ''), row.pass_hash)) throw new HttpError(400, 'bad_current_password');
     if (String(b.new_password).length < 6) throw new HttpError(400, 'short_password');
+    if (String(b.new_password).length > PASS_MAX) throw new HttpError(400, 'long_password');
     db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPassword(String(b.new_password)), u.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(u.id, u.token);
   }
@@ -1011,7 +1019,9 @@ route('POST', '/api/leads/:id/status', async (req, p) => {
 });
 route('POST', '/api/leads/:id/comment', async (req, p) => {
   const u = requireSection(req, 'leads');
-  getLead(p.id);
+  // Комментарий: менеджер и руководство — к любой заявке, оператор — только к своей
+  const lead = getLead(p.id);
+  if (!canProcessLeads(u) && lead.created_by !== u.id) throw new HttpError(403, 'forbidden');
   const text = str((await readBody(req)).text, 2000);
   if (!text) throw new HttpError(400, 'required');
   leadEvent(p.id, u.id, 'comment', text);
@@ -1469,6 +1479,7 @@ route('POST', '/api/users', async (req) => {
   const first = str(b.first_name, 80), last = str(b.last_name, 80), phone = str(b.phone, 40), login = str(b.login, 50), password = String(b.password || '');
   if (!first || !login) throw new HttpError(400, 'required');
   if (password.length < 6) throw new HttpError(400, 'short_password');
+  if (password.length > PASS_MAX) throw new HttpError(400, 'long_password');
   if (db.prepare('SELECT 1 FROM users WHERE login = ? COLLATE NOCASE').get(login)) throw new HttpError(409, 'login_taken');
   const position = positionOf(b.position);
   // Полный доступ — только у директора, финансового директора и администратора
@@ -1495,6 +1506,7 @@ route('PUT', '/api/users/:id', async (req, p) => {
     .run(name, first, last, phone, role, position, active, p.id);
   if (b.password) {
     if (String(b.password).length < 6) throw new HttpError(400, 'short_password');
+    if (String(b.password).length > PASS_MAX) throw new HttpError(400, 'long_password');
     db.prepare('UPDATE users SET pass_hash = ? WHERE id = ?').run(hashPassword(String(b.password)), p.id);
     db.prepare('DELETE FROM sessions WHERE user_id = ? AND token != ?').run(p.id, me.token);
   }
@@ -1630,12 +1642,15 @@ function serveStatic(req, res) {
 // браузер не угадывает тип файлов, адрес страницы не уходит на сторонние сайты
 const SECURITY_HEADERS = {
   'X-Frame-Options': 'DENY',
-  'Content-Security-Policy': "frame-ancestors 'none'; base-uri 'self'; object-src 'none'",
+  // script-src 'self': выполняются только файлы сайта — даже если в данные попадёт чужой скрипт, браузер его не запустит
+  'Content-Security-Policy': "script-src 'self'; frame-ancestors 'none'; base-uri 'self'; object-src 'none'; form-action 'self'",
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'same-origin',
 };
 const server = http.createServer(async (req, res) => {
   for (const [k, v] of Object.entries(SECURITY_HEADERS)) res.setHeader(k, v);
+  // По HTTPS браузер запоминает: на этот сайт — только защищённое соединение
+  if (isHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=15552000');
   // Любая ошибка в обработке одного запроса не должна останавливать весь сайт
   try { await handle(req, res); } catch (err) {
     console.error(err);
@@ -1664,5 +1679,8 @@ async function handle(req, res) {
   }
 }
 
-db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+// Просроченные входы удаляются при запуске и раз в час
+const cleanSessions = () => db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
+cleanSessions();
+setInterval(cleanSessions, 36e5).unref();
 server.listen(PORT, () => console.log(`LevelPrint CRM: http://localhost:${PORT}`));

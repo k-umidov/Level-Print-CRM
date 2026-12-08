@@ -1227,3 +1227,9 @@ button:disabled { cursor: default; opacity: .6; }
 /* Оплата в списках: красная, пока не оплачено 100% */
 .pay-cell.bad { color: var(--red); font-weight: 600; }
 .pay-cell.ok { color: var(--ok); }
+
+/* Кнопка-ссылка в цвет основной кнопки */
+.btn-link.primary { background: var(--red); border-color: var(--red); color: #fff; font-weight: 500; }
+.btn-link.primary:hover { background: var(--red-hover); border-color: var(--red-hover); }
+/* Профиль: приветствие и быстрые ссылки на разделы */
+.quick-links { display: flex; flex-wrap: wrap; gap: 8px; margin: -6px 0 18px; }
