@@ -828,6 +828,7 @@ route('DELETE', '/api/items/:id', (req, p) => {
 const LEAD_STATUSES = ['new', 'in_work', 'agreed', 'won', 'lost'];
 const LEAD_SOURCES = ['call', 'telegram', 'instagram', 'site', 'office', 'other'];
 const LOST_REASONS = ['expensive', 'competitor', 'timing', 'not_actual', 'no_answer', 'other'];
+const LOST_CHOICES = ['expensive', 'competitor', 'timing', 'other'];
 // Обрабатывать заявки могут менеджеры по продажам и администраторы
 const canProcessLeads = (u) => isFull(u) || u.position === 'sales';
 const phoneKey = (v) => String(v || '').replace(/\D/g, '').slice(-9);
@@ -849,7 +850,7 @@ function managerIdFrom(v, current = null) {
   return m.id;
 }
 const LEAD_LIST_SQL = `
-  SELECT l.*, m.name AS manager_name, c.name AS creator_name, p.number AS project_number
+  SELECT l.*, m.name AS manager_name, c.name AS creator_name, c.position AS creator_position, p.number AS project_number
   FROM leads l
   LEFT JOIN users m ON m.id = l.manager_id
   LEFT JOIN users c ON c.id = l.created_by
@@ -961,6 +962,12 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   if (!canProcessLeads(u) && !isOwnNew) throw new HttpError(403, 'forbidden');
   const b = await readBody(req);
   const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
+  // Заказ от call-центра: данные клиента и заказа менеджер по продажам не меняет (руководство — может)
+  const creatorPos = cur.created_by ? db.prepare('SELECT position FROM users WHERE id = ?').get(cur.created_by)?.position : '';
+  if (!isFull(u) && u.position === 'sales' && creatorPos === 'callcenter'
+    && ['client_name', 'company', 'client_type', 'phone', 'service', 'source', 'operator_note'].some((k) => has(k) && String(b[k] ?? '').trim() !== String(cur[k] ?? '').trim())) {
+    throw new HttpError(403, 'lead_from_callcenter');
+  }
   const next = { ...cur };
   for (const k of ['client_name', 'company']) if (has(k)) next[k] = str(b[k]);
   if (has('phone')) next.phone = str(b.phone, 40);
@@ -1003,7 +1010,8 @@ route('POST', '/api/leads/:id/status', async (req, p) => {
   if (!['new', 'in_work', 'agreed', 'lost'].includes(status)) throw new HttpError(400, 'bad_status');
   if (cur.status === 'won') throw new HttpError(409, 'lead_closed');
   if (status === 'lost') {
-    const reason = LOST_REASONS.includes(b.lost_reason) ? b.lost_reason : '';
+    // «Передумал» и «Не дозвонились» больше не выбираются (в старых заказах остаются)
+    const reason = LOST_CHOICES.includes(b.lost_reason) ? b.lost_reason : '';
     const comment = str(b.lost_comment, 2000);
     if (!reason || comment.length < 3) throw new HttpError(400, 'lost_comment_required');
     db.prepare("UPDATE leads SET status = 'lost', lost_reason = ?, lost_comment = ?, closed_at = datetime('now') WHERE id = ?").run(reason, comment, p.id);

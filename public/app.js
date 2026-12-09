@@ -119,8 +119,8 @@
       }, { once: true });
     });
   }
-  async function confirmBox(text, okText = t('delete')) {
-    const r = await ask({ title: text, fields: [], okText, danger: true });
+  async function confirmBox(text, okText = t('delete'), danger = true) {
+    const r = await ask({ title: text, fields: [], okText, danger });
     return r !== null;
   }
 
@@ -484,11 +484,12 @@
         main.querySelector('.result-block')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
       }
-      if (!(await confirmBox(t('confirmComplete', { n: project.number })))) return;
+      // Кнопка в окне — «Завершить проект» (не «Удалить»); после завершения — раздел «Готовые проекты»
+      if (!(await confirmBox(t('confirmComplete', { n: project.number }), t('completeProject'), false))) return;
       try { await api('POST', `/api/projects/${id}/complete`); toast(t('projectCompleted')); location.hash = '#/done'; } catch (err) { fail(err); }
     });
     main.querySelector('#pj-reopen')?.addEventListener('click', async () => {
-      if (!(await confirmBox(t('confirmReopen')))) return;
+      if (!(await confirmBox(t('confirmReopen'), t('reopenProject'), false))) return;
       try { await api('POST', `/api/projects/${id}/reopen`); toast(t('saved')); route(); } catch (err) { fail(err); }
     });
   }
@@ -1216,7 +1217,7 @@
       pay: (p) => (p >= 100 ? 'Оплата: предоплата 100%' : `Оплата: предоплата ${p}%, остаток ${100 - p}% после сдачи работ`),
       termPrefix: 'Срок изготовления: ',
       termDefault: '5–10 дней после утверждения макета',
-      payText: 'Оплатить можно перечислением на расчётный счёт или по QR-коду через Click и Payme.',
+      payText: 'Оплатить можно перечислением на расчётный счёт или по QR-коду через Click, Payme и Uzum Bank.',
       closing: 'С уважением,',
       city: 'г. Ташкент',
       director: 'Директор',
@@ -1232,7 +1233,7 @@
       pay: (p) => (p >= 100 ? 'Toʻlov: 100% oldindan toʻlov' : `Toʻlov: ${p}% oldindan toʻlov, qolgan ${100 - p}% ish topshirilgandan soʻng`),
       termPrefix: 'Tayyorlash muddati: ',
       termDefault: 'maket tasdiqlangandan keyin 5–10 kun',
-      payText: 'Toʻlovni hisob raqamiga oʻtkazish yoki Click va Payme orqali QR-kod bilan amalga oshirish mumkin.',
+      payText: 'Toʻlovni bank orqali hisob raqamiga oʻtkazish yoki Click, Payme va Uzum Bank orqali QR-kod bilan amalga oshirish mumkin.',
       closing: 'Hurmat bilan,',
       city: 'Toshkent sh.',
       director: 'Direktor',
@@ -1389,6 +1390,7 @@
               <div class="of-pay">
                 <figure><img src="/payments/qr-click.png" alt="Click QR"><figcaption><img class="pay-logo" src="/payments/logo-click.png" alt="Click"></figcaption></figure>
                 <figure><img src="/payments/qr-payme.png" alt="Payme QR"><figcaption><img class="pay-logo" src="/payments/logo-payme.png" alt="Payme"></figcaption></figure>
+                <figure><img src="/payments/qr-uzum.png" alt="Uzum Bank QR"><figcaption><img class="pay-logo" src="/payments/logo-uzum-kp.png" alt="Uzum Bank"></figcaption></figure>
               </div>
             </div>
           </div>
@@ -1637,6 +1639,7 @@
           <div class="of-pay of-pay-edit">
             <figure><img src="/payments/qr-click.png" alt="Click QR"><figcaption><img class="pay-logo" src="/payments/logo-click.png" alt="Click"></figcaption></figure>
             <figure><img src="/payments/qr-payme.png" alt="Payme QR"><figcaption><img class="pay-logo" src="/payments/logo-payme.png" alt="Payme"></figcaption></figure>
+                <figure><img src="/payments/qr-uzum.png" alt="Uzum Bank QR"><figcaption><img class="pay-logo" src="/payments/logo-uzum-kp.png" alt="Uzum Bank"></figcaption></figure>
           </div>`)}
         ${section(t('ofSecSign'), `<div class="form-grid">${stat(t('ofClosing'), F.closing)}${stat(t('ofSignerTitle'), fixedOffer(L).signerTitle)}${stat(t('ofSignerName'), fixedOffer(L).signerName)}
           <div><label for="of-exec">${t('ofExecutor')}</label><input id="of-exec" maxlength="120" value="${esc(o.executor)}" placeholder="${esc(state.company.executor || '')}"></div>
@@ -1785,6 +1788,8 @@
   // уточняет детали → клиент согласен (ждём оплату) → оплата получена → проект. Или отказ с причиной.
   const LEAD_SOURCES = ['call', 'telegram', 'instagram', 'site', 'office', 'other'];
   const LOST_REASONS = ['expensive', 'competitor', 'timing', 'not_actual', 'no_answer', 'other'];
+  // Причины отказа на выбор (старые «Передумал» и «Не дозвонились» остаются только для прежних заказов)
+  const LOST_CHOICES = ['expensive', 'competitor', 'timing', 'other'];
   const leadNo = (id) => String(id).padStart(4, '0');
   const canProcessLeads = () => !!state.user && (isAdmin() || state.user.position === 'sales');
   const telHref = (v) => String(v || '').replace(/[^\d+]/g, '');
@@ -2066,10 +2071,17 @@
   async function askLost() {
     let values = { lost_reason: 'expensive', lost_comment: '' };
     for (;;) {
-      const r = await ask({ title: t('lostTitle'), intro: t('lostIntro'), okText: t('lostConfirm'), danger: true, fields: [
-        { name: 'lost_reason', label: t('lostReason'), value: values.lost_reason, options: LOST_REASONS.map((x) => ({ value: x, label: t('lost_' + x) })) },
-        { name: 'lost_comment', label: `${t('lostComment')} *`, type: 'textarea', value: values.lost_comment, placeholder: t('lostCommentPh') },
+      const pending = ask({ title: t('lostTitle'), intro: t('lostIntro'), okText: t('lostConfirm'), danger: true, fields: [
+        { name: 'lost_reason', label: t('lostReason'), value: values.lost_reason, options: LOST_CHOICES.map((x) => ({ value: x, label: t('lost_' + x) })) },
+        { name: 'lost_comment', label: `${t('lostQ_' + values.lost_reason)} *`, type: 'textarea', value: values.lost_comment, placeholder: t('lostPh_' + values.lost_reason) },
       ] });
+      // Вопрос к комментарию зависит от причины: «Дорого» → «Почему дорого?»
+      const reasonEl = document.getElementById('dlg-lost_reason'), commentEl = document.getElementById('dlg-lost_comment');
+      reasonEl.addEventListener('change', () => {
+        document.querySelector('label[for="dlg-lost_comment"]').textContent = `${t('lostQ_' + reasonEl.value)} *`;
+        commentEl.placeholder = t('lostPh_' + reasonEl.value);
+      });
+      const r = await pending;
       if (!r) return null;
       values = r;
       if (r.lost_comment.trim().length >= 3) return r;
@@ -2142,7 +2154,9 @@
     const [lead, managers] = await Promise.all([api('GET', `/api/leads/${id}`), api('GET', '/api/leads/managers')]);
     const can = canProcessLeads();
     const closed = lead.status === 'won' || lead.status === 'lost';
-    const canEdit = !closed && (can || (lead.created_by === state.user.id && lead.status === 'new'));
+    // Заказ от call-центра менеджер по продажам не меняет (кнопки «Изменить» нет); руководство — может
+    const fromCallCenter = lead.creator_position === 'callcenter' && !isAdmin();
+    const canEdit = !closed && !fromCallCenter && (can || (lead.created_by === state.user.id && lead.status === 'new'));
     const work = can && !closed;
     const offerSent = !!lead.offer_sent_at;
     const steps = ['new', 'in_work', 'offer', 'agreed', 'won'];

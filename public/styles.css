@@ -1274,3 +1274,8 @@ button:disabled { cursor: default; opacity: .6; }
 .os-receipt.list .os-rc { padding: 0 6px; }
 .os-receipt.list .os-rc + .os-rc { border-top: none; border-left: 1px dashed var(--os-line); }
 @media (max-width: 800px) { .os-media.rc-many { grid-template-columns: 1fr; } }
+/* КП: четыре QR-кода (Click, Payme, Uzum Bank) в один ряд — чуть меньше */
+.of-qr .of-pay { gap: 4mm; }
+.of-qr .of-pay img:not(.pay-logo) { width: 22mm; height: 22mm; object-fit: contain; }
+.of-qr .of-pay img.pay-logo[src*="logo-uzum-kp"] { height: 11mm; max-width: 22mm; border-radius: 1.5mm; margin-top: -2mm; }
+.of-pay-edit img.pay-logo[src*="logo-uzum-kp"] { height: 40px; border-radius: 6px; }
