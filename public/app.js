@@ -1831,13 +1831,38 @@
   // ждёт оплаты или оплачен не полностью — оплата
   const leadStepTab = (l) => (l.status === 'in_work' ? (l.total > 0 ? 'offer' : 'calc')
     : l.status === 'agreed' || (l.status === 'won' && !l.paid_full) ? 'payment' : '');
+  // Цвет заказа в списке: новый — по времени ожидания (до 1 ч синий, 1–3 ч жёлтый, 3–24 ч оранжевый, больше суток красный);
+  // принятые и остальные заказы — обычный цвет
+  const createdMs = (s) => new Date(String(s).replace(' ', 'T') + 'Z').getTime();
+  const ageClass = (l, now = Date.now()) => {
+    if (l.status !== 'new' || !l.created_at) return '';
+    const h = (now - createdMs(l.created_at)) / 36e5;
+    return h >= 24 ? 'age-day' : h >= 3 ? 'age-3h' : h >= 1 ? 'age-1h' : 'age-fresh';
+  };
+  const ageText = (created, now = Date.now()) => {
+    const m = Math.max(0, Math.floor((now - createdMs(created)) / 6e4));
+    const d = Math.floor(m / 1440), h = Math.floor((m % 1440) / 60), mm = m % 60;
+    return t('waiting', { t: d ? t('ageDay', { d, h }) : h ? t('ageHour', { h, m: mm }) : t('ageMin', { m: mm }) });
+  };
+  // Раз в минуту обновляем цвет и «Ждёт N мин» без перерисовки списка
+  function tickAges() {
+    const now = Date.now();
+    document.querySelectorAll('tr[data-age]').forEach((tr) => {
+      const l = { status: 'new', created_at: tr.dataset.age };
+      tr.classList.remove('age-fresh', 'age-1h', 'age-3h', 'age-day');
+      tr.classList.add(ageClass(l, now));
+      const el = tr.querySelector('.age-text');
+      if (el) el.textContent = ageText(tr.dataset.age, now);
+    });
+  }
+  const ageLegend = () => `<div class="age-legend small muted"><span>${t('ageLegendNew')}:</span><i class="lg age-fresh"></i>${t('ageLeg_fresh')}<i class="lg age-1h"></i>${t('ageLeg_1h')}<i class="lg age-3h"></i>${t('ageLeg_3h')}<i class="lg age-day"></i>${t('ageLeg_day')}</div>`;
   function leadTable(list, emptyText) {
     return `<div class="table-wrap"><table class="table leads-table m-cards">
       <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th><th>${t('colStatus')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
       <tbody>${list.length ? list.map((l) => `
-        <tr ${canProcessLeads() ? `class="click" data-lead="${l.id}" data-step="${leadStepTab(l)}"` : ''}>
+        <tr class="${canProcessLeads() ? 'click' : ''} ${ageClass(l)}" ${canProcessLeads() ? `data-lead="${l.id}" data-step="${leadStepTab(l)}"` : ''} ${l.status === 'new' && l.created_at ? `data-age="${esc(l.created_at)}"` : ''}>
           <td class="m-no"><b>${leadNo(l.id)}</b></td>
-          <td class="muted small m-date">${when(l.created_at)}</td>
+          <td class="muted small m-date">${when(l.created_at)}${l.status === 'new' && l.created_at ? `<div class="age-text">${ageText(l.created_at)}</div>` : ''}</td>
           <td class="m-title">${esc(leadClient(l) || '—')}</td>
           <td class="nowrap" data-label="${esc(t('clientPhone'))}"><a href="tel:${esc(telHref(l.phone))}">${esc(l.phone)}</a></td>
           <td data-label="${esc(t('service'))}">${esc(l.service)}</td>
@@ -2017,6 +2042,7 @@
             <option value="old" ${leadsView.order === 'old' ? 'selected' : ''}>${t('sortOldest')}</option>
           </select>
         </div>
+        ${ageLegend()}
         <div id="list"></div>
       </div>`);
     const listEl = main.querySelector('#list');
@@ -3246,6 +3272,6 @@
 
   window.addEventListener('hashchange', route);
   // Значок новых заявок обновляется раз в минуту, чтобы менеджер видел звонки без перезагрузки
-  setInterval(() => { if (state.user && !document.hidden) refreshBadge(); }, 60e3);
+  setInterval(() => { if (state.user && !document.hidden) { refreshBadge(); tickAges(); } }, 60e3);
   boot();
 })();

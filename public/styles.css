@@ -1279,3 +1279,53 @@ button:disabled { cursor: default; opacity: .6; }
 .of-qr .of-pay img:not(.pay-logo) { width: 22mm; height: 22mm; object-fit: contain; }
 .of-qr .of-pay img.pay-logo[src*="logo-uzum-kp"] { height: 11mm; max-width: 22mm; border-radius: 1.5mm; margin-top: -2mm; }
 .of-pay-edit img.pay-logo[src*="logo-uzum-kp"] { height: 40px; border-radius: 6px; }
+
+/* Заказы: цвет строки по времени ожидания нового заказа и «Заказ принят» — зелёный */
+.leads-table tr.age-fresh td { background: #c9dcff; }
+.leads-table tr.age-1h td { background: #ffe880; }
+.leads-table tr.age-3h td { background: #ffc48f; }
+.leads-table tr.age-day td { background: #ffaeaa; }
+.leads-table tr.row-won td { background: #b6e6c2; }
+.leads-table tr.age-fresh td:first-child { box-shadow: inset 4px 0 0 #3b82f6; }
+.leads-table tr.age-1h td:first-child { box-shadow: inset 4px 0 0 #eab308; }
+.leads-table tr.age-3h td:first-child { box-shadow: inset 4px 0 0 #f97316; }
+.leads-table tr.age-day td:first-child { box-shadow: inset 4px 0 0 #dc2626; }
+.leads-table tr.row-won td:first-child { box-shadow: inset 4px 0 0 #16a34a; }
+.leads-table tr[class*="age-"].click:hover td, .leads-table tr.row-won.click:hover td { filter: brightness(.97); }
+[data-theme="dark"] .leads-table tr.age-fresh td { background: rgba(59, 130, 246, .35); }
+[data-theme="dark"] .leads-table tr.age-1h td { background: rgba(234, 179, 8, .35); }
+[data-theme="dark"] .leads-table tr.age-3h td { background: rgba(249, 115, 22, .38); }
+[data-theme="dark"] .leads-table tr.age-day td { background: rgba(220, 38, 38, .4); }
+[data-theme="dark"] .leads-table tr.row-won td { background: rgba(22, 163, 74, .35); }
+.age-text { font-weight: 600; color: var(--text); margin-top: 2px; white-space: nowrap; }
+tr.age-day .age-text { color: #dc2626; }
+.age-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin: 0 0 10px; }
+.age-legend span { margin-right: 2px; }
+.age-legend i.lg { width: 12px; height: 12px; border-radius: 3px; display: inline-block; margin-left: 8px; }
+.age-legend i.age-fresh { background: #3b82f6; }
+.age-legend i.age-1h { background: #eab308; }
+.age-legend i.age-3h { background: #f97316; }
+.age-legend i.age-day { background: #dc2626; }
+.age-legend i.row-won { background: #16a34a; }
+/* На телефоне строка — карточка: красим всю карточку и полосу слева */
+@media (max-width: 640px) {
+  .leads-table tr.age-fresh, .leads-table tr.age-1h, .leads-table tr.age-3h, .leads-table tr.age-day, .leads-table tr.row-won { border-left-width: 5px; }
+  .leads-table tr.age-fresh { background: #c9dcff; border-left-color: #3b82f6; }
+  .leads-table tr.age-1h { background: #ffe880; border-left-color: #eab308; }
+  .leads-table tr.age-3h { background: #ffc48f; border-left-color: #f97316; }
+  .leads-table tr.age-day { background: #ffaeaa; border-left-color: #dc2626; }
+  .leads-table tr.row-won { background: #b6e6c2; border-left-color: #16a34a; }
+  .leads-table tr[class*="age-"] td, .leads-table tr.row-won td { background: none !important; box-shadow: none !important; }
+  [data-theme="dark"] .leads-table tr.age-fresh { background: rgba(59, 130, 246, .35); }
+  [data-theme="dark"] .leads-table tr.age-1h { background: rgba(234, 179, 8, .35); }
+  [data-theme="dark"] .leads-table tr.age-3h { background: rgba(249, 115, 22, .38); }
+  [data-theme="dark"] .leads-table tr.age-day { background: rgba(220, 38, 38, .4); }
+  [data-theme="dark"] .leads-table tr.row-won { background: rgba(22, 163, 74, .35); }
+}
+/* Цветная строка: текст и метки читаются на заливке */
+.leads-table tr[class*="age-"] td, .leads-table tr.row-won td { color: #1a1a1a; border-bottom-color: rgba(0,0,0,.08); }
+.leads-table tr[class*="age-"] td.muted, .leads-table tr[class*="age-"] .muted, .leads-table tr.row-won .muted { color: #444; }
+[data-theme="dark"] .leads-table tr[class*="age-"] td, [data-theme="dark"] .leads-table tr.row-won td { color: inherit; }
+[data-theme="dark"] .leads-table tr[class*="age-"] .muted, [data-theme="dark"] .leads-table tr.row-won .muted { color: #cfcfcf; }
+tr.age-day .age-text { color: #a00000; }
+[data-theme="dark"] tr.age-day .age-text { color: #ffb4b0; }
