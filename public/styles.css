@@ -1090,13 +1090,6 @@ button.primary.step-next-btn:hover { background: var(--ok); }
   body.printing-tpl #print-tpl img { display: block; width: 281mm; max-height: 194mm; object-fit: contain; margin: 8mm auto 0; }
 }
 @page tpl { size: A4 landscape; margin: 0; }
-@media (max-width: 800px) {
-  .os-box { font-size: 16px; padding: 6px 10px; }
-  .os-manager { min-width: 0; }
-  .os-media { grid-template-columns: 1fr; }
-  .os-table th { width: 30%; font-size: 13px; }
-  .os-big { font-size: 17px; }
-}
 
 /* КП: фото по количеству — одно крупно, несколько меньше, без пустых мест */
 .of-imgs { display: grid; gap: 4mm; margin: 3mm 0 4mm; }
@@ -1123,7 +1116,6 @@ button.primary.step-next-btn:hover { background: var(--ok); }
 .os-calc-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 4px 14px; padding: 3px 0; border-bottom: 1px dashed #c9c4e0; }
 .os-calc-row:last-child { border-bottom: none; }
 .os-calc-name { overflow-wrap: anywhere; }
-@media (max-width: 800px) { .os-calc-row { grid-template-columns: 1fr auto; } .os-calc-row .os-calc-name { grid-column: 1 / -1; } }
 /* Шаблон: списки материалов и размеров, итог просчёта */
 .os-list > div { padding: 3px 0; font-size: 17px; line-height: 1.35; border-bottom: 1px dashed #c9c4e0; }
 .os-list > div:last-child { border-bottom: none; }
@@ -1273,7 +1265,6 @@ button:disabled { cursor: default; opacity: .6; }
 .os-receipt.list { display: grid; grid-template-columns: repeat(var(--rc-cols, 2), minmax(0, 1fr)); flex-direction: initial; gap: 0; align-items: start; }
 .os-receipt.list .os-rc { padding: 0 6px; }
 .os-receipt.list .os-rc + .os-rc { border-top: none; border-left: 1px dashed var(--os-line); }
-@media (max-width: 800px) { .os-media.rc-many { grid-template-columns: 1fr; } }
 /* КП: четыре QR-кода (Click, Payme, Uzum Bank) в один ряд — чуть меньше */
 .of-qr .of-pay { gap: 4mm; }
 .of-qr .of-pay img:not(.pay-logo) { width: 22mm; height: 22mm; object-fit: contain; }
@@ -1329,3 +1320,14 @@ tr.age-day .age-text { color: #dc2626; }
 [data-theme="dark"] .leads-table tr[class*="age-"] .muted, [data-theme="dark"] .leads-table tr.row-won .muted { color: #cfcfcf; }
 tr.age-day .age-text { color: #a00000; }
 [data-theme="dark"] tr.age-day .age-text { color: #ffb4b0; }
+
+/* Шаблон проекта: всегда ширина 1100 px (на телефоне уменьшается целиком через zoom) */
+.order-sheet.fixed { width: 1100px; max-width: none; }
+.order-wrap { overflow: hidden; }
+
+/* Детали заказа в заявке */
+.details-title { font-size: 20px; font-weight: 800; }
+.segment.yes-no { display: inline-flex; margin: 0; }
+.segment.yes-no label { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 22px; margin: 0; border-radius: 6px; cursor: pointer; color: var(--text-2); font-size: 15px; }
+.segment.yes-no input { width: auto; height: auto; margin: 0; accent-color: var(--red); }
+.segment.yes-no label.on { background: var(--seg-on); color: #fff; }

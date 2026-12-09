@@ -288,3 +288,8 @@ If a material with the same name already exists, the higher price is kept.
 - **Frontend:** each screen is a `view…()` function in `public/app.js`. Always escape data with `esc()`.
 - **Texts:** add every new text to both `ru` and `uz` in `public/i18n.js`.
 - **Layout breakpoints:** 1100 / 800 / 640 px. Tables with the `m-cards` class turn into cards on phones, with labels taken from `data-label`.
+
+## Order details and the project template on phones
+
+- The **Order details** card of a request: what was agreed, sizes, **production time** (1–30 days) and **installation** (yes/no). When installation is needed, the client's location is required. These values go into the project (notes and object address).
+- The **project template** is always built in the desktop layout. On a phone it is shown scaled down as a whole, and **Save image** produces the same PNG picture as on a computer (on phones it opens the Share menu with "Save Image").

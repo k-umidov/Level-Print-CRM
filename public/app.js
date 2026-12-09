@@ -1482,6 +1482,17 @@
       return pdf.output('blob');
     }
   }
+  // Картинка: на телефоне открываем меню «Поделиться» (там «Сохранить изображение» в Фото),
+  // иначе (или если меню недоступно) — обычное скачивание файла
+  async function saveImage(blob, name, title) {
+    const file = new File([blob], name, { type: blob.type });
+    const phone = window.matchMedia('(max-width: 800px), (pointer: coarse)').matches;
+    if (phone && navigator.canShare && navigator.canShare({ files: [file] })) {
+      try { await navigator.share({ files: [file], title }); return; }
+      catch (err) { if (err && err.name === 'AbortError') return; }
+    }
+    downloadBlob(blob, name);
+  }
   function downloadBlob(blob, name) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a'); a.href = url; a.download = name;
@@ -2300,14 +2311,21 @@
           <div class="form-actions"><a class="btn-link call" href="tel:${esc(telHref(lead.phone))}">${t('callClient')}</a></div>
         </div>
         <form class="card" id="work-form" novalidate>
-          <h2>${t('managerWork')}</h2>
+          <h2 class="details-title">${t('details')}</h2>
           ${!can ? `<p class="muted small">${t('managerOnly')}</p>` : ''}
           <div class="form-grid">
-            <div class="wide"><label for="w-manager">${t('manager')}</label><select id="w-manager" name="manager_id" ${dis}>${lead.manager_id ? '' : `<option value="" disabled selected>${t('chooseManager')}</option>`}${lead.manager_id && !managers.some((m) => m.id === lead.manager_id) ? `<option value="${lead.manager_id}" selected>${esc(lead.manager_name || '—')}</option>` : ''}${managers.map((m) => `<option value="${m.id}" ${m.id === lead.manager_id ? 'selected' : ''}>${esc(m.name)}</option>`).join('')}</select></div>
-            <div class="wide"><label for="w-details">${t('details')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
+            <div class="wide"><label for="w-details">${t('detailsAgreed')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
             <div><label for="w-sizes">${t('sizes')}</label><input id="w-sizes" name="sizes" value="${esc(lead.sizes)}" placeholder="${esc(t('sizesPh'))}" ${dis}></div>
-            <div><span class="label">${t('orderSum')}</span><a class="sum-link" href="#/lead/${id}/calc">${lead.total ? money(lead.total) : t('calcOpen')}</a></div>
-            <div class="wide"><label for="w-next">${t('nextCallAt')}</label><input id="w-next" name="next_call_at" type="datetime-local" value="${esc(lead.next_call_at)}" ${dis}></div>
+            <div><label for="w-days">${t('prodDays')}</label><select id="w-days" name="prod_days" ${dis}>
+              <option value="" ${lead.prod_days ? '' : 'selected'}>${t('prodDaysChoose')}</option>
+              ${Array.from({ length: 30 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(lead.prod_days) === n ? 'selected' : ''}>${t('prodDaysN', { n })}</option>`).join('')}
+            </select></div>
+            <div class="wide"><span class="label">${t('installNeeded')}</span>
+              <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('installNeeded'))}">
+                <label class="${lead.install === 1 ? 'on' : ''}"><input type="radio" name="install" value="1" ${lead.install === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
+                <label class="${lead.install === 0 ? 'on' : ''}"><input type="radio" name="install" value="0" ${lead.install === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
+              </div></div>
+            <div class="wide install-loc" ${lead.install === 1 ? '' : 'hidden'}><label for="w-loc">${t('installLocation')} *</label><input id="w-loc" name="install_location" value="${esc(lead.install_location || '')}" placeholder="${esc(t('installLocationPh'))}" maxlength="300" ${dis}></div>
           </div>
           ${work ? `<div class="form-actions"><button type="submit">${t('save')}</button></div>` : ''}
           <div class="error" id="work-error"></div>
@@ -2356,12 +2374,27 @@
     const workData = () => {
       if (!wForm) return {};
       const d = Object.fromEntries(new FormData(wForm));
+      if (!('install' in d)) d.install = null;          // «Да/Нет» ещё не выбрано
+      if (d.install !== '1') d.install_location = '';
       return d;
     };
+    // Установка: «Да» — появляется поле локации клиента
+    wForm?.querySelectorAll('input[name="install"]').forEach((r) => r.addEventListener('change', () => {
+      const yes = wForm.install.value === '1';
+      wForm.querySelectorAll('.yes-no label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+      wForm.querySelector('.install-loc').hidden = !yes;
+      if (yes) wForm.install_location.focus();
+    }));
     const saveWork = async (silent) => {
       if (!work || !wForm) return true;
+      const data = workData();
+      if (data.install === '1' && !String(data.install_location || '').trim()) {
+        main.querySelector('#work-error').textContent = t('err_install_location_required');
+        wForm.install_location.focus();
+        return false;
+      }
       try {
-        await api('PUT', `/api/leads/${id}`, workData());
+        await api('PUT', `/api/leads/${id}`, data);
         if (!silent) { toast(t('saved')); route(); }
         return true;
       } catch (err) { main.querySelector('#work-error').textContent = errText(err); return false; }
@@ -2870,7 +2903,8 @@
         const sheet = holder.querySelector('.order-sheet');
         sheet.classList.add('capture');
         await waitImages(sheet);
-        return await window.html2canvas(sheet, { scale, backgroundColor: '#ffffff', useCORS: true, logging: false });
+        // Всегда «компьютерная» раскладка (ширина 1100 px), даже если сохраняют с телефона
+        return await window.html2canvas(sheet, { scale, backgroundColor: '#ffffff', useCORS: true, logging: false, windowWidth: 1280, width: 1100 });
       } finally { holder.remove(); }
     };
     const busy = async (btn, fn) => {
@@ -2880,12 +2914,17 @@
       finally { btn.disabled = false; btn.textContent = label; }
     };
     main.querySelector('#fr-tpl-input')?.addEventListener('change', (e) => uploadFinalReceipts(d.lead_id, [...e.target.files], main.querySelector('#fr-status')));
+    // На узком экране бланк не перестраивается, а уменьшается целиком — структура как на компьютере
+    const wrap = main.querySelector('.order-wrap'), sheetEl = wrap.querySelector('.order-sheet');
+    sheetEl.classList.add('fixed');
+    const fit = () => { if (!wrap.isConnected) { window.removeEventListener('resize', fit); return; } sheetEl.style.zoom = Math.min(1, wrap.clientWidth / 1100); };
+    fit(); window.addEventListener('resize', fit);
     main.querySelector('#tpl-pdf').addEventListener('click', (e) => busy(e.currentTarget, async () => {
-      // Бланк сохраняется картинкой (JPG) — удобно отправить в Telegram или открыть на телефоне
+      // Бланк сохраняется обычной картинкой PNG (без потери качества), в той же раскладке, что на компьютере
       const canvas = await renderSheet(2);
-      const blob = await new Promise((r) => canvas.toBlob(r, 'image/jpeg', 0.92));
+      const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
       if (!blob) throw new Error('image');
-      downloadBlob(blob, `${t('templateFile')}-${d.code}.jpg`);
+      await saveImage(blob, `${t('templateFile')}-${d.code}.png`, t('templateShareTitle'));
       toast(t('templateImgSaved'));
     }));
 

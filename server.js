@@ -213,6 +213,10 @@ if (!hasColumn('leads', 'pay_method')) db.exec("ALTER TABLE leads ADD COLUMN pay
 const PAY_METHODS = ['transfer', 'click', 'payme', 'uzum'];
 // Калькуляция внутри заявки: своя маржа, НДС и позиции. При создании проекта переносится в проект.
 // Тип клиента: company — компания (название обязательно), private — частное лицо. Пусто — старые заявки.
+// Детали заказа: срок изготовления (дней), нужна ли установка (1 — да, 0 — нет, NULL — не указано) и адрес установки
+if (!hasColumn('leads', 'prod_days')) db.exec('ALTER TABLE leads ADD COLUMN prod_days INTEGER');
+if (!hasColumn('leads', 'install')) db.exec('ALTER TABLE leads ADD COLUMN install INTEGER');
+if (!hasColumn('leads', 'install_location')) db.exec("ALTER TABLE leads ADD COLUMN install_location TEXT NOT NULL DEFAULT ''");
 if (!hasColumn('leads', 'client_type')) db.exec("ALTER TABLE leads ADD COLUMN client_type TEXT NOT NULL DEFAULT ''");
 if (!hasColumn('leads', 'margin')) db.exec('ALTER TABLE leads ADD COLUMN margin REAL');
 if (!hasColumn('leads', 'vat_on')) db.exec('ALTER TABLE leads ADD COLUMN vat_on INTEGER NOT NULL DEFAULT 1');
@@ -979,6 +983,15 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     if (has('sizes')) next.sizes = str(b.sizes, 300);
     if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
     if (has('next_call_at')) next.next_call_at = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(b.next_call_at)) ? String(b.next_call_at) : '';
+    if (has('prod_days')) {
+      const d = b.prod_days === '' || b.prod_days === null ? null : Number(b.prod_days);
+      if (d !== null && !(Number.isInteger(d) && d >= 1 && d <= 90)) throw new HttpError(400, 'bad_number');
+      next.prod_days = d;
+    }
+    if (has('install')) next.install = b.install === '' || b.install === null ? null : (b.install === true || b.install === 1 || b.install === '1' ? 1 : 0);
+    if (has('install_location')) next.install_location = str(b.install_location, 300);
+    if (next.install !== 1) next.install_location = '';
+    if (next.install === 1 && has('install') && !next.install_location) throw new HttpError(400, 'install_location_required');
     if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
     if (has('margin')) { next.margin = num(b.margin); if (next.margin <= 0 || next.margin > 100) throw new HttpError(400, 'bad_number'); }
     if (has('vat_on')) next.vat_on = b.vat_on ? 1 : 0;
@@ -990,12 +1003,12 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   else if (!next.client_name && !next.company) throw new HttpError(400, 'required');
   if (!next.service) throw new HttpError(400, 'required');
   db.prepare(`UPDATE leads SET client_name = ?, company = ?, client_type = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
-    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
-    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, p.id);
+    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, prod_days = ?, install = ?, install_location = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
+    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.prod_days ?? null, next.install ?? null, next.install_location || '', p.id);
   if (next.manager_id !== cur.manager_id) {
     const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
     leadEvent(p.id, u.id, 'assigned', m ? m.name : '');
-  } else if (['client_name', 'company', 'client_type', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at'].some((k) => next[k] !== cur[k])) {
+  } else if (['client_name', 'company', 'client_type', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at', 'prod_days', 'install', 'install_location'].some((k) => next[k] !== cur[k])) {
     leadEvent(p.id, u.id, 'edited');
   }
   return { ok: true };
@@ -1055,9 +1068,10 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   let number = base;
   for (let i = 2; db.prepare('SELECT 1 FROM projects WHERE number = ?').get(number); i++) number = `${base}-${i}`;
   const name = str(b.name) || [lead.service, lead.company || lead.client_name].filter(Boolean).join(' — ') || `Проект ${base}`;
-  const notes = [lead.details, lead.sizes && `Размеры: ${lead.sizes}`].filter(Boolean).join('\n');
-  const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, vat_on, client_name, client_phone, notes, lead_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(number, name, u.id, lead.margin ?? getSettings().margin, lead.vat_on, client, lead.phone, notes.slice(0, 5000), lead.id);
+  const notes = [lead.details, lead.sizes && `Размеры: ${lead.sizes}`, lead.prod_days && `Срок изготовления: ${lead.prod_days} дн.`,
+    lead.install === 1 ? 'Установка: да' : lead.install === 0 ? 'Установка: нет' : ''].filter(Boolean).join('\n');
+  const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, vat_on, client_name, client_phone, notes, lead_id, location)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(number, name, u.id, lead.margin ?? getSettings().margin, lead.vat_on, client, lead.phone, notes.slice(0, 5000), lead.id, lead.install === 1 ? lead.install_location : '');
   const projectId = Number(lastInsertRowid);
   // Калькуляция заявки переносится в проект
   db.prepare(`INSERT INTO project_items (project_id, material_id, price_id, source, name, unit, qty, price, margin)
