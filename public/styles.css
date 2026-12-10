@@ -1274,7 +1274,7 @@ button:disabled { cursor: default; opacity: .6; }
 /* Заказы: цвет строки по времени ожидания нового заказа и «Заказ принят» — зелёный */
 .leads-table tr.age-fresh td { background: #c9dcff; }
 .leads-table tr.age-1h td { background: #ffe880; }
-.leads-table tr.age-3h td { background: #ffc48f; }
+.leads-table tr.age-3h td { background: #ffd9b0; }
 .leads-table tr.age-day td { background: #ffaeaa; }
 .leads-table tr.row-won td { background: #b6e6c2; }
 .leads-table tr.age-fresh td:first-child { box-shadow: inset 4px 0 0 #3b82f6; }
@@ -1282,10 +1282,9 @@ button:disabled { cursor: default; opacity: .6; }
 .leads-table tr.age-3h td:first-child { box-shadow: inset 4px 0 0 #f97316; }
 .leads-table tr.age-day td:first-child { box-shadow: inset 4px 0 0 #dc2626; }
 .leads-table tr.row-won td:first-child { box-shadow: inset 4px 0 0 #16a34a; }
-.leads-table tr[class*="age-"].click:hover td, .leads-table tr.row-won.click:hover td { filter: brightness(.97); }
 [data-theme="dark"] .leads-table tr.age-fresh td { background: rgba(59, 130, 246, .35); }
 [data-theme="dark"] .leads-table tr.age-1h td { background: rgba(234, 179, 8, .35); }
-[data-theme="dark"] .leads-table tr.age-3h td { background: rgba(249, 115, 22, .38); }
+[data-theme="dark"] .leads-table tr.age-3h td { background: rgba(249, 115, 22, .28); }
 [data-theme="dark"] .leads-table tr.age-day td { background: rgba(220, 38, 38, .4); }
 [data-theme="dark"] .leads-table tr.row-won td { background: rgba(22, 163, 74, .35); }
 .age-text { font-weight: 600; color: var(--text); margin-top: 2px; white-space: nowrap; }
@@ -1303,13 +1302,13 @@ tr.age-day .age-text { color: #dc2626; }
   .leads-table tr.age-fresh, .leads-table tr.age-1h, .leads-table tr.age-3h, .leads-table tr.age-day, .leads-table tr.row-won { border-left-width: 5px; }
   .leads-table tr.age-fresh { background: #c9dcff; border-left-color: #3b82f6; }
   .leads-table tr.age-1h { background: #ffe880; border-left-color: #eab308; }
-  .leads-table tr.age-3h { background: #ffc48f; border-left-color: #f97316; }
+  .leads-table tr.age-3h { background: #ffd9b0; border-left-color: #f97316; }
   .leads-table tr.age-day { background: #ffaeaa; border-left-color: #dc2626; }
   .leads-table tr.row-won { background: #b6e6c2; border-left-color: #16a34a; }
   .leads-table tr[class*="age-"] td, .leads-table tr.row-won td { background: none !important; box-shadow: none !important; }
   [data-theme="dark"] .leads-table tr.age-fresh { background: rgba(59, 130, 246, .35); }
   [data-theme="dark"] .leads-table tr.age-1h { background: rgba(234, 179, 8, .35); }
-  [data-theme="dark"] .leads-table tr.age-3h { background: rgba(249, 115, 22, .38); }
+  [data-theme="dark"] .leads-table tr.age-3h { background: rgba(249, 115, 22, .28); }
   [data-theme="dark"] .leads-table tr.age-day { background: rgba(220, 38, 38, .4); }
   [data-theme="dark"] .leads-table tr.row-won { background: rgba(22, 163, 74, .35); }
 }
@@ -1331,3 +1330,51 @@ tr.age-day .age-text { color: #a00000; }
 .segment.yes-no label { display: inline-flex; align-items: center; gap: 6px; height: 36px; padding: 0 22px; margin: 0; border-radius: 6px; cursor: pointer; color: var(--text-2); font-size: 15px; }
 .segment.yes-no input { width: auto; height: auto; margin: 0; accent-color: var(--red); }
 .segment.yes-no label.on { background: var(--seg-on); color: #fff; }
+
+/* Новый заказ: при наведении и нажатии цвет строки не меняется */
+.table.leads-table tr.age-fresh.click:hover td { background: #c9dcff; }
+.table.leads-table tr.age-1h.click:hover td { background: #ffe880; }
+.table.leads-table tr.age-3h.click:hover td { background: #ffd9b0; }
+.table.leads-table tr.age-day.click:hover td { background: #ffaeaa; }
+[data-theme="dark"] .table.leads-table tr.age-fresh.click:hover td { background: rgba(59, 130, 246, .35); }
+[data-theme="dark"] .table.leads-table tr.age-1h.click:hover td { background: rgba(234, 179, 8, .35); }
+[data-theme="dark"] .table.leads-table tr.age-3h.click:hover td { background: rgba(249, 115, 22, .28); }
+[data-theme="dark"] .table.leads-table tr.age-day.click:hover td { background: rgba(220, 38, 38, .4); }
+@media (max-width: 640px) {
+  .table.leads-table tr[class*="age-"].click:hover td, .table.leads-table tr[class*="age-"].click:active td { background: none !important; }
+  .table.leads-table tr.age-fresh.click:active { background: #c9dcff; }
+  .table.leads-table tr.age-1h.click:active { background: #ffe880; }
+  .table.leads-table tr.age-3h.click:active { background: #ffd9b0; }
+  .table.leads-table tr.age-day.click:active { background: #ffaeaa; }
+}
+
+/* Детали заказа: обязательные поля подсвечиваются, если не заполнены */
+#work-form select.invalid, #work-form .yes-no.invalid { border-color: var(--danger, #c62828); box-shadow: 0 0 0 3px rgba(198, 40, 40, .15); }
+/* КП: исполнитель подставляется автоматически */
+.offer-editor input.locked, input.locked[readonly] { background: var(--hover); color: var(--text-2, #555); cursor: not-allowed; }
+
+/* КП: крупнее шрифт («Кому» и клиент — заметнее) и QR-коды; в PDF лист всё равно сжимается до одной страницы */
+.offer-sheet { font-size: 11.5pt; line-height: 1.4; }
+.of-meta { font-size: 12pt; }
+.of-meta-right { font-size: 13pt; }
+.of-to { font-size: 14pt; }
+.of-title { font-size: 16pt; }
+.of-h2 { font-size: 13pt; }
+.of-req { font-size: 8.5pt; }
+.of-table { font-size: 10.5pt; }
+.of-table .of-grand td { font-size: 11pt; }
+.of-total { font-size: 12pt; }
+.of-pay-sub { font-size: 10.5pt; }
+.of-bank table { font-size: 10pt; }
+.of-exec { font-size: 11pt; color: #222; }
+
+.of-bank { flex: 1 1 0; min-width: 0; }
+.of-bank th { padding-right: 2mm; }
+.of-qr .of-pay { gap: 5mm; }
+.of-qr .of-pay img:not(.pay-logo) { width: 30mm; height: 30mm; }
+/* 4–5 картинок КП — в один ряд, чтобы КП помещалось на лист */
+.of-imgs.of-n-4 { grid-template-columns: repeat(4, 1fr); gap: 3mm; }
+.of-imgs.of-n-5 { grid-template-columns: repeat(5, 1fr); gap: 3mm; }
+.of-imgs.of-n-4, .of-imgs.of-n-5 { --of-h: 40mm; }
+.of-qr .of-pay img.pay-logo { height: 7.5mm; max-width: 34mm; }
+.of-qr .of-pay img.pay-logo[src*="logo-uzum-kp"] { height: 13mm; max-width: 32mm; }

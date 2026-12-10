@@ -1243,7 +1243,9 @@
       visual: 'Vizualizatsiya',
     },
   };
-  const PREPAY = [30, 50, 100];
+  // Предоплата в КП: на выбор 50 и 100%; 30% — только у ранее сохранённых КП
+  const PREPAY = [50, 100];
+  const PREPAY_KNOWN = [30, 50, 100];
   const offerLang = (o) => (o && o.lang === 'uz' ? 'uz' : 'ru');
   // Неизменяемая часть подписи и оплаты (директор берётся из реквизитов компании)
   const fixedOffer = (lang) => {
@@ -1284,7 +1286,7 @@
   function buildOffer(saved, ctx) {
     const s = saved && typeof saved === 'object' ? saved : {};
     const L = offerLang(s), F = OFFER_FIXED[L], c = companyFor(L), brand = c.brand || 'LevelPrint';
-    const prepay = PREPAY.includes(Number(s.prepay)) ? Number(s.prepay) : 50;
+    const prepay = PREPAY_KNOWN.includes(Number(s.prepay)) ? Number(s.prepay) : 50;
     const term = String(s.term ?? '').trim();
     const to = String(ctx.to || s.to || '').trim();
     const what = String(s.what != null ? s.what : (ctx.name || '')).trim();
@@ -1312,8 +1314,9 @@
       rows, vat: ctx.vat_on !== 0,
       signerName: state.company.director || '',
       // Исполнитель и телефон: вводит менеджер; по умолчанию — из реквизитов компании
-      executor: s.executor != null ? String(s.executor) : (state.company.executor || ''),
-      executorPhone: s.executorPhone != null ? String(s.executorPhone) : (state.company.executorPhone || ''),
+      executor: ctx.executor != null ? String(ctx.executor) : s.executor != null ? String(s.executor) : (state.company.executor || ''),
+      // Телефон исполнителя вводится вручную; пока пусто — телефон менеджера из профиля
+      executorPhone: s.executorPhone != null && String(s.executorPhone).trim() ? String(s.executorPhone) : ctx.executorPhone != null ? String(ctx.executorPhone) : (state.company.executorPhone || ''),
       fitOne: s.fitOne !== false,
       rowTr: s.rowTr || {}, byLang: s.byLang || {},
     };
@@ -1506,7 +1509,7 @@
     try { saved = project.offer ? JSON.parse(project.offer) || {} : {}; } catch {}
     if (!saved.lang) saved.lang = state.lang === 'uz' ? 'uz' : 'ru';
     // Данные заявки: номер, клиент, услуга и калькуляция (стоимость в КП — всегда из неё)
-    const ctx = () => ({ items: project.items, margin: project.margin, vat_on: project.vat_on, regNo: project.number, to: project.client_name, name: project.name });
+    const ctx = () => ({ items: project.items, margin: project.margin, vat_on: project.vat_on, regNo: project.number, to: project.client_name, name: project.name, executor: project.executor, executorPhone: project.executorPhone });
     let o = buildOffer(saved, ctx());
     const rebuild = () => { o = buildOffer(offerToSave(o), ctx()); };
     let view = 'edit', saveTimer = null;
@@ -1653,8 +1656,8 @@
                 <figure><img src="/payments/qr-uzum.png" alt="Uzum Bank QR"><figcaption><img class="pay-logo" src="/payments/logo-uzum-kp.png" alt="Uzum Bank"></figcaption></figure>
           </div>`)}
         ${section(t('ofSecSign'), `<div class="form-grid">${stat(t('ofClosing'), F.closing)}${stat(t('ofSignerTitle'), fixedOffer(L).signerTitle)}${stat(t('ofSignerName'), fixedOffer(L).signerName)}
-          <div><label for="of-exec">${t('ofExecutor')}</label><input id="of-exec" maxlength="120" value="${esc(o.executor)}" placeholder="${esc(state.company.executor || '')}"></div>
-          <div><label for="of-exec-phone">${t('ofExecutorPhone')}</label><input id="of-exec-phone" type="tel" inputmode="tel" maxlength="60" value="${esc(o.executorPhone)}" placeholder="+998 90 123 45 67"></div></div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
+          <div><label for="of-exec">${t('ofExecutor')}</label><input id="of-exec" maxlength="120" value="${esc(o.executor)}" placeholder="${esc(state.company.executor || '')}" ${project.executor != null ? 'readonly class="locked"' : ''}></div>
+          <div><label for="of-exec-phone">${t('ofExecutorPhone')}</label><input id="of-exec-phone" type="tel" inputmode="tel" maxlength="60" value="${esc(o.executorPhone)}" placeholder="+998 90 123 45 67"></div>${project.executor != null ? `<div class="wide muted small">${t('ofExecutorAuto')}</div>` : ''}</div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
 
       // bullets — то, что показывает документ: обновляем вместе с текстом, иначе список менялся только после перезагрузки
       area.querySelector('#of-what').addEventListener('input', (e) => { o.what = e.target.value; o.bullets = o.what.trim(); saveSoon(); });
@@ -1797,7 +1800,8 @@
   // ---------- Заявки и call-центр ----------
   // Путь заявки: звонок → call-центр заполняет форму → менеджер по продажам перезванивает,
   // уточняет детали → клиент согласен (ждём оплату) → оплата получена → проект. Или отказ с причиной.
-  const LEAD_SOURCES = ['call', 'telegram', 'instagram', 'site', 'office', 'other'];
+  // Откуда клиент: в новых заказах — LEAD_CHOICES; старые значения показываются у прежних заказов
+  const LEAD_CHOICES = ['telegram', 'whatsapp', 'email', 'office', 'referral'];
   const LOST_REASONS = ['expensive', 'competitor', 'timing', 'not_actual', 'no_answer', 'other'];
   // Причины отказа на выбор (старые «Передумал» и «Не дозвонились» остаются только для прежних заказов)
   const LOST_CHOICES = ['expensive', 'competitor', 'timing', 'other'];
@@ -1840,7 +1844,7 @@
 
   // На каком шаге заказ: новый — карточка; в процессе — калькуляция, а если она готова — КП;
   // ждёт оплаты или оплачен не полностью — оплата
-  const leadStepTab = (l) => (l.status === 'in_work' ? (l.total > 0 ? 'offer' : 'calc')
+  const leadStepTab = (l) => (l.status === 'in_work' ? (l.offer_open ? 'offer' : 'calc')
     : l.status === 'agreed' || (l.status === 'won' && !l.paid_full) ? 'payment' : '');
   // Цвет заказа в списке: новый — по времени ожидания (до 1 ч синий, 1–3 ч жёлтый, 3–24 ч оранжевый, больше суток красный);
   // принятые и остальные заказы — обычный цвет
@@ -1923,7 +1927,7 @@
           <div class="company-field" hidden><label for="ld-company">${t('companyName')} *</label><input id="ld-company" name="company" autocomplete="off" disabled></div>
           <div><label for="ld-name" id="ld-name-label">${t('clientName')} *</label><input id="ld-name" name="client_name" autocomplete="off"></div>
           <div><label for="ld-service">${t('service')} *</label><input id="ld-service" name="service" placeholder="${esc(t('servicePh'))}" autocomplete="off"></div>
-          <div><label for="ld-source">${t('source')}</label><select id="ld-source" name="source">${LEAD_SOURCES.map((s) => `<option value="${s}">${t('src_' + s)}</option>`).join('')}</select></div>
+          <div><label for="ld-source">${t('sourceAsk')}</label><select id="ld-source" name="source">${LEAD_CHOICES.map((s) => `<option value="${s}">${t('src_' + s)}</option>`).join('')}</select></div>
           <div><label for="ld-manager">${t('manager')} *</label><select id="ld-manager" name="manager_id"><option value="" disabled selected>${t(managers.length ? 'chooseManager' : 'noManagers')}</option>${managers.map((m) => `<option value="${m.id}">${esc(m.name)}</option>`).join('')}</select></div>
           <div class="wide"><label for="ld-note">${t('operatorNote')}</label><textarea id="ld-note" name="operator_note" rows="3" placeholder="${esc(t('operatorNotePh'))}"></textarea></div>
         </div>
@@ -2210,7 +2214,10 @@
     }[lead.status];
     const dis = work ? '' : 'disabled';
     // КП готовится до оплаты: с этапа «В работе»
-    const offerTab = can && (['in_work', 'agreed', 'won'].includes(lead.status) || !!lead.offer);
+    // Вкладки появляются по шагам: новый заказ — только «Заказ»; «Готово» → калькуляция → КП → оплата
+    const calcTab = lead.status !== 'new' || lead.items.length > 0;
+    if (tab === 'calc' && !calcTab) tab = 'main';
+    const offerTab = can && (!!lead.offer_open || ['agreed', 'won'].includes(lead.status) || !!lead.offer);
     if (tab === 'offer' && !offerTab) tab = 'main';
     // Оплата — отдельная вкладка заявки: открывается, когда клиент согласен
     const payTab = can && (['agreed', 'won'].includes(lead.status) || lead.receipts.length > 0);
@@ -2233,9 +2240,8 @@
             const on = work && lead.status === 'agreed' && lead.pay_method;
             return `<div class="pay-percents" role="radiogroup" aria-label="${esc(t('payPercent'))}">
               ${[50, 100].map((v) => `<button type="button" class="pay-method pct ${pct === v ? 'on' : ''}" data-pct="${v}" role="radio" aria-checked="${pct === v}" ${on ? '' : 'disabled'}>${v}%</button>`).join('')}
-              <button type="button" class="pay-method pct ${other ? 'on' : ''}" data-pct-other role="radio" aria-checked="${other}" ${on ? '' : 'disabled'}>${t('payOther')}</button>
             </div>
-            <div class="pct-other" id="pct-other" ${other ? '' : 'hidden'}>
+            <div class="pct-other" id="pct-other" hidden>
               <label for="pct-input">${t('payPercentInput')}</label>
               <div class="pct-row"><input id="pct-input" inputmode="decimal" value="${other ? fmt(pct) : ''}" placeholder="30" ${on ? '' : 'disabled'}><span>%</span>${on ? `<button type="button" id="pct-save">${t('save')}</button>` : ''}</div>
             </div>
@@ -2290,7 +2296,7 @@
       ${can && actions ? `<div class="card lead-actions"><div class="muted">${t(lead.status === 'lost' ? 'hint_lost' : 'hint_flow')}</div><div class="form-actions">${actions.join('')}</div></div>` : ''}
       <nav class="tabs tabs-big" role="tablist">
         <a role="tab" href="#/lead/${id}" class="${tab === 'main' ? 'on' : ''}" aria-selected="${tab === 'main'}">${t('tabLead')}</a>
-        <a role="tab" href="#/lead/${id}/calc" class="${tab === 'calc' ? 'on' : ''}" aria-selected="${tab === 'calc'}">${t('tabCalc')} <span class="count" id="lead-total">${lead.total ? money(lead.total) : lead.items.length}</span></a>
+        ${calcTab ? `<a role="tab" href="#/lead/${id}/calc" class="${tab === 'calc' ? 'on' : ''}" aria-selected="${tab === 'calc'}">${t('tabCalc')} <span class="count" id="lead-total">${lead.total ? money(lead.total) : lead.items.length}</span></a>` : ''}
         ${offerTab ? `<a role="tab" href="#/lead/${id}/offer" class="${tab === 'offer' ? 'on' : ''}" aria-selected="${tab === 'offer'}">${t('tabOffer')}${lead.offer ? ' <span class="count">✓</span>' : ''}</a>` : ''}
         ${payTab ? `<a role="tab" href="#/lead/${id}/payment" class="${tab === 'payment' ? 'on' : ''} ${lead.paid_full && lead.status === 'won' ? 'pay-ok' : 'pay-bad'}" aria-selected="${tab === 'payment'}">${t('paymentTitle')} <span class="count ${lead.paid_full && lead.status === 'won' ? '' : 'warn'}">${lead.status === 'won' ? fmt(paidPercent(lead)) + '%' : payDone ? '✓' : '!'}</span></a>` : ''}
       </nav>
@@ -2316,11 +2322,11 @@
           <div class="form-grid">
             <div class="wide"><label for="w-details">${t('detailsAgreed')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
             <div><label for="w-sizes">${t('sizes')}</label><input id="w-sizes" name="sizes" value="${esc(lead.sizes)}" placeholder="${esc(t('sizesPh'))}" ${dis}></div>
-            <div><label for="w-days">${t('prodDays')}</label><select id="w-days" name="prod_days" ${dis}>
+            <div><label for="w-days">${t('prodDays')} *</label><select id="w-days" name="prod_days" ${dis}>
               <option value="" ${lead.prod_days ? '' : 'selected'}>${t('prodDaysChoose')}</option>
               ${Array.from({ length: 30 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(lead.prod_days) === n ? 'selected' : ''}>${t('prodDaysN', { n })}</option>`).join('')}
             </select></div>
-            <div class="wide"><span class="label">${t('installNeeded')}</span>
+            <div class="wide"><span class="label">${t('installNeeded')} *</span>
               <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('installNeeded'))}">
                 <label class="${lead.install === 1 ? 'on' : ''}"><input type="radio" name="install" value="1" ${lead.install === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
                 <label class="${lead.install === 0 ? 'on' : ''}"><input type="radio" name="install" value="0" ${lead.install === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
@@ -2341,7 +2347,10 @@
 
     let offerCtl = null;
     if (tab === 'offer') {
-      const doc = { id: lead.id, name: lead.service, number: leadNo(lead.id), client_name: lead.company || lead.client_name, items: lead.items, margin: lead.margin, vat_on: lead.vat_on, offer: lead.offer };
+      // Исполнитель в КП — менеджер, принявший заказ (не меняется вручную)
+      const mgr = lead.manager_id ? ([lead.manager_first, lead.manager_last].filter(Boolean).join(' ') || lead.manager_name || '') : '';
+      const doc = { id: lead.id, name: lead.service, number: leadNo(lead.id), client_name: lead.company || lead.client_name, items: lead.items, margin: lead.margin, vat_on: lead.vat_on, offer: lead.offer,
+        executor: mgr || null, executorPhone: mgr ? (lead.manager_phone || '') : null };
       offerCtl = tabOffer(doc, main.querySelector('#lead-offer'), {
         saveOffer: (o) => api('PUT', `/api/leads/${id}/offer`, { offer: o }),
         uploadUrl: `/api/leads/${id}/photos`,
@@ -2385,9 +2394,13 @@
       wForm.querySelector('.install-loc').hidden = !yes;
       if (yes) wForm.install_location.focus();
     }));
-    const saveWork = async (silent) => {
+    // strict — для «Готово» и «Сохранить»: срок изготовления и «Нужна установка?» обязательны (отказ их не требует)
+    const saveWork = async (silent, strict) => {
       if (!work || !wForm) return true;
       const data = workData();
+      const errEl = main.querySelector('#work-error');
+      if (strict && !data.prod_days) { errEl.textContent = t('err_prod_days_required'); wForm.prod_days.focus(); wForm.prod_days.classList.add('invalid'); return false; }
+      if (strict && data.install == null) { errEl.textContent = t('err_install_required'); wForm.querySelector('.yes-no').classList.add('invalid'); wForm.querySelector('.yes-no input').focus(); return false; }
       if (data.install === '1' && !String(data.install_location || '').trim()) {
         main.querySelector('#work-error').textContent = t('err_install_location_required');
         wForm.install_location.focus();
@@ -2399,7 +2412,8 @@
         return true;
       } catch (err) { main.querySelector('#work-error').textContent = errText(err); return false; }
     };
-    wForm?.addEventListener('submit', (ev) => { ev.preventDefault(); saveWork(false); });
+    wForm?.addEventListener('submit', (ev) => { ev.preventDefault(); saveWork(false, true); });
+    wForm?.addEventListener('change', (ev) => { ev.target.closest('.invalid, select')?.classList.remove('invalid'); if (ev.target.name === 'install') wForm.querySelector('.yes-no').classList.remove('invalid'); });
 
     main.querySelector('.lead-actions')?.addEventListener('click', async (e) => {
       const b = e.target.closest('button');
@@ -2435,7 +2449,7 @@
         { name: 'company', label: `${t('companyName')} *`, value: lead.company },
         { name: 'client_name', label: t('clientName'), value: lead.client_name },
         { name: 'service', label: `${t('service')} *`, value: lead.service },
-        { name: 'source', label: t('source'), value: lead.source, options: LEAD_SOURCES.map((s) => ({ value: s, label: t('src_' + s) })) },
+        { name: 'source', label: t('sourceAsk'), value: lead.source, options: [...LEAD_CHOICES, ...(LEAD_CHOICES.includes(lead.source) ? [] : [lead.source])].map((s) => ({ value: s, label: t('src_' + s) })) },
         { name: 'operator_note', label: t('operatorNote'), value: lead.operator_note, type: 'textarea', rows: 3 },
       ] });
       // Поле «Название компании» видно только при типе «Компания»
@@ -2452,12 +2466,13 @@
       b.disabled = true;
       try {
         if (tab === 'main') {
-          if (!(await saveWork(true))) return;
+          if (!(await saveWork(true, true))) { main.querySelector('#work-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
           if (lead.status === 'new') await api('POST', `/api/leads/${id}/status`, { status: 'in_work' });
           refreshBadge();
           location.hash = `#/lead/${id}/calc`;
         } else if (tab === 'calc') {
           if (lead.status === 'new') await api('POST', `/api/leads/${id}/status`, { status: 'in_work' });
+          if (!lead.offer_open) await api('PUT', `/api/leads/${id}`, { offer_open: 1 });
           location.hash = `#/lead/${id}/offer`;
         } else if (tab === 'offer') {
           // КП сохраняется; клиент согласен — заявка переходит к оплате

@@ -217,6 +217,11 @@ const PAY_METHODS = ['transfer', 'click', 'payme', 'uzum'];
 if (!hasColumn('leads', 'prod_days')) db.exec('ALTER TABLE leads ADD COLUMN prod_days INTEGER');
 if (!hasColumn('leads', 'install')) db.exec('ALTER TABLE leads ADD COLUMN install INTEGER');
 if (!hasColumn('leads', 'install_location')) db.exec("ALTER TABLE leads ADD COLUMN install_location TEXT NOT NULL DEFAULT ''");
+// Вкладка КП в заказе появляется после «Готово» на калькуляции (1); у прежних заказов с КП — сразу
+if (!hasColumn('leads', 'offer_open')) {
+  db.exec('ALTER TABLE leads ADD COLUMN offer_open INTEGER NOT NULL DEFAULT 0');
+  db.exec("UPDATE leads SET offer_open = 1 WHERE COALESCE(offer, '') <> '' OR COALESCE(offer_sent_at, '') <> '' OR status IN ('agreed', 'won')");
+}
 if (!hasColumn('leads', 'client_type')) db.exec("ALTER TABLE leads ADD COLUMN client_type TEXT NOT NULL DEFAULT ''");
 if (!hasColumn('leads', 'margin')) db.exec('ALTER TABLE leads ADD COLUMN margin REAL');
 if (!hasColumn('leads', 'vat_on')) db.exec('ALTER TABLE leads ADD COLUMN vat_on INTEGER NOT NULL DEFAULT 1');
@@ -830,7 +835,9 @@ route('DELETE', '/api/items/:id', (req, p) => {
 // Статусы: new — новая (от call-центра), in_work — менеджер работает, agreed — клиент согласен, ждём оплату,
 // won — оплата получена, создан проект, lost — отказ (с причиной и обязательным комментарием).
 const LEAD_STATUSES = ['new', 'in_work', 'agreed', 'won', 'lost'];
-const LEAD_SOURCES = ['call', 'telegram', 'instagram', 'site', 'office', 'other'];
+// Откуда клиент: для новых заказов — LEAD_CHOICES; старые значения (звонок, сайт и т. д.) остаются у прежних заказов
+const LEAD_CHOICES = ['telegram', 'whatsapp', 'email', 'office', 'referral'];
+const LEAD_SOURCES = [...LEAD_CHOICES, 'call', 'instagram', 'site', 'other'];
 const LOST_REASONS = ['expensive', 'competitor', 'timing', 'not_actual', 'no_answer', 'other'];
 const LOST_CHOICES = ['expensive', 'competitor', 'timing', 'other'];
 // Обрабатывать заявки могут менеджеры по продажам и администраторы
@@ -854,7 +861,7 @@ function managerIdFrom(v, current = null) {
   return m.id;
 }
 const LEAD_LIST_SQL = `
-  SELECT l.*, m.name AS manager_name, c.name AS creator_name, c.position AS creator_position, p.number AS project_number
+  SELECT l.*, m.name AS manager_name, m.first_name AS manager_first, m.last_name AS manager_last, m.phone AS manager_phone, c.name AS creator_name, c.position AS creator_position, p.number AS project_number
   FROM leads l
   LEFT JOIN users m ON m.id = l.manager_id
   LEFT JOIN users c ON c.id = l.created_by
@@ -929,7 +936,7 @@ route('POST', '/api/leads', async (req) => {
   const b = await readBody(req);
   const lead = {
     client_name: str(b.client_name), company: str(b.company), phone: str(b.phone, 40), service: str(b.service, 200),
-    source: LEAD_SOURCES.includes(b.source) ? b.source : 'call', operator_note: str(b.operator_note, 3000),
+    source: LEAD_CHOICES.includes(b.source) ? b.source : LEAD_CHOICES[0], operator_note: str(b.operator_note, 3000),
     manager_id: managerIdFrom(b.manager_id),
   };
   if (!lead.manager_id) throw new HttpError(400, 'manager_required');
@@ -976,7 +983,7 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   for (const k of ['client_name', 'company']) if (has(k)) next[k] = str(b[k]);
   if (has('phone')) next.phone = str(b.phone, 40);
   if (has('service')) next.service = str(b.service, 200);
-  if (has('source')) next.source = LEAD_SOURCES.includes(b.source) ? b.source : cur.source;
+  if (has('source')) next.source = LEAD_CHOICES.includes(b.source) ? b.source : cur.source;
   if (has('operator_note')) next.operator_note = str(b.operator_note, 3000);
   if (canProcessLeads(u)) {
     if (has('details')) next.details = str(b.details, 5000);
@@ -995,6 +1002,7 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
     if (has('margin')) { next.margin = num(b.margin); if (next.margin <= 0 || next.margin > 100) throw new HttpError(400, 'bad_number'); }
     if (has('vat_on')) next.vat_on = b.vat_on ? 1 : 0;
+    if (b.offer_open) db.prepare('UPDATE leads SET offer_open = 1 WHERE id = ?').run(p.id);
   } else if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
   if (phoneKey(next.phone).length < 7) throw new HttpError(400, 'bad_phone');
   // Тип клиента: передан — проверяем по правилам; у старой заявки без типа определяем по полю «Компания»
@@ -1174,7 +1182,7 @@ route('PUT', '/api/leads/:id/pay-percent', async (req, p) => {
   const u = receiptLead(req, p.id);
   const b = await readBody(req);
   const v = Number(String(b.percent ?? '').replace(',', '.'));
-  if (!Number.isFinite(v) || v <= 0 || v > 100) throw new HttpError(400, 'bad_percent');
+  if (v !== 50 && v !== 100) throw new HttpError(400, 'bad_percent'); // оплата — только 50% или 100%
   const pct = Math.round(v * 100) / 100;
   if (getLead(p.id).pay_percent !== pct) {
     db.prepare('UPDATE leads SET pay_percent = ? WHERE id = ?').run(pct, p.id);
