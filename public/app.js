@@ -15,7 +15,7 @@
   // Полный доступ — администратор, директор, финансовый директор (решает сервер, здесь только показ)
   const isAdmin = () => !!state.user && !!state.user.full;
   const has = (sec) => !!state.user && (state.user.sections || []).includes(sec);
-  const homeHash = () => (state.user.position === 'callcenter' && has('callcenter') ? '#/callcenter'
+  const homeHash = () => (state.user.position === 'designer' && has('design') ? '#/design' : state.user.position === 'printer' && has('print') ? '#/print' : state.user.position === 'cutter' && has('cut') ? '#/cut' : state.user.position === 'callcenter' && has('callcenter') ? '#/callcenter'
     : has('leads') && (state.user.position === 'sales' || !has('projects')) ? '#/leads' : has('projects') ? '#/projects'
       : has('materials') ? '#/materials' : '#/profile');
 
@@ -32,7 +32,7 @@
   const unitSelect = (attrs, current, short = false) => `<select ${attrs}>${unitOptions(current).map((o) => `<option value="${esc(o.value)}" ${o.value === current ? 'selected' : ''}>${esc(short ? o.value : o.label)}</option>`).join('')}</select>`;
 
   // Должности сотрудников
-  const POSITIONS = ['director', 'cfo', 'administrator', 'supply', 'printer', 'sales', 'callcenter', 'worker'];
+  const POSITIONS = ['director', 'cfo', 'administrator', 'supply', 'printer', 'sales', 'callcenter', 'designer', 'cutter', 'worker'];
   const FULL_POSITIONS = ['director', 'cfo', 'administrator'];
   const initials = (u) => [(u.first_name || u.name || '?')[0], (u.last_name || '')[0]].filter(Boolean).join('').toUpperCase();
   const avatarHtml = (u, cls = 'avatar') => (u.avatar
@@ -128,6 +128,11 @@
     calc: '<rect x="5" y="3" width="14" height="18" rx="2"/><path d="M8 7h8M8 11h2M12 11h2M16 11v6M8 15h2M12 15h2M8 18.5h6"/>',
     users: '<circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 14a6.5 6.5 0 0 1 3.5 6"/>',
     plus: '<path d="M12 5v14M5 12h14"/>',
+    printer: '<path d="M7 8V3h10v5"/><rect x="3" y="8" width="18" height="8" rx="2"/><path d="M7 13h10v8H7z"/><path d="M10 16.5h4M10 18.5h3"/><circle cx="17.5" cy="10.8" r=".6" fill="currentColor"/>',
+    cut: '<rect x="3" y="4" width="18" height="3" rx="1"/><path d="M5 7v11M19 7v11"/><rect x="10" y="7" width="4" height="5.5" rx="1"/><path d="M12 12.5v2.5M7.5 16h9"/><rect x="2" y="18" width="20" height="3" rx="1"/>',
+    layers: '<path d="M12 3l9 4.5-9 4.5-9-4.5z"/><path d="M3 12l9 4.5 9-4.5"/><path d="M3 16.5l9 4.5 9-4.5"/>',
+    price: '<path d="M6 3h12v18l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4L6 21z"/><path d="M9 8h6M9 11.5h6M9 15h3.5"/>',
+    pen: '<path d="M4 20l1-4L16 5l3 3L8 19z"/><path d="M14 7l3 3"/>',
     check: '<circle cx="12" cy="12" r="9"/><path d="M8 12.5l2.7 2.7L16 9.5"/>',
     tag: '<path d="M3 12V4a1 1 0 0 1 1-1h8l9 9-9 9-9-9z"/><circle cx="7.5" cy="7.5" r="1.5"/>',
     folder: '<path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2"/>',
@@ -203,13 +208,16 @@
             <a href="#/profile" class="nav-me ${active === 'profile' ? 'active' : ''}" title="${esc(t('navProfile'))}">${avatarHtml(state.user, 'avatar avatar-nav')}<span>${esc(fullNameOf(state.user))}</span></a>
             ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
+            ${has('design') ? `<a href="#/design" class="${active === 'design' ? 'active' : ''}" title="${esc(t('navDesign'))}">${icon('pen')}<span>${t('navDesign')}</span><span class="nav-badge" id="design-badge" hidden></span></a>` : ''}
+            ${has('print') ? `<a href="#/print" class="${active === 'print' ? 'active' : ''}" title="${esc(workTitle('print'))}">${icon('printer')}<span>${workTitle('print')}</span><span class="nav-badge" id="print-badge" hidden></span></a>` : ''}
+            ${has('cut') ? `<a href="#/cut" class="${active === 'cut' ? 'active' : ''}" title="${esc(workTitle('cut'))}">${icon('cut')}<span>${workTitle('cut')}</span><span class="nav-badge" id="cut-badge" hidden></span></a>` : ''}
             ${has('projects') ? `<a href="#/projects" class="${active === 'projects' ? 'active' : ''}" title="${esc(t('navProjects'))}">${icon('folder')}<span>${t('navProjects')}</span><span class="nav-badge" id="project-badge" hidden title="${esc(t('badgeNewProjects'))}"></span></a>` : ''}
             ${has('projects') ? `<a href="#/done" class="${active === 'done' ? 'active' : ''}" title="${esc(t('navDone'))}">${icon('check')}<span>${t('navDone')}</span><span class="nav-badge" id="done-badge" hidden title="${esc(t('badgeNewDone'))}"></span></a>` : ''}
             ${has('template') ? link('template', 'template', 'folder', 'navTemplate') : ''}
             ${has('calc') ? link('calc', 'calc', 'calc', 'navCalc') : ''}
             ${has('clients') ? link('clients', 'clients', 'users', 'navClients') : ''}
-            ${has('materials') ? link('materials', 'materials', 'box', 'navMaterials') : ''}
-            ${has('pricelist') ? link('pricelist', 'pricelist', 'tag', 'navPrice') : ''}
+            ${has('materials') ? link('materials', 'materials', 'layers', 'navMaterials') : ''}
+            ${has('pricelist') ? link('pricelist', 'pricelist', 'price', 'navPrice') : ''}
             ${isAdmin() ? link('admin', 'admin', 'settings', 'navAdmin') : ''}
           </nav>
           <div class="bottom">
@@ -281,8 +289,9 @@
 
   // ---------- Список проектов ----------
   // ---------- Этапы работы над проектом ----------
-  const STAGES = ['accepted', 'design', 'print', 'assembly', 'install'];
-  const canProduce = () => isAdmin() || ['sales', 'supply', 'printer', 'worker'].includes(state.user.position);
+  // Этап проекта сервер считает сам: дизайн → печать / резка → оплата → монтаж
+  const STAGES = ['design', 'print', 'cut', 'payment', 'install'];
+  const canProduce = () => isAdmin() || ['sales', 'supply', 'worker'].includes(state.user.position);
   const stageTag = (st) => `<span class="tag stage-tag st-${esc(st)}">${t('stage_' + st)}</span>`;
 
   async function viewProjects(filter = 'all') {
@@ -379,7 +388,32 @@
     const designs = project.designs || [];
     // Дизайн загружают все, у кого есть проекты; в готовом проекте — только руководство
     const canDesign = has('projects') && (!done || isAdmin());
-    const designHtml = `
+    const ld = project.lead_design;
+    // Дизайн и производство из заказа
+    const prodHtml = ld && (ld.design_status || ld.prod_status) ? `
+      <div class="pj-prod">
+        <h3>${t('pjProdTitle')}</h3>
+        <div class="pj-prod-grid">
+          <div class="pj-prod-col">
+            <div class="pj-prod-head"><b>${t('pjDesignKp')}</b>${ld.design_status ? designTag(ld.design_status) : ''}</div>
+            ${ld.designer_name ? `<div class="muted small">${t('designer')}: ${esc(ld.designer_name)}</div>` : ''}
+            ${ld.design_kp.length ? designFilesHtml(ld.design_kp, leadPhotoUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
+          </div>
+          <div class="pj-prod-col">
+            <div class="pj-prod-head"><b>${t('pjDesignFinal')}</b>${ld.design_target ? `<span class="muted small">→ ${t('target_' + ld.design_target)}</span>` : ''}</div>
+            ${ld.design_finals.length ? designFilesHtml(ld.design_finals, designFileUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
+            ${ld.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFrom')}</div>${esc(ld.design_comment)}</div>` : ''}
+          </div>
+          <div class="pj-prod-col">
+            <div class="pj-prod-head"><b>${t(ld.design_target === 'cutter' ? 'pjCutResult' : 'pjPrintResult')}</b>${ld.prod_status ? workTag(ld.prod_status) : ''}</div>
+            ${ld.worker_name ? `<div class="muted small">${t('workDoneBy')}: ${esc(ld.worker_name)}</div>` : ''}
+            ${ld.prod_results.length ? designFilesHtml(ld.prod_results, designFileUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
+          </div>
+        </div>
+      </div>` : '';
+    const path = project.stage_path || STAGES;
+    const cur = path.indexOf(project.stage);
+    const designHtml = designs.length || !(ld && ld.design_status) ? `
       <div class="design-block ${project.stage === 'design' ? 'is-current' : ''} ${designs.length ? 'has-design' : 'no-design'}">
         <div class="photos-head"><h3>${t('designTitle')} ${designs.length ? `<span class="tag ok">✓ ${designs.length}</span>` : `<span class="tag">${t('designMissing')}</span>`}</h3>
           ${canDesign ? `<label class="upload-btn"><input type="file" id="ds-input" accept="image/*,application/pdf,.pdf,.cdr" multiple hidden>${t('designUpload')}</label>` : ''}</div>
@@ -395,14 +429,13 @@
             ${canDesign ? `<button type="button" class="icon receipt-del" data-del-design title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
           </figure>`;
         }).join('')}</div>` : `<div class="receipt-empty">${t('designNone')}</div>`}
-      </div>`;
+      </div>` : '';
     return `<div class="card stage-card no-print ${done ? 'is-done' : ''}">
       ${done ? `<div class="stage-done"><span class="done-badge">✓ ${t('stage_done')}</span><span>${t('projectDoneAt', { d: when(project.done_at) })}</span>
           ${isAdmin() ? `<button type="button" id="pj-reopen">${t('reopenProject')}</button>` : ''}</div>` : `
-        <div class="stage-head"><h2>${t('stageTitle')}</h2><span class="muted small">${t(canProduce() ? 'stageHint' : 'stageHintView')}</span></div>
-        <div class="stage-pick" role="radiogroup" aria-label="${esc(t('stageTitle'))}">
-          ${STAGES.map((st, i) => `<button type="button" class="stage-btn ${st === project.stage ? 'on' : ''}" data-stage="${st}" role="radio" aria-checked="${st === project.stage}" ${can ? '' : 'disabled'}><span class="stage-no">${i + 1}</span><span>${t('stage_' + st)}</span></button>`).join('')}
-        </div>`}
+        <div class="stage-head"><h2>${t('stageTitle')}</h2><span class="muted small">${t('stageAutoHint')}</span></div>
+        <ol class="steps pj-steps">${path.map((st, i) => `<li class="${i < cur ? 'done' : i === cur ? 'on' : ''}">${t('stage_' + st)}</li>`).join('')}</ol>`}
+      ${prodHtml}
       ${designHtml}
       <div class="result-block">
         <div class="photos-head"><h3>${t('resultTitle')}</h3>${can ? `<label class="upload-btn"><input type="file" id="rs-input" accept="image/*" multiple hidden>${t('resultUpload')}</label>` : ''}</div>
@@ -420,10 +453,6 @@
   }
   function bindStageCard(main, project) {
     const id = project.id;
-    main.querySelectorAll('.stage-btn').forEach((b) => b.addEventListener('click', async () => {
-      if (b.classList.contains('on')) return;
-      try { await api('PUT', `/api/projects/${id}/stage`, { stage: b.dataset.stage }); toast(t('stageSaved', { s: t('stage_' + b.dataset.stage) })); route(); } catch (err) { fail(err); }
-    }));
     main.querySelector('#rs-input')?.addEventListener('change', async (e) => {
       const files = [...e.target.files];
       const st = main.querySelector('#rs-status');
@@ -982,7 +1011,6 @@
             <div><label for="a-name">${t('materialName')}</label><input id="a-name" name="name" placeholder="${esc(t('materialNamePh'))}"></div>
             <div><label for="a-unit">${t('unit')}</label>${unitSelect('id="a-unit" name="unit"', 'шт')}</div>
             <div><label for="a-price">${t('price')}</label><input id="a-price" name="price" inputmode="decimal"></div>
-            <div><label for="a-qty">${t('colQty')}</label><input id="a-qty" name="qty" value="1" inputmode="decimal"></div>
             <button class="primary" type="submit">${t('add')}</button>
           </form>`;
         const f = area.querySelector('#manual-form');
@@ -997,14 +1025,14 @@
         <div id="pk"></div>
         <form id="pick-form" class="row pick-row" novalidate>
           <div class="pick-chosen"><span class="muted small">${t('selected')}</span><div id="chosen-name" class="muted">${t('nothingSelected')}</div></div>
-          <div class="pick-qty"><label for="a-qty">${t('colQty')}</label><input id="a-qty" name="qty" value="1" inputmode="decimal"></div>
           <button class="primary" type="submit">${t('add')}</button>
         </form>`;
-      const chosenEl = area.querySelector('#chosen-name'), qtyEl = area.querySelector('#a-qty');
+      const chosenEl = area.querySelector('#chosen-name');
       const submit = async () => {
         if (!chosen) { errEl.textContent = t('nothingSelected'); return; }
-        const payload = isBase ? { material_id: chosen.id, qty: qtyEl.value } : { price_id: chosen.id, qty: qtyEl.value };
-        if (await addItem(payload)) { qtyEl.value = '1'; picker.focus(); }
+        // Количество — 1, меняется в таблице позиций
+        const payload = isBase ? { material_id: chosen.id, qty: 1 } : { price_id: chosen.id, qty: 1 };
+        if (await addItem(payload)) picker.focus();
       };
       picker = mountPicker(area.querySelector('#pk'), {
         items: isBase ? materials : prices,
@@ -1629,7 +1657,7 @@
             <div class="of-what-pre">${esc(F.greet(o.to))} ${esc(F.lead(brand))}</div>
             <textarea id="of-what" rows="5" maxlength="2000" placeholder="${esc(t('ofWhatPh'))}">${esc(o.what)}</textarea></div></div>`)}
         ${section(t('ofSecImages'), `<div class="of-photos" id="of-slots"></div>
-          <label class="upload-btn" style="margin-top:10px"><input type="file" id="of-up" accept="image/*" multiple hidden>${t('ofUploadPhotos')}</label>`, t('ofImagesHint'))}
+          ${isAdmin() ? `<label class="upload-btn" style="margin-top:10px"><input type="file" id="of-up" accept="image/*" multiple hidden>${t('ofUploadPhotos')}</label>` : ''}`, t(isAdmin() ? 'ofImagesHint' : 'ofImagesHintSales'))}
         ${section(t('ofSecPrice'), `
           <div class="of-col-toggles"><span class="muted">${t('ofShowCols')}</span>
             ${[['showUnit', 'unit'], ['showQty', 'colQty'], ['showPrice', 'ofUnitPrice']].map(([k, label]) => `<label class="check"><input type="checkbox" data-col="${k}" ${o[k] ? 'checked' : ''}> ${t(label)}</label>`).join('')}</div>
@@ -1749,7 +1777,7 @@
         dropPhoto(o.images[i].photo_id); o.images.splice(i, 1); drawSlots(); save();
       });
       // Несколько фото сразу: размер в документе подбирается по количеству
-      area.querySelector('#of-up').addEventListener('change', async (e) => {
+      area.querySelector('#of-up')?.addEventListener('change', async (e) => {
         const files = [...e.target.files];
         e.target.value = '';
         let ok = 0;
@@ -1825,7 +1853,7 @@
   async function refreshBadge() {
     if (!state.user) return;
     const leadEl = document.getElementById('lead-badge'), projEl = document.getElementById('project-badge');
-    if (!leadEl && !projEl && !document.getElementById('done-badge')) return;
+    if (!leadEl && !projEl && !document.getElementById('done-badge') && !document.getElementById('design-badge') && !document.getElementById('print-badge') && !document.getElementById('cut-badge')) return;
     try {
       const c = await api('GET', '/api/leads/counts');
       const set = (el, n) => { if (!el) return; el.textContent = n > 99 ? '99+' : n; el.hidden = !n; };
@@ -1833,7 +1861,10 @@
       set(leadEl, leads);
       set(projEl, c.projects || 0);
       set(document.getElementById('done-badge'), c.done || 0);
-      const all = leads + (c.projects || 0) + (c.done || 0);
+      set(document.getElementById('design-badge'), c.design || 0);
+      set(document.getElementById('print-badge'), c.print || 0);
+      set(document.getElementById('cut-badge'), c.cut || 0);
+      const all = leads + (c.projects || 0) + (c.done || 0) + (c.design || 0) + (c.print || 0) + (c.cut || 0);
       const dot = document.getElementById('burger-dot');
       if (dot) dot.hidden = !all;
       document.title = (all ? `(${all}) ` : '') + 'LevelPrint CRM';
@@ -2101,6 +2132,11 @@
     else if (e.kind === 'pay_method') text = t('ev_pay_method', { m: `<b>${esc(payName(e.text))}</b>` });
     else if (e.kind === 'receipt') text = t('ev_receipt') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'receipt_del') text = t('ev_receipt_del') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
+    else if (e.kind === 'design_sent') text = t('ev_design_sent');
+    else if (e.kind === 'prod') text = t('ev_prod', { s: `<b>${t('pst_' + e.text)}</b>` });
+    else if (e.kind === 'design_meta') { const [tg, ...cm] = e.text.split('|'); text = t('ev_design_meta') + (tg ? ': <b>' + t('target_' + tg) + '</b>' : '') + (cm.join('|') ? '<div class="ev-note">' + esc(cm.join('|')) + '</div>' : ''); }
+    else if (e.kind === 'design') text = t('ev_design', { s: `<b>${t('dst_' + e.text)}</b>` });
+    else if (e.kind === 'design_kp' || e.kind === 'design_final') text = t('ev_' + e.kind) + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'won') text = t('ev_won', { n: `<b>${esc(e.text)}</b>` });
     else if (e.kind === 'lost') {
       const i = e.text.indexOf('|');
@@ -2217,7 +2253,7 @@
     // Вкладки появляются по шагам: новый заказ — только «Заказ»; «Готово» → калькуляция → КП → оплата
     const calcTab = lead.status !== 'new' || lead.items.length > 0;
     if (tab === 'calc' && !calcTab) tab = 'main';
-    const offerTab = can && (!!lead.offer_open || ['agreed', 'won'].includes(lead.status) || !!lead.offer);
+    const offerTab = can && (!!lead.offer_open || ['agreed', 'won'].includes(lead.status) || !!lead.offer_sent_at);
     if (tab === 'offer' && !offerTab) tab = 'main';
     // Оплата — отдельная вкладка заявки: открывается, когда клиент согласен
     const payTab = can && (['agreed', 'won'].includes(lead.status) || lead.receipts.length > 0);
@@ -2321,7 +2357,16 @@
           ${!can ? `<p class="muted small">${t('managerOnly')}</p>` : ''}
           <div class="form-grid">
             <div class="wide"><label for="w-details">${t('detailsAgreed')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
-            <div><label for="w-sizes">${t('sizes')}</label><input id="w-sizes" name="sizes" value="${esc(lead.sizes)}" placeholder="${esc(t('sizesPh'))}" ${dis}></div>
+            <div class="size-box"><span class="label">${t('sizes')}</span>
+              <div class="size-row">
+                <label class="size-in"><span class="muted small">${t('sizeW')}</span><input id="w-size-w" name="size_w" inputmode="decimal" value="${lead.size_w != null ? esc(String(lead.size_w).replace('.', ',')) : ''}" placeholder="2,2" ${dis}></label>
+                <span class="size-x">×</span>
+                <label class="size-in"><span class="muted small">${t('sizeH')}</span><input id="w-size-h" name="size_h" inputmode="decimal" value="${lead.size_h != null ? esc(String(lead.size_h).replace('.', ',')) : ''}" placeholder="2,8" ${dis}></label>
+                <span class="size-x">=</span>
+                <div class="size-area"><span class="muted small">${t('sizeArea')}</span><b id="w-area">—</b></div>
+              </div>
+              ${lead.sizes && lead.size_w == null ? `<div class="muted small">${t('sizesOld', { s: esc(lead.sizes) })}</div>` : ''}
+            </div>
             <div><label for="w-days">${t('prodDays')} *</label><select id="w-days" name="prod_days" ${dis}>
               <option value="" ${lead.prod_days ? '' : 'selected'}>${t('prodDaysChoose')}</option>
               ${Array.from({ length: 30 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(lead.prod_days) === n ? 'selected' : ''}>${t('prodDaysN', { n })}</option>`).join('')}
@@ -2332,6 +2377,30 @@
                 <label class="${lead.install === 0 ? 'on' : ''}"><input type="radio" name="install" value="0" ${lead.install === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
               </div></div>
             <div class="wide install-loc" ${lead.install === 1 ? '' : 'hidden'}><label for="w-loc">${t('installLocation')} *</label><input id="w-loc" name="install_location" value="${esc(lead.install_location || '')}" placeholder="${esc(t('installLocationPh'))}" maxlength="300" ${dis}></div>
+            <div class="wide"><span class="label">${t('designNeed')}</span>
+              <div class="segment yes-no" role="radiogroup" data-yn="design_need">
+                <label class="${lead.design_need === 1 ? 'on' : ''}"><input type="radio" name="design_need" value="1" ${lead.design_need === 1 ? 'checked' : ''} ${dis}${lead.design_status ? ' disabled' : ''}> ${t('yes')}</label>
+                <label class="${lead.design_need === 0 ? 'on' : ''}"><input type="radio" name="design_need" value="0" ${lead.design_need === 0 ? 'checked' : ''} ${dis}${lead.design_status ? ' disabled' : ''}> ${t('no')}</label>
+              </div></div>
+            <div class="wide design-sample-q" ${lead.design_need == null ? 'hidden' : ''}><span class="label">${t('designSample')}</span>
+              <div class="segment yes-no" role="radiogroup" data-yn="design_sample">
+                <label class="${lead.design_sample === 1 ? 'on' : ''}"><input type="radio" name="design_sample" value="1" ${lead.design_sample === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
+                <label class="${lead.design_sample === 0 ? 'on' : ''}"><input type="radio" name="design_sample" value="0" ${lead.design_sample === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
+              </div></div>
+            <div class="wide design-samples" ${lead.design_need != null && lead.design_sample === 1 ? '' : 'hidden'}>
+              <div class="photos-head"><span class="muted small">${t('designSampleHint')}</span>${work ? `<label class="upload-btn"><input type="file" id="ds-sample" multiple hidden>${t('designSampleUpload')}</label>` : ''}</div>
+              <div class="muted small" id="ds-sample-status"></div>
+              ${designFilesHtml(lead.design_samples || [], designFileUrl, work ? 'data-del-sample' : '')}
+            </div>
+            <div class="wide design-send" ${lead.design_need === 1 ? '' : 'hidden'}>
+              ${lead.design_status ? `<div class="design-state"><span class="tag ${lead.design_status === 'done' ? 'ok' : lead.design_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('designStatusLabel')}: ${t('dst_' + lead.design_status)}</span> <span class="muted small">${t('designSent', { d: when(lead.design_sent_at) })}${lead.designer_name ? ' · ' + esc(lead.designer_name) : ''}</span></div>
+                ${lead.design_target ? `<div class="small" style="margin-top:6px">${t('designTarget')}: <b>${t('target_' + lead.design_target)}</b></div>` : ''}
+                ${lead.prod_status ? `<div class="design-state" style="margin-top:8px"><span class="tag ${lead.prod_status === 'done' ? 'ok' : lead.prod_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('target_' + lead.design_target)}: ${t('pst_' + lead.prod_status)}</span>${lead.worker_name ? ` <span class="muted small">${esc(lead.worker_name)}</span>` : ''}</div>` : ''}
+                ${(lead.prod_results || []).length ? `<div class="muted small" style="margin-top:10px">${t('resultTitle')}</div>${designFilesHtml(lead.prod_results, designFileUrl)}` : ''}
+                ${lead.design_comment ? `<div class="note"><div class="muted small">${t('designComment')}</div>${esc(lead.design_comment)}</div>` : ''}
+                ${(lead.design_kp || []).length || (lead.design_finals || []).length ? `<div class="muted small" style="margin-top:10px">${t('designFromDesigner')}</div>${designFilesHtml(lead.design_kp || [], leadPhotoUrl)}${designFilesHtml(lead.design_finals || [], designFileUrl)}` : ''}`
+                : work ? `<button type="button" class="primary" id="design-send">${t('designSend')}</button>` : ''}
+            </div>
           </div>
           ${work ? `<div class="form-actions"><button type="submit">${t('save')}</button></div>` : ''}
           <div class="error" id="work-error"></div>
@@ -2384,6 +2453,7 @@
       if (!wForm) return {};
       const d = Object.fromEntries(new FormData(wForm));
       if (!('install' in d)) d.install = null;          // «Да/Нет» ещё не выбрано
+      for (const k of ['design_need', 'design_sample']) if (!(k in d)) d[k] = null;
       if (d.install !== '1') d.install_location = '';
       return d;
     };
@@ -2413,6 +2483,48 @@
       } catch (err) { main.querySelector('#work-error').textContent = errText(err); return false; }
     };
     wForm?.addEventListener('submit', (ev) => { ev.preventDefault(); saveWork(false, true); });
+    // Площадь: ширина × высота (в метрах) — считается сразу при вводе
+    const drawArea = () => {
+      const el = wForm?.querySelector('#w-area'); if (!el) return;
+      const w = parseNum(wForm.size_w.value), h = parseNum(wForm.size_h.value);
+      el.textContent = w > 0 && h > 0 ? `${fmt(w * h)} ${t('sqm')}` : '—';
+    };
+    drawArea();
+    wForm?.querySelectorAll('#w-size-w, #w-size-h').forEach((x) => x.addEventListener('input', drawArea));
+    // Дизайн: «Да/Нет» — показать загрузку примера и кнопку «Отправить дизайнеру»
+    wForm?.addEventListener('change', (ev) => {
+      const g = ev.target.closest('[data-yn]');
+      if (!g || !['design_need', 'design_sample'].includes(g.dataset.yn)) return;
+      g.querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+      const yes = ev.target.value === '1';
+      if (g.dataset.yn === 'design_need') {
+        // Сначала «Нужна дизайнерская услуга?», после ответа — «Есть пример или готовый дизайн?»
+        wForm.querySelector('.design-send').hidden = !yes;
+        wForm.querySelector('.design-sample-q').hidden = false;
+        wForm.querySelector('.design-samples').hidden = wForm.querySelector('input[name="design_sample"]:checked')?.value !== '1';
+      } else wForm.querySelector('.design-samples').hidden = !yes;
+    });
+    wForm?.querySelector('#ds-sample')?.addEventListener('change', async (e) => {
+      const files = [...e.target.files]; e.target.value = '';
+      if (!(await saveWork(true, false))) return;
+      await uploadDesignFiles(`/api/leads/${id}/design-files`, files, wForm.querySelector('#ds-sample-status'));
+      route();
+    });
+    wForm?.addEventListener('click', async (e) => {
+      const del = e.target.closest('[data-del-sample]');
+      if (del) {
+        if (!(await confirmBox(t('confirmDeletePhoto')))) return;
+        if (!(await saveWork(true, false))) return;
+        try { await api('DELETE', `/api/design-files/${del.dataset.delSample}`); route(); } catch (err) { fail(err); }
+        return;
+      }
+      const send = e.target.closest('#design-send');
+      if (!send) return;
+      if (!(await saveWork(true, true))) return;
+      send.disabled = true;
+      try { await api('POST', `/api/leads/${id}/design-send`); toast(t('designSentOk')); route(); }
+      catch (err) { send.disabled = false; main.querySelector('#work-error').textContent = errText(err); }
+    });
     wForm?.addEventListener('change', (ev) => { ev.target.closest('.invalid, select')?.classList.remove('invalid'); if (ev.target.name === 'install') wForm.querySelector('.yes-no').classList.remove('invalid'); });
 
     main.querySelector('.lead-actions')?.addEventListener('click', async (e) => {
@@ -3264,9 +3376,355 @@
     });
   }
 
+  // ---------- Заказы на дизайн ----------
+  // Дизайнер видит только данные заказа (без клиента). Этапы: информация → дизайн для КП → финальный дизайн (CorelDRAW)
+  const DESIGN_FILTERS = ['all', 'new', 'process', 'done'];
+  const designFits = (f) => (d) => (f === 'all' ? true : f === 'new' ? d.design_status === 'new'
+    : f === 'process' ? ['kp', 'final'].includes(d.design_status) : d.design_status === 'done');
+  const designTag = (s) => `<span class="tag ${s === 'done' ? 'ok' : s === 'new' ? 'lead-new' : 'lead-in_work'}">${t('dst_' + s)}</span>`;
+  // Загрузка файлов дизайна: картинки для КП уменьшаются, остальные (CorelDRAW, PDF и т. д.) — как есть
+  async function uploadDesignFiles(url, files, st, { shrink = false } = {}) {
+    let ok = 0;
+    for (const [i, f] of files.entries()) {
+      if (st) st.textContent = t('designUploading', { i: i + 1, n: files.length });
+      try {
+        if (f.size > 50 * 1024 * 1024) throw Object.assign(new Error('design_too_large'), { code: 'design_too_large' });
+        const isCdr = /\.cdr$/i.test(f.name), isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
+        const file = shrink && !isCdr && !isPdf ? await shrinkImage(f) : f;
+        const type = isCdr ? 'application/x-coreldraw' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
+        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': type, 'X-File-Name': encodeURIComponent(f.name) }, body: file });
+        if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
+        ok++;
+      } catch (err) { toast(errText(err), true); }
+    }
+    if (st) st.textContent = '';
+    if (ok) toast(t('dzUploaded', { n: ok }));
+    return ok;
+  }
+  // Плитки файлов: картинка — превью, PDF/CDR/другие — значок с расширением; файл открывается или скачивается
+  function designFilesHtml(list, urlOf, delAttr = '') {
+    if (!list.length) return '';
+    return `<div class="receipts design-files">${list.map((f) => {
+      const isImg = /^image\/(jpeg|png|webp|gif)$/.test(f.mime), isPdf = f.mime === 'application/pdf';
+      const ext = ((f.original_name || '').match(/\.(\w{1,6})$/) || [])[1] || (isPdf ? 'pdf' : 'file');
+      const dl = !isImg && !isPdf;
+      return `<figure class="receipt" data-id="${f.id}">
+        <a href="${urlOf(f.id)}" ${dl ? `download="${esc(f.original_name || 'design.' + ext)}"` : 'target="_blank" rel="noopener"'} class="receipt-view" title="${esc(t(dl ? 'designDownload' : 'designOpen'))}">
+          ${isImg ? `<img src="${urlOf(f.id)}" alt="${esc(f.original_name || '')}" loading="lazy">` : `<span class="receipt-pdf ${/cdr/i.test(ext) ? 'cdr' : ''}">${esc(ext.toUpperCase())}${dl ? `<small>${t('designDownload')}</small>` : ''}</span>`}
+        </a>
+        <figcaption><span class="receipt-name">${esc(f.original_name || '—')}</span><span class="muted small">${when(f.created_at)}</span></figcaption>
+        ${delAttr ? `<button type="button" class="icon receipt-del" ${delAttr}="${f.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
+      </figure>`;
+    }).join('')}</div>`;
+  }
+  const designFileUrl = (id) => `/api/design-files/${Number(id)}`;
+  const leadPhotoUrl = (id) => `/api/lead-photos/${Number(id)}`;
+  const designStepTab = (d) => (d.design_status === 'kp' ? 'kp' : ['final', 'done'].includes(d.design_status) ? 'final' : 'info');
+
+  async function viewDesigns(filter = 'all') {
+    if (!DESIGN_FILTERS.includes(filter)) filter = 'all';
+    const list = await api('GET', '/api/design');
+    const main = shell('design', `
+      <div class="page-head"><div><h1>${t('designListTitle')}</h1></div></div>
+      <nav class="tabs" role="tablist">
+        ${DESIGN_FILTERS.map((f) => { const n = list.filter(designFits(f)).length; return `<a role="tab" href="#/design/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('dflt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`; }).join('')}
+      </nav>
+      <div class="card">
+        <div class="toolbar"><input id="search" type="search" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"></div>
+        ${ageLegend()}
+        <div id="list"></div>
+      </div>`);
+    const listEl = main.querySelector('#list');
+    let q = '';
+    const draw = () => {
+      let rows = list.filter(designFits(filter));
+      rows = searchList(rows, q, (d) => `${leadNo(d.id)} ${d.service} ${d.details} ${d.manager_name}`);
+      // Новые — сверху, дальше по времени поступления
+      rows = [...rows].sort((a, b) => ((b.design_status === 'new') - (a.design_status === 'new')) || String(b.design_sent_at).localeCompare(String(a.design_sent_at)));
+      listEl.innerHTML = `<div class="table-wrap"><table class="table leads-table m-cards">
+        <thead><tr><th style="width:64px">№</th><th>${t('colReceived')}</th><th>${t('service')}</th><th>${t('manager')}</th><th>${t('colStatus')}</th></tr></thead>
+        <tbody>${rows.length ? rows.map((d) => {
+          const isNew = d.design_status === 'new';
+          return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.design_sent_at }) : ''}" data-design="${d.id}" data-step="${designStepTab(d)}" ${isNew ? `data-age="${esc(d.design_sent_at)}"` : ''}>
+            <td class="m-no"><b>${leadNo(d.id)}</b></td>
+            <td class="muted small m-date">${when(d.design_sent_at)}${isNew ? `<div class="age-text">${ageText(d.design_sent_at)}</div>` : ''}</td>
+            <td class="m-title">${esc(d.service || '—')}${d.details ? `<div class="muted small clamp2">${esc(d.details)}</div>` : ''}</td>
+            <td data-label="${esc(t('manager'))}">${esc(d.manager_name || '—')}</td>
+            <td class="m-status">${designTag(d.design_status)}${d.lead_lost ? `<div class="small muted">${t('designLeadLost')}</div>` : ''}</td>
+          </tr>`;
+        }).join('') : `<tr><td colspan="5" class="empty">${list.length ? t('noResults') : t('noDesigns')}</td></tr>`}</tbody>
+      </table></div>`;
+    };
+    draw();
+    main.querySelector('#search').addEventListener('input', (e) => { q = e.target.value; draw(); });
+    listEl.addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-design]');
+      if (tr) location.hash = `#/design-order/${tr.dataset.design}/${tr.dataset.step}`;
+    });
+  }
+
+  async function viewDesignOrder(id, tab) {
+    const d = await api('GET', `/api/design/${id}`);
+    const st = d.design_status;
+    const kpOpen = st !== 'new', finalOpen = st === 'final' || st === 'done';
+    if (!tab || (tab === 'kp' && !kpOpen) || (tab === 'final' && !finalOpen) || !['info', 'kp', 'final'].includes(tab)) tab = designStepTab(d);
+    const canKp = st === 'kp' || st === 'final', canFinal = st === 'final';
+    const stepIdx = { new: 0, kp: 1, final: 2, done: 3 }[st];
+    // Кнопка внизу этапа: «Готов дизайн к КП» → «Готов финальный дизайн» → «Дизайн готов»
+    const next = tab === 'info' && st === 'new' ? ['kp', 'designNextKp']
+      : tab === 'kp' && st === 'kp' ? ['final', 'designNextFinal']
+        : tab === 'final' && st === 'final' ? ['done', 'designSendTo_' + (d.design_target || 'none')] : null;
+    const nextHtml = next ? `<div class="card step-next">
+        <div class="muted small" id="step-hint">${t(next[1] + 'Hint')}</div>
+        <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}">${next[0] === 'done' ? '➜ ' : '✓ ' + t('stepDone')}<span id="step-label">${next[0] === 'done' ? '' : '→ '}${t(next[1])}</span></button>
+      </div>` : '';
+    const info = `
+      <div class="card">
+        <h2>${t('designInfoTitle')}</h2>
+        <dl class="kv">
+          <dt>${t('service')}</dt><dd><b>${esc(d.service || '—')}</b></dd>
+          <dt>${t('detailsAgreed')}</dt><dd class="pre">${esc(d.details || '—')}</dd>
+          <dt>${t('sizes')}</dt><dd>${esc(d.sizes || '—')}</dd>
+          <dt>${t('prodDays')}</dt><dd>${d.prod_days ? t('prodDaysN', { n: d.prod_days }) : '—'}</dd>
+          <dt>${t('installNeeded')}</dt><dd>${d.install === 1 ? t('yes') : d.install === 0 ? t('no') : '—'}</dd>
+          <dt>${t('manager')}</dt><dd>${esc(d.manager_name || '—')}</dd>
+          ${d.designer_name ? `<dt>${t('designer')}</dt><dd>${esc(d.designer_name)}</dd>` : ''}
+        </dl>
+      </div>
+      <div class="card">
+        <h2>${t('designSampleTitle')}</h2>
+        ${d.design_samples.length ? designFilesHtml(d.design_samples, designFileUrl) : `<div class="receipt-empty">${t('designNoSample')}</div>`}
+      </div>`;
+    const kp = `
+      <div class="card">
+        <div class="photos-head"><h2>${t('designKpTitle')}</h2>
+          ${canKp ? `<label class="upload-btn"><input type="file" id="kp-input" accept="image/jpeg,image/png,image/webp" multiple hidden>${t('designKpUpload')}</label>` : ''}</div>
+        <p class="muted small">${t('designKpHint')}</p>
+        <div class="muted small" id="kp-status"></div>
+        ${d.design_kp.length ? designFilesHtml(d.design_kp, leadPhotoUrl, canKp ? 'data-del-kp' : '') : `<div class="receipt-empty">${t('designKpNone')}</div>`}
+      </div>`;
+    const fin = `
+      ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_target ? 'designSentTo_' + d.design_target : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span> <button type="button" data-stage="final">${t('designReopen')}</button></div>` : ''}
+      <div class="card">
+        <div class="photos-head"><h2>${t('designFinalTitle')}</h2>
+          ${canFinal ? `<label class="upload-btn"><input type="file" id="fin-input" accept=".cdr,application/pdf,image/*" multiple hidden>${t('designFinalUpload')}</label>` : ''}</div>
+        <div class="design-target">
+          <span class="label">${t('designTarget')} *</span>
+          <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('designTarget'))}">
+            ${['printer', 'cutter'].map((x) => `<label class="${d.design_target === x ? 'on' : ''}"><input type="radio" name="d-target" value="${x}" ${d.design_target === x ? 'checked' : ''} ${canFinal ? '' : 'disabled'}> ${t('target_' + x)}</label>`).join('')}
+          </div>
+        </div>
+        <p class="muted small">${t('designFinalHint')}</p>
+        <div class="muted small" id="fin-status"></div>
+        ${d.design_finals.length ? designFilesHtml(d.design_finals, designFileUrl, canFinal ? 'data-del-final' : '') : `<div class="receipt-empty">${t('designFinalNone')}</div>`}
+        ${d.design_finals.length || d.design_comment ? `<div class="design-comment">
+          <label for="d-comment">${t('designComment')}</label>
+          <textarea id="d-comment" rows="3" maxlength="3000" placeholder="${esc(t('designCommentPh'))}" ${canFinal ? '' : 'disabled'}>${esc(d.design_comment || '')}</textarea>
+          ${canFinal ? `<div class="form-actions"><button type="button" id="d-comment-save">${t('save')}</button></div>` : ''}
+        </div>` : ''}
+        ${st === 'final' ? `<div class="form-actions"><button type="button" class="btn-link" data-stage="kp">${t('designBackKp')}</button></div>` : ''}
+      </div>`;
+    const tabs = [['info', true], ['kp', kpOpen], ['final', finalOpen]];
+    const main = shell('design', `
+      ${backButton('#/design')}
+      <div class="page-head"><div>
+        <div class="muted"><a href="#/design">${t('navDesign')}</a> · ${when(d.design_sent_at)}</div>
+        <h1>${t('designOrderNo', { n: leadNo(d.id) })} ${designTag(st)}</h1>
+      </div></div>
+      <ol class="steps">${['dtab_info', 'dtab_kp', 'dtab_final'].map((k, i) => `<li class="${i < stepIdx ? 'done' : i === stepIdx ? 'on' : ''}">${t(k)}</li>`).join('')}</ol>
+      ${d.lead_lost ? `<div class="card banner banner-lost"><b>${t('designLeadLost')}</b></div>` : ''}
+      <nav class="tabs tabs-big" role="tablist">
+        ${tabs.filter(([, on]) => on).map(([k]) => `<a role="tab" href="#/design-order/${d.id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${t('dtab_' + k)}${k === 'kp' && d.design_kp.length ? ` <span class="count">${d.design_kp.length}</span>` : ''}${k === 'final' && d.design_finals.length ? ` <span class="count">${d.design_finals.length}</span>` : ''}</a>`).join('')}
+      </nav>
+      ${tab === 'info' ? info : tab === 'kp' ? kp : fin}
+      ${nextHtml}`);
+    const reload = (to) => { const h = `#/design-order/${d.id}/${to || tab}`; if (location.hash === h) route(); else location.hash = h; };
+    main.addEventListener('click', async (e) => {
+      const sb = e.target.closest('[data-stage]');
+      if (sb) {
+        sb.disabled = true;
+        try {
+          const cm = main.querySelector('#d-comment');
+          if (cm && !cm.disabled && cm.value.trim() !== (d.design_comment || '')) await api('PUT', `/api/design/${d.id}/meta`, { comment: cm.value });
+          await api('POST', `/api/design/${d.id}/stage`, { stage: sb.dataset.stage });
+          refreshBadge();
+          reload(sb.dataset.stage === 'done' ? 'final' : sb.dataset.stage);
+        } catch (err) { sb.disabled = false; fail(err); }
+        return;
+      }
+      const dk = e.target.closest('[data-del-kp]'), df = e.target.closest('[data-del-final]');
+      if (dk || df) {
+        if (!(await confirmBox(t('confirmDeletePhoto')))) return;
+        try { await api('DELETE', dk ? `/api/design/kp/${dk.dataset.delKp}` : `/api/design-files/${df.dataset.delFinal}`); route(); } catch (err) { fail(err); }
+      }
+    });
+    main.querySelectorAll('input[name="d-target"]').forEach((r) => r.addEventListener('change', async () => {
+      r.closest('.segment').querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+      try { await api('PUT', `/api/design/${d.id}/meta`, { target: r.value }); d.design_target = r.value; toast(t('saved'));
+        const lb = main.querySelector('#step-label'), hn = main.querySelector('#step-hint');
+        if (lb) lb.textContent = t('designSendTo_' + r.value);
+        if (hn) hn.textContent = t('designSendTo_' + r.value + 'Hint'); } catch (err) { fail(err); }
+    }));
+    main.querySelector('#d-comment-save')?.addEventListener('click', async () => {
+      const v = main.querySelector('#d-comment').value;
+      try { await api('PUT', `/api/design/${d.id}/meta`, { comment: v }); d.design_comment = v.trim(); toast(t('saved')); } catch (err) { fail(err); }
+    });
+    main.querySelector('#kp-input')?.addEventListener('change', async (e) => {
+      const files = [...e.target.files]; e.target.value = '';
+      await uploadDesignFiles(`/api/design/${d.id}/kp`, files, main.querySelector('#kp-status'), { shrink: true });
+      route();
+    });
+    main.querySelector('#fin-input')?.addEventListener('change', async (e) => {
+      const files = [...e.target.files]; e.target.value = '';
+      await uploadDesignFiles(`/api/design/${d.id}/final`, files, main.querySelector('#fin-status'));
+      route();
+    });
+  }
+
+  // ---------- Заказы на печать и заказы на резку (отдельные разделы) ----------
+  // print — печатник (design_target = printer), cut — фрезеровщик/лазерщик (cutter). Видят только данные заказа и файлы дизайнера.
+  // Этапы: 1) информация о заказе → 2) скачать файл → 3) загрузить готовый результат и нажать «Готово»
+  const WORK_FILTERS = ['all', 'new', 'process', 'done'];
+  const WORK_KIND = { print: 'printer', cut: 'cutter' };
+  const workFits = (f) => (d) => (f === 'all' ? true : f === 'new' ? d.prod_status === 'new'
+    : f === 'process' ? ['work', 'result'].includes(d.prod_status) : d.prod_status === 'done');
+  const workTag = (s) => `<span class="tag ${s === 'done' ? 'ok' : s === 'new' ? 'lead-new' : 'lead-in_work'}">${t('pst_' + s)}</span>`;
+  const workTitle = (sec) => t(sec === 'cut' ? 'navWork_cutter' : 'navWork_printer');
+  const workStepTab = (d) => (d.prod_status === 'work' ? 'file' : ['result', 'done'].includes(d.prod_status) ? 'result' : 'info');
+
+  async function viewWorks(sec, filter = 'all') {
+    if (!WORK_FILTERS.includes(filter)) filter = 'all';
+    const list = await api('GET', `/api/work?kind=${WORK_KIND[sec]}`);
+    const main = shell(sec, `
+      <div class="page-head"><div><h1>${workTitle(sec)}</h1></div></div>
+      <nav class="tabs" role="tablist">
+        ${WORK_FILTERS.map((f) => { const n = list.filter(workFits(f)).length; return `<a role="tab" href="#/${sec}/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('dflt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`; }).join('')}
+      </nav>
+      <div class="card">
+        <div class="toolbar"><input id="search" type="search" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"></div>
+        ${ageLegend()}
+        <div id="list"></div>
+      </div>`);
+    const listEl = main.querySelector('#list');
+    let q = '';
+    const draw = () => {
+      let rows = list.filter(workFits(filter));
+      rows = searchList(rows, q, (d) => `${leadNo(d.id)} ${d.service} ${d.details} ${d.manager_name}`);
+      rows = [...rows].sort((a, b) => ((b.prod_status === 'new') - (a.prod_status === 'new')) || String(b.prod_sent_at).localeCompare(String(a.prod_sent_at)));
+      listEl.innerHTML = `<div class="table-wrap"><table class="table leads-table m-cards">
+        <thead><tr><th style="width:64px">№</th><th>${t('colReceived')}</th><th>${t('service')}</th><th>${t('prodDays')}</th><th>${t('colStatus')}</th></tr></thead>
+        <tbody>${rows.length ? rows.map((d) => {
+          const isNew = d.prod_status === 'new';
+          return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.prod_sent_at }) : ''}" data-work="${d.id}" data-step="${workStepTab(d)}" ${isNew ? `data-age="${esc(d.prod_sent_at)}"` : ''}>
+            <td class="m-no"><b>${leadNo(d.id)}</b></td>
+            <td class="muted small m-date">${when(d.prod_sent_at)}${isNew ? `<div class="age-text">${ageText(d.prod_sent_at)}</div>` : ''}</td>
+            <td class="m-title">${esc(d.service || '—')}${d.sizes ? `<div class="muted small">${esc(d.sizes)}</div>` : ''}</td>
+            <td data-label="${esc(t('prodDays'))}">${d.prod_days ? t('prodDaysN', { n: d.prod_days }) : '—'}</td>
+            <td class="m-status">${workTag(d.prod_status)}${d.lead_lost ? `<div class="small muted">${t('designLeadLost')}</div>` : ''}</td>
+          </tr>`;
+        }).join('') : `<tr><td colspan="5" class="empty">${list.length ? t('noResults') : t('noWorks')}</td></tr>`}</tbody>
+      </table></div>`;
+    };
+    draw();
+    main.querySelector('#search').addEventListener('input', (e) => { q = e.target.value; draw(); });
+    listEl.addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-work]');
+      if (tr) location.hash = `#/${sec}-order/${tr.dataset.work}/${tr.dataset.step}`;
+    });
+  }
+
+  async function viewWorkOrder(sec, id, tab) {
+    const d = await api('GET', `/api/work/${id}`);
+    // Заказ на резку не открывается в разделе печати и наоборот
+    if (d.design_target !== WORK_KIND[sec]) { location.hash = `#/${d.design_target === 'cutter' ? 'cut' : 'print'}-order/${d.id}`; return; }
+    const st = d.prod_status;
+    const fileOpen = st !== 'new', resultOpen = st === 'result' || st === 'done';
+    if (!['info', 'file', 'result'].includes(tab) || (tab === 'file' && !fileOpen) || (tab === 'result' && !resultOpen)) tab = workStepTab(d);
+    const canResult = st === 'result';
+    const stepIdx = { new: 0, work: 1, result: 2, done: 3 }[st];
+    // Кнопка внизу: «Готово → Скачать файл» → «Готово → Загрузить результат» → «Готово»
+    const next = tab === 'info' && st === 'new' ? ['work', 'workNextFile']
+      : tab === 'file' && st === 'work' ? ['result', 'workNextResult']
+        : tab === 'result' && st === 'result' ? ['done', 'workNextDone'] : null;
+    const nextHtml = next ? `<div class="card step-next">
+        <div class="muted small">${t(next[1] + 'Hint')}</div>
+        <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}">✓ ${t('stepDone')}${next[0] === 'done' ? '' : `<span>→ ${t(next[1])}</span>`}</button>
+      </div>` : '';
+    const info = `
+      <div class="card">
+        <h2>${t('designInfoTitle')}</h2>
+        <dl class="kv">
+          <dt>${t('service')}</dt><dd><b>${esc(d.service || '—')}</b></dd>
+          <dt>${t('detailsAgreed')}</dt><dd class="pre">${esc(d.details || '—')}</dd>
+          <dt>${t('sizes')}</dt><dd>${esc(d.sizes || '—')}</dd>
+          <dt>${t('prodDays')}</dt><dd>${d.prod_days ? t('prodDaysN', { n: d.prod_days }) : '—'}</dd>
+          <dt>${t('installNeeded')}</dt><dd>${d.install === 1 ? t('yes') : d.install === 0 ? t('no') : '—'}</dd>
+          <dt>${t('manager')}</dt><dd>${esc(d.manager_name || '—')}</dd>
+          ${d.designer_name ? `<dt>${t('designer')}</dt><dd>${esc(d.designer_name)}</dd>` : ''}
+          ${d.worker_name ? `<dt>${t('workDoneBy')}</dt><dd>${esc(d.worker_name)}</dd>` : ''}
+        </dl>
+        ${d.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFrom')}</div>${esc(d.design_comment)}</div>` : ''}
+      </div>`;
+    const file = `
+      <div class="card">
+        <h2>${t('workFiles')}</h2>
+        <p class="muted small">${t('workFilesHint')}</p>
+        ${d.design_finals.length ? designFilesHtml(d.design_finals, designFileUrl) : `<div class="receipt-empty">${t('designFinalNone')}</div>`}
+        ${d.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFrom')}</div>${esc(d.design_comment)}</div>` : ''}
+      </div>`;
+    const result = `
+      ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t('workDoneBanner')}</b> <span class="muted small">${when(d.prod_done_at)}</span> <button type="button" data-stage="result">${t('workReopen')}</button></div>` : ''}
+      <div class="card">
+        <div class="photos-head"><h2>${t('resultTitle')}</h2>
+          ${canResult ? `<label class="upload-btn"><input type="file" id="res-input" accept="image/*" multiple hidden>${t('resultUpload')}</label>` : ''}</div>
+        <p class="muted small">${t('workResultHint')}</p>
+        <div class="muted small" id="res-status"></div>
+        ${d.prod_results.length ? designFilesHtml(d.prod_results, designFileUrl, canResult ? 'data-del-result' : '') : `<div class="receipt-empty">${t('resultNone')}</div>`}
+        ${st === 'result' ? `<div class="form-actions"><button type="button" class="btn-link" data-stage="work">${t('workBack')}</button></div>` : ''}
+      </div>`;
+    const tabs = [['info', true], ['file', fileOpen], ['result', resultOpen]];
+    const main = shell(sec, `
+      ${backButton('#/' + sec)}
+      <div class="page-head"><div>
+        <div class="muted"><a href="#/${sec}">${workTitle(sec)}</a> · ${when(d.prod_sent_at)}</div>
+        <h1>${t('workOrderNo', { n: leadNo(d.id) })} ${workTag(st)}</h1>
+      </div></div>
+      <ol class="steps">${['wtab_info', 'wtab_file', 'wtab_result'].map((k, i) => `<li class="${i < stepIdx ? 'done' : i === stepIdx ? 'on' : ''}">${t(k)}</li>`).join('')}</ol>
+      ${d.lead_lost ? `<div class="card banner banner-lost"><b>${t('designLeadLost')}</b></div>` : ''}
+      <nav class="tabs tabs-big" role="tablist">
+        ${tabs.filter(([, on]) => on).map(([k]) => `<a role="tab" href="#/${sec}-order/${d.id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${t('wtab_' + k)}${k === 'file' && d.design_finals.length ? ` <span class="count">${d.design_finals.length}</span>` : ''}${k === 'result' && d.prod_results.length ? ` <span class="count">${d.prod_results.length}</span>` : ''}</a>`).join('')}
+      </nav>
+      ${tab === 'info' ? info : tab === 'file' ? file : result}
+      ${nextHtml}`);
+    const reload = (to) => { const h = `#/${sec}-order/${d.id}/${to || tab}`; if (location.hash === h) route(); else location.hash = h; };
+    main.addEventListener('click', async (e) => {
+      const sb = e.target.closest('[data-stage]');
+      if (sb) {
+        sb.disabled = true;
+        try {
+          await api('POST', `/api/work/${d.id}/stage`, { stage: sb.dataset.stage });
+          refreshBadge();
+          if (sb.dataset.stage === 'done') toast(t('workDoneBanner'));
+          reload({ work: 'file', result: 'result', done: 'result' }[sb.dataset.stage]);
+        } catch (err) { sb.disabled = false; fail(err); }
+        return;
+      }
+      const dr = e.target.closest('[data-del-result]');
+      if (dr) {
+        if (!(await confirmBox(t('confirmDeletePhoto')))) return;
+        try { await api('DELETE', `/api/design-files/${dr.dataset.delResult}`); route(); } catch (err) { fail(err); }
+      }
+    });
+    main.querySelector('#res-input')?.addEventListener('change', async (e) => {
+      const files = [...e.target.files]; e.target.value = '';
+      await uploadDesignFiles(`/api/work/${d.id}/result`, files, main.querySelector('#res-status'), { shrink: true });
+      route();
+    });
+  }
+
   // ---------- Маршрутизация ----------
   // Какой раздел нужен для страницы
-  const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
+  const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^design(-order)?(\/|$)/.test(h) ? 'design' : /^print(-order)?(\/|$)/.test(h) ? 'print' : /^cut(-order)?(\/|$)/.test(h) ? 'cut' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
     : h === 'callcenter' ? 'callcenter' : h === 'clients' ? 'clients' : /^template(\/\d+)?$/.test(h) ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
@@ -3282,7 +3740,13 @@
     const pm = h.match(/^project\/(\d+)(?:\/(\w+))?$/);
     try {
       const lm = h.match(/^lead\/(\d+)(?:\/(\w+))?$/), ls = h.match(/^leads(?:\/(\w+))?$/);
-      if (pm) await viewProject(Number(pm[1]), pm[2]);
+      const dm = h.match(/^design-order\/(\d+)(?:\/(\w+))?$/), dl = h.match(/^design(?:\/(\w+))?$/);
+      const wm = h.match(/^(print|cut)-order\/(\d+)(?:\/(\w+))?$/), wl = h.match(/^(print|cut)(?:\/(\w+))?$/);
+      if (wm) await viewWorkOrder(wm[1], Number(wm[2]), wm[3]);
+      else if (wl) { await viewWorks(wl[1], wl[2]); markSeen(wl[1]); }
+      else if (dm) await viewDesignOrder(Number(dm[1]), dm[2]);
+      else if (dl) { await viewDesigns(dl[1]); markSeen('design'); }
+      else if (pm) await viewProject(Number(pm[1]), pm[2]);
       else if (lm) await viewLead(Number(lm[1]), lm[2]);
       else if (ls) { await viewLeads(ls[1]); if (canProcessLeads()) markSeen('leads'); }
       else if (h === 'callcenter') await viewCallCenter();

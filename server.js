@@ -222,6 +222,39 @@ if (!hasColumn('leads', 'offer_open')) {
   db.exec('ALTER TABLE leads ADD COLUMN offer_open INTEGER NOT NULL DEFAULT 0');
   db.exec("UPDATE leads SET offer_open = 1 WHERE COALESCE(offer, '') <> '' OR COALESCE(offer_sent_at, '') <> '' OR status IN ('agreed', 'won')");
 }
+// Дизайн: нужна ли услуга дизайнера (1/0/NULL), есть ли пример или готовый дизайн (1/0/NULL),
+// этап у дизайнера: '' — не отправлен, new — новый, kp — дизайн для КП, final — финальный дизайн, done — готов
+for (const [col, def] of [['design_need', 'INTEGER'], ['design_sample', 'INTEGER'], ['design_status', "TEXT NOT NULL DEFAULT ''"],
+  ['design_sent_at', "TEXT NOT NULL DEFAULT ''"], ['design_done_at', "TEXT NOT NULL DEFAULT ''"], ['designer_id', 'INTEGER']]) {
+  if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
+}
+if (!hasColumn('lead_photos', 'purpose')) db.exec("ALTER TABLE lead_photos ADD COLUMN purpose TEXT NOT NULL DEFAULT 'offer'");
+// Файлы дизайна заказа: sample — пример / готовый дизайн от менеджера, final — финальный дизайн (CorelDRAW) от дизайнера
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lead_design_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL DEFAULT 'sample',
+    file TEXT NOT NULL,
+    mime TEXT NOT NULL,
+    original_name TEXT NOT NULL DEFAULT '',
+    uploaded_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+`);
+// Размеры заказа: ширина и высота в метрах (площадь считается сама); кому отправить финальный дизайн и комментарий дизайнера
+for (const [col, def] of [['size_w', 'REAL'], ['size_h', 'REAL'], ['design_target', "TEXT NOT NULL DEFAULT ''"], ['design_comment', "TEXT NOT NULL DEFAULT ''"]]) {
+  if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
+}
+// Готовый дизайн без услуги дизайнера: копия картинки в изображениях КП (lead_photos)
+if (!hasColumn('lead_design_files', 'kp_photo_id')) db.exec('ALTER TABLE lead_design_files ADD COLUMN kp_photo_id INTEGER');
+// Производство (печатник / фрезеровщик-лазерщик): '' — ещё не передан, new — новый, work — в работе, result — загрузка результата, done — завершён
+for (const [col, def] of [['prod_status', "TEXT NOT NULL DEFAULT ''"], ['prod_sent_at', "TEXT NOT NULL DEFAULT ''"], ['prod_done_at', "TEXT NOT NULL DEFAULT ''"], ['prod_user_id', 'INTEGER']]) {
+  if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
+}
+if (!hasColumn('users', 'seen_cut_id')) db.exec('ALTER TABLE users ADD COLUMN seen_cut_id INTEGER NOT NULL DEFAULT 0');
+if (!hasColumn('users', 'seen_work_id')) db.exec('ALTER TABLE users ADD COLUMN seen_work_id INTEGER NOT NULL DEFAULT 0');
+if (!hasColumn('users', 'seen_design_id')) db.exec('ALTER TABLE users ADD COLUMN seen_design_id INTEGER NOT NULL DEFAULT 0');
 if (!hasColumn('leads', 'client_type')) db.exec("ALTER TABLE leads ADD COLUMN client_type TEXT NOT NULL DEFAULT ''");
 if (!hasColumn('leads', 'margin')) db.exec('ALTER TABLE leads ADD COLUMN margin REAL');
 if (!hasColumn('leads', 'vat_on')) db.exec('ALTER TABLE leads ADD COLUMN vat_on INTEGER NOT NULL DEFAULT 1');
@@ -257,7 +290,22 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS project_events_project ON project_events(project_id);
 `);
-const STAGES = ['accepted', 'design', 'print', 'assembly', 'install'];
+// Этап проекта считается сам по заказу: дизайн → печать / резка → оплата → монтаж («Готово» — только кнопкой)
+function projectStageInfo(pr) {
+  const l = pr.lead_id ? db.prepare('SELECT design_status, design_target, prod_status FROM leads WHERE id = ?').get(pr.lead_id) : null;
+  const prodKind = l && l.design_target === 'cutter' ? 'cut' : 'print';
+  const path = [];
+  if (l && l.design_status) path.push('design');
+  if (l && (l.prod_status || (l.design_status && l.design_target))) path.push(prodKind);
+  if (pr.lead_id) path.push('payment');
+  path.push('install');
+  let stage = 'install';
+  if (pr.stage === 'done') stage = 'done';
+  else if (l && ['new', 'kp', 'final'].includes(l.design_status)) stage = 'design';
+  else if (l && ['new', 'work', 'result'].includes(l.prod_status)) stage = prodKind;
+  else if (pr.lead_id && !paidInFull(pr.lead_id)) stage = 'payment';
+  return { stage, path };
+}
 const projectEvent = (projectId, userId, kind, text = '') =>
   db.prepare('INSERT INTO project_events (project_id, user_id, kind, text) VALUES (?, ?, ?, ?)').run(projectId, userId, kind, String(text).slice(0, 500));
 
@@ -285,7 +333,7 @@ if (!hasColumn('users', 'seen_done_at')) {
 if (!hasColumn('users', 'avatar')) db.exec("ALTER TABLE users ADD COLUMN avatar TEXT NOT NULL DEFAULT ''");
 const fullName = (first, last) => [first, last].filter(Boolean).join(' ');
 
-const POSITIONS = ['director', 'cfo', 'administrator', 'supply', 'printer', 'sales', 'callcenter', 'worker'];
+const POSITIONS = ['director', 'cfo', 'administrator', 'supply', 'printer', 'sales', 'callcenter', 'designer', 'cutter', 'worker'];
 const positionOf = (v, fallback = 'worker') => (POSITIONS.includes(v) ? v : fallback);
 
 // ---------- Пароли и сессии ----------
@@ -388,17 +436,27 @@ const SECTIONS = {
   sales: ['leads', 'template'],
   callcenter: ['callcenter', 'leads'],
   supply: ['materials', 'pricelist'],
-  printer: ['materials', 'pricelist'],
+  // Печатник и фрезеровщик/лазерщик — только свои заказы на производство (без данных клиента)
+  printer: ['print'],
+  cutter: ['cut'],
   worker: ['materials', 'pricelist'],
+  // Дизайнер видит только заказы на дизайн (без данных клиента)
+  designer: ['design'],
 };
 // calc — отдельный калькулятор для быстрого расчёта (только интерфейс, данные хранятся в браузере сотрудника)
-const ALL_SECTIONS = ['callcenter', 'leads', 'projects', 'template', 'calc', 'clients', 'materials', 'pricelist', 'admin'];
+const ALL_SECTIONS = ['callcenter', 'leads', 'design', 'print', 'cut', 'projects', 'template', 'calc', 'clients', 'materials', 'pricelist', 'admin'];
 const isFull = (u) => FULL_POSITIONS.includes(u.position);
 const sectionsOf = (u) => (isFull(u) ? ALL_SECTIONS : SECTIONS[u.position] || []);
 const canSection = (u, sec) => sectionsOf(u).includes(sec);
 function requireSection(req, sec) {
   const u = requireUser(req);
   if (!canSection(u, sec)) throw new HttpError(403, 'forbidden');
+  return u;
+}
+// Материалы и прайс-лист (для калькуляции): дизайнер и производство их не видят
+function requireCatalog(req) {
+  const u = requireUser(req);
+  if (!['materials', 'pricelist', 'leads', 'projects', 'calc'].some((sec) => canSection(u, sec))) throw new HttpError(403, 'forbidden');
   return u;
 }
 function requireAdmin(req) {
@@ -532,7 +590,7 @@ function materialFrom(b) {
   return { name, kind: KINDS.includes(b.kind) ? b.kind : 'material', unit: str(b.unit, 20) || 'шт', price: num(b.price), category: str(b.category, 80) };
 }
 route('GET', '/api/materials', (req) => {
-  requireUser(req);
+  requireCatalog(req);
   return db.prepare('SELECT * FROM materials ORDER BY category COLLATE NOCASE, name COLLATE NOCASE').all();
 });
 route('POST', '/api/materials', async (req) => {
@@ -559,12 +617,12 @@ route('GET', '/api/projects', (req) => {
   requireSection(req, 'projects');
   const settings = getSettings();
   const rows = db.prepare(`
-    SELECT p.id, p.number, p.name, p.client_name, p.stage, p.done_at, u.name AS author,
+    SELECT p.id, p.number, p.name, p.client_name, p.stage, p.done_at, p.lead_id, u.name AS author,
       (SELECT COUNT(*) FROM project_items i WHERE i.project_id = p.id) AS items,
       (SELECT ph.id FROM project_photos ph WHERE ph.project_id = p.id AND ph.purpose = 'result' ORDER BY ph.id LIMIT 1) AS cover
     FROM projects p LEFT JOIN users u ON u.id = p.created_by
     ORDER BY p.id DESC`).all();
-  return rows.map((r) => ({ ...r, total: projectTotals(r.id, settings).total }));
+  return rows.map((r) => ({ ...r, stage: projectStageInfo(r).stage, total: projectTotals(r.id, settings).total }));
 });
 // Проект создаётся только из одобренной заявки (статус «Ждёт оплаты»): POST /api/leads/:id/convert
 route('POST', '/api/projects', () => { throw new HttpError(403, 'project_from_lead_only'); });
@@ -584,6 +642,16 @@ route('GET', '/api/projects/:id', (req, p) => {
   project.paid_full = project.lead_id ? paidInFull(project.lead_id) : true;
   if (project.margin == null) project.margin = getSettings().margin;
   project.total = projectTotals(project.id).total;
+  const si = projectStageInfo(project);
+  project.stage = si.stage;
+  project.stage_path = si.path;
+  // Дизайн и производство из заказа: дизайн для КП, готовый дизайн, готовая печать / резка
+  if (project.lead_id) {
+    const l = db.prepare(`SELECT l.design_status, l.design_target, l.prod_status, l.design_comment, l.design_done_at, l.prod_done_at,
+      d.name AS designer_name, w.name AS worker_name FROM leads l LEFT JOIN users d ON d.id = l.designer_id
+      LEFT JOIN users w ON w.id = l.prod_user_id WHERE l.id = ?`).get(project.lead_id);
+    if (l) project.lead_design = { ...l, ...designFilesOf(project.lead_id) };
+  }
   return project;
 });
 route('PUT', '/api/projects/:id', async (req, p) => {
@@ -612,7 +680,7 @@ route('PUT', '/api/projects/:id', async (req, p) => {
 });
 // ---------- Этапы работы ----------
 // Этап, дизайн и фото результата меняют руководство, менеджер по продажам и производство
-const canProduce = (u) => isFull(u) || ['sales', 'supply', 'printer', 'worker'].includes(u.position);
+const canProduce = (u) => isFull(u) || ['sales', 'supply', 'worker'].includes(u.position);
 function productionProject(req, id) {
   const u = requireSection(req, 'projects');
   if (!canProduce(u)) throw new HttpError(403, 'forbidden');
@@ -620,16 +688,10 @@ function productionProject(req, id) {
   if (!pr) throw new HttpError(404, 'not_found');
   return { u, pr };
 }
-route('PUT', '/api/projects/:id/stage', async (req, p) => {
-  const { u, pr } = productionProject(req, p.id);
-  const b = await readBody(req);
-  if (!STAGES.includes(b.stage)) throw new HttpError(400, 'bad_stage');
-  if (pr.stage === 'done') throw new HttpError(409, 'project_done');
-  if (pr.stage !== b.stage) {
-    db.prepare('UPDATE projects SET stage = ? WHERE id = ?').run(b.stage, p.id);
-    projectEvent(p.id, u.id, 'stage', b.stage);
-  }
-  return { ok: true };
+route('PUT', '/api/projects/:id/stage', (req, p) => {
+  productionProject(req, p.id);
+  // Этап считается сам (projectStageInfo) — вручную не меняется
+  throw new HttpError(409, 'stage_auto');
 });
 // Завершить можно только с фото готового результата
 route('POST', '/api/projects/:id/complete', (req, p) => {
@@ -883,7 +945,7 @@ route('GET', '/api/leads', (req) => {
 // Открыл раздел — значок гаснет (POST /api/seen); пришло новое — загорается снова.
 route('GET', '/api/leads/counts', (req) => {
   const u = requireUser(req);
-  const seen = db.prepare('SELECT seen_lead_id, seen_project_id, seen_done_at FROM users WHERE id = ?').get(u.id);
+  const seen = db.prepare('SELECT seen_lead_id, seen_project_id, seen_done_at, seen_design_id, seen_work_id, seen_cut_id FROM users WHERE id = ?').get(u.id);
   // Заявки: руководству — все новые, менеджеру — переданные ему или ещё не назначенные
   const n = !canProcessLeads(u) ? 0 : isFull(u)
     ? db.prepare('SELECT COUNT(*) AS c FROM leads WHERE id > ?').get(seen.seen_lead_id).c
@@ -891,7 +953,11 @@ route('GET', '/api/leads/counts', (req) => {
   const projects = canSection(u, 'projects') ? db.prepare('SELECT COUNT(*) AS c FROM projects WHERE id > ?').get(seen.seen_project_id).c : 0;
   // Готовые проекты, завершённые после последнего посещения раздела «Готовые проекты»
   const done = canSection(u, 'projects') ? db.prepare("SELECT COUNT(*) AS c FROM projects WHERE stage = 'done' AND done_at > ?").get(seen.seen_done_at).c : 0;
-  return { new: n, projects, done };
+  // Дизайн-заказы: новые, отправленные после последнего посещения раздела
+  const design = canSection(u, 'design') ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE design_status = 'new' AND id > ?").get(seen.seen_design_id).c : 0;
+  const prodNew = (kind, seenId) => (workKinds(u).includes(kind)
+    ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE prod_status = 'new' AND design_target = ? AND id > ?").get(kind, seenId).c : 0);
+  return { new: n, projects, done, design, print: prodNew('printer', seen.seen_work_id), cut: prodNew('cutter', seen.seen_cut_id) };
 });
 route('POST', '/api/seen', async (req) => {
   const u = requireUser(req);
@@ -902,6 +968,12 @@ route('POST', '/api/seen', async (req) => {
     db.prepare('UPDATE users SET seen_project_id = (SELECT COALESCE(MAX(id), 0) FROM projects) WHERE id = ?').run(u.id);
   } else if (section === 'done' && canSection(u, 'projects')) {
     db.prepare("UPDATE users SET seen_done_at = COALESCE((SELECT MAX(done_at) FROM projects WHERE stage = 'done'), '') WHERE id = ?").run(u.id);
+  } else if (section === 'print' && canSection(u, 'print')) {
+    db.prepare("UPDATE users SET seen_work_id = (SELECT COALESCE(MAX(id), 0) FROM leads WHERE prod_status <> '' AND design_target = 'printer') WHERE id = ?").run(u.id);
+  } else if (section === 'cut' && canSection(u, 'cut')) {
+    db.prepare("UPDATE users SET seen_cut_id = (SELECT COALESCE(MAX(id), 0) FROM leads WHERE prod_status <> '' AND design_target = 'cutter') WHERE id = ?").run(u.id);
+  } else if (section === 'design' && canSection(u, 'design')) {
+    db.prepare("UPDATE users SET seen_design_id = (SELECT COALESCE(MAX(id), 0) FROM leads WHERE design_status <> '') WHERE id = ?").run(u.id);
   } else throw new HttpError(400, 'bad_request');
   return { ok: true };
 });
@@ -961,6 +1033,9 @@ route('GET', '/api/leads/:id', (req, p) => {
   lead.paid_full = paidInFull(lead.id);
   // второй чек можно добавить, пока проект (если есть) не готов
   lead.project_done = db.prepare('SELECT stage FROM projects WHERE lead_id = ?').get(lead.id)?.stage === 'done';
+  Object.assign(lead, designFilesOf(lead.id));
+  lead.worker_name = lead.prod_user_id ? (db.prepare('SELECT name FROM users WHERE id = ?').get(lead.prod_user_id)?.name || '') : '';
+  lead.designer_name = lead.designer_id ? (db.prepare('SELECT name FROM users WHERE id = ?').get(lead.designer_id)?.name || '') : '';
   lead.events = db.prepare(`SELECT e.*, u.name AS user_name FROM lead_events e LEFT JOIN users u ON u.id = e.user_id
     WHERE e.lead_id = ? ORDER BY e.id DESC`).all(p.id);
   return lead;
@@ -988,6 +1063,12 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   if (canProcessLeads(u)) {
     if (has('details')) next.details = str(b.details, 5000);
     if (has('sizes')) next.sizes = str(b.sizes, 300);
+    for (const k of ['size_w', 'size_h']) if (has(k)) {
+      if (b[k] === '' || b[k] === null) next[k] = null;
+      else { const v = num(b[k]); if (v <= 0 || v > 1000) throw new HttpError(400, 'bad_number'); next[k] = Math.round(v * 1000) / 1000; }
+    }
+    // Ширина × высота — текст размеров с площадью (его видят дизайнер, шаблон и проект)
+    if ((has('size_w') || has('size_h')) && next.size_w && next.size_h) next.sizes = sizesText(next.size_w, next.size_h);
     if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
     if (has('next_call_at')) next.next_call_at = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(b.next_call_at)) ? String(b.next_call_at) : '';
     if (has('prod_days')) {
@@ -997,6 +1078,9 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     }
     if (has('install')) next.install = b.install === '' || b.install === null ? null : (b.install === true || b.install === 1 || b.install === '1' ? 1 : 0);
     if (has('install_location')) next.install_location = str(b.install_location, 300);
+    for (const k of ['design_need', 'design_sample']) if (has(k)) next[k] = b[k] === '' || b[k] === null ? null : (b[k] === true || b[k] === 1 || b[k] === '1' ? 1 : 0);
+    // Заказ уже у дизайнера — от услуги дизайна отказаться нельзя
+    if (cur.design_status && next.design_need !== 1) next.design_need = 1;
     if (next.install !== 1) next.install_location = '';
     if (next.install === 1 && has('install') && !next.install_location) throw new HttpError(400, 'install_location_required');
     if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
@@ -1011,12 +1095,13 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   else if (!next.client_name && !next.company) throw new HttpError(400, 'required');
   if (!next.service) throw new HttpError(400, 'required');
   db.prepare(`UPDATE leads SET client_name = ?, company = ?, client_type = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
-    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, prod_days = ?, install = ?, install_location = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
-    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.prod_days ?? null, next.install ?? null, next.install_location || '', p.id);
+    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, prod_days = ?, install = ?, install_location = ?, design_need = ?, design_sample = ?, size_w = ?, size_h = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
+    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.prod_days ?? null, next.install ?? null, next.install_location || '', next.design_need ?? null, next.design_sample ?? null, next.size_w ?? null, next.size_h ?? null, p.id);
+  syncSampleToOffer(p.id);
   if (next.manager_id !== cur.manager_id) {
     const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
     leadEvent(p.id, u.id, 'assigned', m ? m.name : '');
-  } else if (['client_name', 'company', 'client_type', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at', 'prod_days', 'install', 'install_location'].some((k) => next[k] !== cur[k])) {
+  } else if (['client_name', 'company', 'client_type', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at', 'prod_days', 'install', 'install_location', 'design_need', 'design_sample', 'size_w', 'size_h'].some((k) => next[k] !== cur[k])) {
     leadEvent(p.id, u.id, 'edited');
   }
   return { ok: true };
@@ -1249,6 +1334,8 @@ route('PUT', '/api/leads/:id/offer', async (req, p) => {
 });
 route('POST', '/api/leads/:id/photos', async (req, p) => {
   const u = offerLead(req, p.id);
+  // Менеджер по продажам фото в КП не загружает: картинки дают дизайнер или готовый дизайн
+  if (!isFull(u)) throw new HttpError(403, 'offer_photos_admin');
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = PHOTO_TYPES[mime];
   if (!ext) throw new HttpError(415, 'bad_image');
@@ -1272,8 +1359,9 @@ route('POST', '/api/leads/:id/photos', async (req, p) => {
 const canSeeLeadFiles = (u) => canProcessLeads(u) || canSection(u, 'projects');
 route('GET', '/api/lead-photos/:id', (req, p, res) => {
   const u = requireUser(req);
-  if (!canSeeLeadFiles(u)) throw new HttpError(403, 'forbidden');
   const ph = db.prepare('SELECT * FROM lead_photos WHERE id = ?').get(p.id);
+  // Дизайнер видит только свои изображения для КП
+  if (!canSeeLeadFiles(u) && !(ph && ph.purpose === 'design_kp' && canSection(u, 'design'))) throw new HttpError(403, 'forbidden');
   if (!ph) throw new HttpError(404, 'not_found');
   const full = path.join(UPLOADS, ph.file);
   if (!fs.existsSync(full)) throw new HttpError(404, 'not_found');
@@ -1284,6 +1372,8 @@ route('DELETE', '/api/lead-photos/:id', (req, p) => {
   const ph = db.prepare('SELECT * FROM lead_photos WHERE id = ?').get(p.id);
   if (!ph) throw new HttpError(404, 'not_found');
   offerLead(req, ph.lead_id);
+  // Дизайн для КП остаётся у дизайнера: менеджер только убирает его из КП
+  if (ph.purpose === 'design_kp') return { ok: true, kept: true };
   db.prepare('DELETE FROM lead_photos WHERE id = ?').run(p.id);
   fs.rm(path.join(UPLOADS, ph.file), { force: true }, () => {});
   return { ok: true };
@@ -1363,8 +1453,327 @@ route('DELETE', '/api/receipts/:id', (req, p) => {
 
 route('DELETE', '/api/leads/:id', (req, p) => {
   requireAdmin(req);
-  for (const r of db.prepare('SELECT file FROM lead_receipts WHERE lead_id = ? UNION ALL SELECT file FROM lead_photos WHERE lead_id = ?').all(p.id, p.id)) fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
+  for (const r of db.prepare('SELECT file FROM lead_receipts WHERE lead_id = ? UNION ALL SELECT file FROM lead_photos WHERE lead_id = ? UNION ALL SELECT file FROM lead_design_files WHERE lead_id = ?').all(p.id, p.id, p.id)) fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
   db.prepare('DELETE FROM leads WHERE id = ?').run(p.id);
+  return { ok: true };
+});
+
+const sqmFmt = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
+const sizesText = (w, h) => `${sqmFmt(w)} × ${sqmFmt(h)} м = ${sqmFmt(w * h)} м²`;
+// Готовый дизайн от менеджера без услуги дизайнера: картинки автоматически попадают в КП заказа
+function syncSampleToOffer(leadId) {
+  const lead = db.prepare('SELECT id, status, offer, design_need, design_sample FROM leads WHERE id = ?').get(leadId);
+  if (!lead || lead.status === 'won' || lead.design_need !== 0 || lead.design_sample !== 1) return;
+  const files = db.prepare("SELECT * FROM lead_design_files WHERE lead_id = ? AND kind = 'sample' AND kp_photo_id IS NULL ORDER BY id").all(leadId)
+    .filter((f) => PHOTO_TYPES[f.mime]);
+  if (!files.length) return;
+  let o = {};
+  try { o = lead.offer ? JSON.parse(lead.offer) || {} : {}; } catch {}
+  o.images = Array.isArray(o.images) ? o.images : [];
+  for (const f of files) {
+    if (o.images.length >= 20) break;
+    const copy = `l${leadId}-${crypto.randomBytes(8).toString('hex')}${path.extname(f.file)}`;
+    try { fs.copyFileSync(path.join(UPLOADS, path.basename(f.file)), path.join(UPLOADS, copy)); } catch { continue; }
+    const pid = Number(db.prepare("INSERT INTO lead_photos (lead_id, file, mime, original_name, uploaded_by, purpose) VALUES (?, ?, ?, ?, ?, 'sample_kp')")
+      .run(leadId, copy, f.mime, f.original_name, f.uploaded_by).lastInsertRowid);
+    db.prepare('UPDATE lead_design_files SET kp_photo_id = ? WHERE id = ?').run(pid, f.id);
+    o.images.push({ photo_id: pid, caption: '' });
+  }
+  db.prepare('UPDATE leads SET offer = ? WHERE id = ?').run(JSON.stringify(cleanOffer(o)), leadId);
+}
+const DESIGN_TARGETS = ['printer', 'cutter'];
+// ---------- Дизайн ----------
+// Менеджер отмечает «Нужна услуга дизайна» и отправляет заказ дизайнеру. Дизайнер видит только данные заказа
+// (без клиента): что договорились, размеры, срок, пример дизайна. Этапы у дизайнера:
+// new — новый → kp — дизайн для КП (картинки сразу попадают в КП заказа) → final — финальный дизайн (CorelDRAW) → done — готов.
+const DESIGN_FLOW = { new: ['kp'], kp: ['final'], final: ['done', 'kp'], done: ['final'] };
+const DESIGN_FILE_MAX = 50 * 1024 * 1024;
+// Пример дизайна: картинки, PDF, CorelDRAW и другие файлы (неизвестные типы только скачиваются)
+const INLINE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
+async function readUpload(req, max, tooLarge = 'too_large') {
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > max) throw new HttpError(413, tooLarge);
+    chunks.push(chunk);
+  }
+  if (!size) throw new HttpError(400, 'bad_file');
+  return Buffer.concat(chunks);
+}
+const uploadName = (req) => { try { return decodeURIComponent(String(req.headers['x-file-name'] || '')).slice(0, 200); } catch { return ''; } };
+// Сохранить файл дизайна (пример или финальный); тип проверяется по содержимому для PDF и CDR
+function saveDesignFile(req, data, leadId, kind, u) {
+  const original = uploadName(req);
+  let mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (/\.cdr$/i.test(original)) mime = CDR_MIME;
+  let ext = DESIGN_TYPES[mime];
+  if (mime === 'application/pdf' && data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(415, 'bad_design');
+  if (mime === CDR_MIME && !isCdr(data)) throw new HttpError(415, 'bad_design');
+  if (!ext) {
+    // Финальный дизайн — только CorelDRAW, PDF или картинка; пример — любой файл (скачивается)
+    if (kind === 'final') throw new HttpError(415, 'bad_design_final');
+    const e = path.extname(original).toLowerCase();
+    ext = /^\.[a-z0-9]{1,6}$/.test(e) ? e : '.bin';
+    mime = 'application/octet-stream';
+  }
+  const file = `d${leadId}-${crypto.randomBytes(8).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOADS, file), data);
+  const { lastInsertRowid } = db.prepare('INSERT INTO lead_design_files (lead_id, kind, file, mime, original_name, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(leadId, kind, file, mime, original, u.id);
+  return Number(lastInsertRowid);
+}
+function designFilesOf(leadId) {
+  const files = db.prepare('SELECT id, kind, mime, original_name, created_at FROM lead_design_files WHERE lead_id = ? ORDER BY id').all(leadId);
+  return {
+    design_samples: files.filter((x) => x.kind === 'sample'),
+    design_finals: files.filter((x) => x.kind === 'final'),
+    prod_results: files.filter((x) => x.kind === 'result'),
+    design_kp: db.prepare("SELECT id, mime, original_name, created_at FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' ORDER BY id").all(leadId),
+  };
+}
+const canDesign = (u) => canSection(u, 'design');
+const DESIGN_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.design_sample, l.design_status, l.design_sent_at,
+    l.design_done_at, l.status, l.size_w, l.size_h, l.design_target, l.design_comment, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name
+  FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id`;
+// Данные для дизайнера: без имени, телефона, компании и адреса клиента
+const designView = (l) => ({
+  id: l.id, service: l.service, details: l.details, sizes: l.sizes, prod_days: l.prod_days, install: l.install, design_sample: l.design_sample,
+  design_status: l.design_status, design_sent_at: l.design_sent_at, design_done_at: l.design_done_at, lead_lost: l.status === 'lost', size_w: l.size_w, size_h: l.size_h, design_target: l.design_target, design_comment: l.design_comment,
+  manager_name: fullName(l.manager_first, l.manager_last) || l.manager_name || '', designer_name: l.designer_name || '',
+});
+function designLead(req, id) {
+  const u = requireSection(req, 'design');
+  const lead = db.prepare(`${DESIGN_SQL} WHERE l.id = ? AND l.design_status <> ''`).get(id);
+  if (!lead) throw new HttpError(404, 'not_found');
+  return { u, lead };
+}
+route('GET', '/api/design', (req) => {
+  requireSection(req, 'design');
+  return db.prepare(`${DESIGN_SQL} WHERE l.design_status <> '' ORDER BY l.id DESC`).all().map(designView);
+});
+route('GET', '/api/design/:id', (req, p) => {
+  const { lead } = designLead(req, p.id);
+  return { ...designView(lead), ...designFilesOf(lead.id) };
+});
+// Переход по этапам: «Готов дизайн к КП» и «Готов финальный дизайн» требуют загруженных файлов
+route('POST', '/api/design/:id/stage', async (req, p) => {
+  const { u, lead } = designLead(req, p.id);
+  const { stage } = await readBody(req);
+  if (!(DESIGN_FLOW[lead.design_status] || []).includes(stage)) throw new HttpError(409, 'bad_stage');
+  if (stage === 'final' && lead.design_status === 'kp' && !db.prepare("SELECT 1 FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp'").get(lead.id)) throw new HttpError(409, 'design_kp_required');
+  if (stage === 'done' && !DESIGN_TARGETS.includes(lead.design_target)) throw new HttpError(409, 'design_target_required');
+  if (stage === 'done' && !db.prepare("SELECT 1 FROM lead_design_files WHERE lead_id = ? AND kind = 'final'").get(lead.id)) throw new HttpError(409, 'design_final_required');
+  db.prepare(`UPDATE leads SET design_status = ?, designer_id = COALESCE(designer_id, ?), design_done_at = ${stage === 'done' ? "datetime('now')" : "''"} WHERE id = ?`).run(stage, u.id, lead.id);
+  // Дизайн готов — заказ поступает печатнику или фрезеровщику/лазерщику; вернули на доработку, а его ещё не взяли — убираем
+  if (stage === 'done') db.prepare("UPDATE leads SET prod_status = 'new', prod_sent_at = datetime('now') WHERE id = ? AND prod_status = ''").run(lead.id);
+  else db.prepare("UPDATE leads SET prod_status = '', prod_sent_at = '' WHERE id = ? AND prod_status = 'new'").run(lead.id);
+  leadEvent(lead.id, u.id, 'design', stage);
+  return { ok: true };
+});
+// Дизайн для КП: картинка сразу добавляется в изображения КП заказа (пока заказ не принят)
+route('POST', '/api/design/:id/kp', async (req, p) => {
+  const { u, lead } = designLead(req, p.id);
+  if (!['kp', 'final'].includes(lead.design_status)) throw new HttpError(409, 'bad_stage');
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const ext = PHOTO_TYPES[mime];
+  if (!ext) throw new HttpError(415, 'bad_image');
+  const data = await readUpload(req, 15 * 1024 * 1024);
+  const file = `l${lead.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOADS, file), data);
+  const original = uploadName(req);
+  const id = Number(db.prepare("INSERT INTO lead_photos (lead_id, file, mime, original_name, uploaded_by, purpose) VALUES (?, ?, ?, ?, ?, 'design_kp')")
+    .run(lead.id, file, mime, original, u.id).lastInsertRowid);
+  const cur = getLead(lead.id);
+  if (cur.status !== 'won') {
+    let o = {};
+    try { o = cur.offer ? JSON.parse(cur.offer) || {} : {}; } catch {}
+    o.images = Array.isArray(o.images) ? o.images : [];
+    if (o.images.length < 20) {
+      o.images.push({ photo_id: id, caption: '' });
+      db.prepare('UPDATE leads SET offer = ? WHERE id = ?').run(JSON.stringify(cleanOffer(o)), lead.id);
+    }
+  }
+  leadEvent(lead.id, u.id, 'design_kp', original);
+  return { id };
+});
+route('DELETE', '/api/design/kp/:id', (req, p) => {
+  const ph = db.prepare("SELECT * FROM lead_photos WHERE id = ? AND purpose = 'design_kp'").get(p.id);
+  if (!ph) throw new HttpError(404, 'not_found');
+  const { lead } = designLead(req, ph.lead_id);
+  if (!['kp', 'final'].includes(lead.design_status)) throw new HttpError(409, 'bad_stage');
+  const cur = getLead(ph.lead_id);
+  if (cur.status !== 'won' && cur.offer) {
+    try {
+      const o = JSON.parse(cur.offer) || {};
+      if (Array.isArray(o.images)) {
+        o.images = o.images.filter((im) => Number(im && im.photo_id) !== ph.id);
+        db.prepare('UPDATE leads SET offer = ? WHERE id = ?').run(JSON.stringify(cleanOffer(o)), cur.id);
+      }
+    } catch {}
+  }
+  db.prepare('DELETE FROM lead_photos WHERE id = ?').run(ph.id);
+  fs.rm(path.join(UPLOADS, ph.file), { force: true }, () => {});
+  return { ok: true };
+});
+// Финальный дизайн (CorelDRAW .cdr; можно также PDF или картинку)
+route('POST', '/api/design/:id/final', async (req, p) => {
+  const { u, lead } = designLead(req, p.id);
+  if (lead.design_status !== 'final') throw new HttpError(409, 'bad_stage');
+  const data = await readUpload(req, DESIGN_FILE_MAX, 'design_too_large');
+  const id = saveDesignFile(req, data, lead.id, 'final', u);
+  leadEvent(lead.id, u.id, 'design_final', uploadName(req));
+  return { id };
+});
+// Кому отправить финальный файл (печатник / фрезеровщик-лазерщик) и комментарий дизайнера
+route('PUT', '/api/design/:id/meta', async (req, p) => {
+  const { u, lead } = designLead(req, p.id);
+  if (lead.design_status !== 'final') throw new HttpError(409, 'bad_stage');
+  const b = await readBody(req);
+  const target = DESIGN_TARGETS.includes(b.target) ? b.target : (b.target === '' ? '' : lead.design_target);
+  const prod = db.prepare('SELECT prod_status FROM leads WHERE id = ?').get(lead.id).prod_status;
+  if (target !== lead.design_target && prod && prod !== 'new') throw new HttpError(409, 'design_target_locked');
+  const comment = b.comment !== undefined ? str(b.comment, 3000) : lead.design_comment;
+  db.prepare('UPDATE leads SET design_target = ?, design_comment = ? WHERE id = ?').run(target, comment, lead.id);
+  if (target !== lead.design_target || comment !== lead.design_comment) leadEvent(lead.id, u.id, 'design_meta', [target, comment].join('|'));
+  return { ok: true };
+});
+// ---------- Производство: печатник и фрезеровщик/лазерщик ----------
+// Видят только заказы со своим получателем (руководство — все), без данных клиента.
+// Этапы: new — информация и файлы дизайнера → work — в работе (печатается) → result — фото результата → done — завершён
+const PROD_FLOW = { new: ['work'], work: ['result'], result: ['done', 'work'], done: ['result'] };
+// Свой заказ производства: печатник — получатель printer, фрезеровщик — cutter, руководство — любой
+// Печать (printer) — раздел print, резка (cutter) — раздел cut; руководство видит оба раздела, но каждый отдельно
+const workKinds = (u) => [canSection(u, 'print') && 'printer', canSection(u, 'cut') && 'cutter'].filter(Boolean);
+const canWorkOn = (u, lead) => !!lead.prod_status && workKinds(u).includes(lead.design_target);
+// kind — какой раздел открыт (printer / cutter); без доступа к нему — 403
+function workKindOf(req, u) {
+  const kind = new URL(req.url, 'http://x').searchParams.get('kind');
+  if (!['printer', 'cutter'].includes(kind) || !workKinds(u).includes(kind)) throw new HttpError(403, 'forbidden');
+  return kind;
+}
+const WORK_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.design_target, l.design_comment, l.prod_status, l.prod_sent_at,
+    l.prod_done_at, l.status, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name, w.name AS worker_name
+  FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id LEFT JOIN users w ON w.id = l.prod_user_id`;
+const workView = (l) => ({
+  id: l.id, service: l.service, details: l.details, sizes: l.sizes, prod_days: l.prod_days, install: l.install,
+  design_target: l.design_target, design_comment: l.design_comment, prod_status: l.prod_status, prod_sent_at: l.prod_sent_at, prod_done_at: l.prod_done_at,
+  lead_lost: l.status === 'lost', manager_name: fullName(l.manager_first, l.manager_last) || l.manager_name || '', designer_name: l.designer_name || '', worker_name: l.worker_name || '',
+});
+function workLead(req, id) {
+  const u = requireUser(req);
+  const lead = db.prepare(`${WORK_SQL} WHERE l.id = ? AND l.prod_status <> ''`).get(id);
+  if (!lead || !canWorkOn(u, lead)) throw new HttpError(workKinds(u).length ? 404 : 403, workKinds(u).length ? 'not_found' : 'forbidden');
+  return { u, lead };
+}
+route('GET', '/api/work', (req) => {
+  const u = requireUser(req);
+  const kind = workKindOf(req, u);
+  return db.prepare(`${WORK_SQL} WHERE l.prod_status <> '' AND l.design_target = ? ORDER BY l.id DESC`).all(kind).map(workView);
+});
+route('GET', '/api/work/:id', (req, p) => {
+  const { lead } = workLead(req, p.id);
+  const f = designFilesOf(lead.id);
+  // Картинки для КП печатнику и фрезеровщику не показываются — только финальный файл
+  return { ...workView(lead), design_finals: f.design_finals, prod_results: f.prod_results };
+});
+route('POST', '/api/work/:id/stage', async (req, p) => {
+  const { u, lead } = workLead(req, p.id);
+  const { stage } = await readBody(req);
+  if (!(PROD_FLOW[lead.prod_status] || []).includes(stage)) throw new HttpError(409, 'bad_stage');
+  if (stage === 'done' && !db.prepare("SELECT 1 FROM lead_design_files WHERE lead_id = ? AND kind = 'result'").get(lead.id)) throw new HttpError(409, 'result_photo_required');
+  db.prepare(`UPDATE leads SET prod_status = ?, prod_user_id = COALESCE(prod_user_id, ?), prod_done_at = ${stage === 'done' ? "datetime('now')" : "''"} WHERE id = ?`).run(stage, u.id, lead.id);
+  leadEvent(lead.id, u.id, 'prod', stage);
+  return { ok: true };
+});
+// Фото готового результата
+route('POST', '/api/work/:id/result', async (req, p) => {
+  const { u, lead } = workLead(req, p.id);
+  if (lead.prod_status !== 'result') throw new HttpError(409, 'bad_stage');
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const ext = PHOTO_TYPES[mime];
+  if (!ext) throw new HttpError(415, 'bad_image');
+  const data = await readUpload(req, 15 * 1024 * 1024);
+  const file = `d${lead.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
+  fs.writeFileSync(path.join(UPLOADS, file), data);
+  const id = Number(db.prepare("INSERT INTO lead_design_files (lead_id, kind, file, mime, original_name, uploaded_by) VALUES (?, 'result', ?, ?, ?, ?)")
+    .run(lead.id, file, mime, uploadName(req), u.id).lastInsertRowid);
+  return { id };
+});
+// Пример или готовый дизайн — загружает менеджер в деталях заказа
+route('POST', '/api/leads/:id/design-files', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const lead = getLead(p.id);
+  if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  const data = await readUpload(req, DESIGN_FILE_MAX, 'design_too_large');
+  const id = saveDesignFile(req, data, lead.id, 'sample', u);
+  syncSampleToOffer(lead.id);
+  return { id };
+});
+// Отправить заказ дизайнеру: нужна услуга дизайна и заполнены детали заказа
+route('POST', '/api/leads/:id/design-send', (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const lead = getLead(p.id);
+  if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  if (lead.design_status) throw new HttpError(409, 'design_already_sent');
+  if (lead.design_need !== 1) throw new HttpError(409, 'design_need_required');
+  if (!String(lead.details || '').trim()) throw new HttpError(409, 'details_required');
+  if (!lead.prod_days) throw new HttpError(409, 'prod_days_required');
+  if (lead.install == null) throw new HttpError(409, 'install_required');
+  if (lead.design_sample == null) throw new HttpError(409, 'design_sample_choose');
+  if (lead.design_sample === 1 && !db.prepare("SELECT 1 FROM lead_design_files WHERE lead_id = ? AND kind = 'sample'").get(lead.id)) throw new HttpError(409, 'design_sample_required');
+  db.prepare("UPDATE leads SET design_status = 'new', design_sent_at = datetime('now') WHERE id = ?").run(lead.id);
+  leadEvent(lead.id, u.id, 'design_sent');
+  return { ok: true };
+});
+route('GET', '/api/design-files/:id', (req, p, res) => {
+  const u = requireUser(req);
+  const f = db.prepare('SELECT * FROM lead_design_files WHERE id = ?').get(p.id);
+  if (!f) throw new HttpError(404, 'not_found');
+  const lead = getLead(f.lead_id);
+  if (!canSeeLeadFiles(u) && !(canDesign(u) && lead.design_status) && !(f.kind !== 'sample' && canWorkOn(u, lead))) throw new HttpError(403, 'forbidden');
+  const full = path.join(UPLOADS, path.basename(f.file));
+  if (!fs.existsSync(full)) throw new HttpError(404, 'not_found');
+  const inline = INLINE_TYPES.includes(f.mime);
+  const ext = path.extname(f.file);
+  const base = (f.original_name || `design-${f.id}${ext}`).replace(/["\\\r\n]/g, '');
+  res.writeHead(200, {
+    'Content-Type': inline ? f.mime : 'application/octet-stream', 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
+    'Content-Disposition': inline ? 'inline' : `attachment; filename="design-${f.id}${ext}"; filename*=UTF-8''${encodeURIComponent(base)}`,
+  });
+  fs.createReadStream(full).pipe(res);
+});
+route('DELETE', '/api/design-files/:id', (req, p) => {
+  const u = requireUser(req);
+  const f = db.prepare('SELECT * FROM lead_design_files WHERE id = ?').get(p.id);
+  if (!f) throw new HttpError(404, 'not_found');
+  const lead = getLead(f.lead_id);
+  if (f.kind === 'sample') {
+    if (!canSection(u, 'leads') || !canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+    if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  } else if (f.kind === 'result') {
+    if (!canWorkOn(u, lead)) throw new HttpError(403, 'forbidden');
+    if (lead.prod_status !== 'result') throw new HttpError(409, 'bad_stage');
+  } else {
+    if (!canDesign(u)) throw new HttpError(403, 'forbidden');
+    if (lead.design_status !== 'final') throw new HttpError(409, 'bad_stage');
+  }
+  // Копия готового дизайна в КП убирается вместе с файлом
+  if (f.kp_photo_id) {
+    const ph = db.prepare('SELECT * FROM lead_photos WHERE id = ?').get(f.kp_photo_id);
+    if (ph) {
+      if (lead.status !== 'won' && lead.offer) {
+        try { const o = JSON.parse(lead.offer) || {}; if (Array.isArray(o.images)) { o.images = o.images.filter((im) => Number(im && im.photo_id) !== ph.id); db.prepare('UPDATE leads SET offer = ? WHERE id = ?').run(JSON.stringify(cleanOffer(o)), lead.id); } } catch {}
+      }
+      db.prepare('DELETE FROM lead_photos WHERE id = ?').run(ph.id);
+      fs.rm(path.join(UPLOADS, path.basename(ph.file)), { force: true }, () => {});
+    }
+  }
+  db.prepare('DELETE FROM lead_design_files WHERE id = ?').run(f.id);
+  fs.rm(path.join(UPLOADS, path.basename(f.file)), { force: true }, () => {});
   return { ok: true };
 });
 
@@ -1483,14 +1892,14 @@ route('POST', '/api/admin/clear-orders', async (req) => {
   fs.mkdirSync(backupDir, { recursive: true });
   const backup = path.join(backupDir, `levelprint-before-clear-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
   db.prepare('VACUUM INTO ?').run(backup);
-  const files = db.prepare(`SELECT file FROM project_photos UNION ALL SELECT file FROM lead_receipts UNION ALL SELECT file FROM lead_photos`).all();
+  const files = db.prepare(`SELECT file FROM project_photos UNION ALL SELECT file FROM lead_receipts UNION ALL SELECT file FROM lead_photos UNION ALL SELECT file FROM lead_design_files`).all();
   const counts = { leads: db.prepare('SELECT COUNT(*) AS c FROM leads').get().c, projects: db.prepare('SELECT COUNT(*) AS c FROM projects').get().c };
   db.exec('BEGIN');
   try {
     // Позиции, фото, события и чеки удаляются вместе с проектами и заявками (ON DELETE CASCADE)
     db.exec('DELETE FROM projects; DELETE FROM leads;');
-    db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects', 'leads', 'project_items', 'lead_items', 'project_photos', 'lead_photos', 'lead_receipts', 'lead_events', 'project_events')");
-    db.exec("UPDATE users SET seen_lead_id = 0, seen_project_id = 0, seen_done_at = ''");
+    db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects', 'leads', 'project_items', 'lead_items', 'project_photos', 'lead_photos', 'lead_receipts', 'lead_events', 'project_events', 'lead_design_files')");
+    db.exec("UPDATE users SET seen_lead_id = 0, seen_project_id = 0, seen_done_at = '', seen_design_id = 0, seen_work_id = 0, seen_cut_id = 0");
     db.exec('COMMIT');
   } catch (err) { db.exec('ROLLBACK'); throw err; }
   for (const f of files) fs.rm(path.join(UPLOADS, path.basename(f.file)), { force: true }, () => {});
@@ -1599,7 +2008,7 @@ function priceFrom(b) {
   return { category: str(b.category, 80), name, size: str(b.size, 60), unit: str(b.unit, 20) || 'шт', price: num(b.price), note: str(b.note, 200) };
 }
 route('GET', '/api/pricelist', (req) => {
-  requireUser(req);
+  requireCatalog(req);
   return db.prepare('SELECT * FROM price_list ORDER BY id').all();
 });
 route('POST', '/api/pricelist', async (req) => {
@@ -1691,7 +2100,7 @@ async function handle(req, res) {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (!pathname.startsWith('/api/')) return serveStatic(req, res);
   // Запросы, меняющие данные, принимаем только как JSON — это защищает от подделки форм с чужих сайтов
-  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos|final-receipt)$/.test(pathname) || pathname === '/api/profile/avatar');
+  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos|final-receipt|design-files)$/.test(pathname) || /^\/api\/design\/\d+\/(kp|final)$/.test(pathname) || /^\/api\/work\/\d+\/result$/.test(pathname) || pathname === '/api/profile/avatar');
   if (req.method !== 'GET' && !isPhotoUpload && !(req.headers['content-type'] || '').includes('application/json')) {
     return send(res, 415, { error: 'json_only' });
   }

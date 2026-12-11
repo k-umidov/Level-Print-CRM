@@ -1378,3 +1378,42 @@ tr.age-day .age-text { color: #a00000; }
 .of-imgs.of-n-4, .of-imgs.of-n-5 { --of-h: 40mm; }
 .of-qr .of-pay img.pay-logo { height: 7.5mm; max-width: 34mm; }
 .of-qr .of-pay img.pay-logo[src*="logo-uzum-kp"] { height: 13mm; max-width: 32mm; }
+
+/* ---------- Заказы на дизайн ---------- */
+.kv dd.pre { white-space: pre-wrap; }
+.clamp2 { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.design-samples .receipts, .design-send .receipts { margin-top: 8px; }
+.design-samples .photos-head { margin-bottom: 4px; }
+.design-state { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.design-state .tag { font-size: 13px; padding: 5px 10px; }
+#design-send { width: 100%; max-width: 360px; }
+.segment.yes-no label:has(input:disabled) { cursor: default; opacity: .75; }
+.banner button[data-stage] { margin-left: 8px; }
+.design-files .receipt-pdf { flex-direction: column; gap: 4px; }
+.design-files .receipt-pdf small { font-size: 12px; font-weight: 500; letter-spacing: 0; color: var(--text-2); }
+/* Размеры: ширина × высота = площадь */
+.size-box { grid-column: 1 / -1; }
+.size-row { display: flex; align-items: flex-end; gap: 10px; flex-wrap: wrap; }
+.size-in { display: flex; flex-direction: column; gap: 4px; flex: 1 1 110px; max-width: 160px; margin: 0; }
+.size-x { font-size: 18px; font-weight: 600; padding-bottom: 10px; color: var(--text-2); }
+.size-area { display: flex; flex-direction: column; gap: 4px; min-width: 110px; }
+.size-area b { font-size: 17px; padding: 9px 12px; border-radius: 10px; background: var(--ok-bg); color: var(--ok); white-space: nowrap; }
+.design-target { margin: 4px 0 14px; }
+.design-comment { margin-top: 14px; }
+.design-comment textarea { width: 100%; }
+/* Производство: этап «В работе» */
+.work-progress .work-big { display: flex; align-items: center; gap: 14px; font-size: 18px; }
+.work-progress .work-big svg { width: 44px; height: 44px; color: var(--red); flex: none; }
+
+/* Проект: этап считается сам; дизайн и производство из заказа */
+.pj-steps { margin: 4px 0 16px; }
+.st-cut { background: #fbe6e1; color: #a8402a; }
+.st-payment { background: #fdf0dc; color: #9a5b0a; }
+[data-theme="dark"] .st-cut { background: #3d221c; color: #f0a08f; }
+[data-theme="dark"] .st-payment { background: #3a2c17; color: #f0c07a; }
+.pj-prod { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 4px; }
+.pj-prod h3 { margin: 0 0 10px; }
+.pj-prod-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.pj-prod-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.pj-prod-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+@media (max-width: 800px) { .pj-prod-grid { grid-template-columns: 1fr; } }
