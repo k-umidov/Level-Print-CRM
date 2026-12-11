@@ -1829,7 +1829,7 @@
   // Путь заявки: звонок → call-центр заполняет форму → менеджер по продажам перезванивает,
   // уточняет детали → клиент согласен (ждём оплату) → оплата получена → проект. Или отказ с причиной.
   // Откуда клиент: в новых заказах — LEAD_CHOICES; старые значения показываются у прежних заказов
-  const LEAD_CHOICES = ['telegram', 'whatsapp', 'email', 'office', 'referral'];
+  const LEAD_CHOICES = ['call', 'telegram', 'whatsapp', 'email', 'office', 'referral'];
   const LOST_REASONS = ['expensive', 'competitor', 'timing', 'not_actual', 'no_answer', 'other'];
   // Причины отказа на выбор (старые «Передумал» и «Не дозвонились» остаются только для прежних заказов)
   const LOST_CHOICES = ['expensive', 'competitor', 'timing', 'other'];

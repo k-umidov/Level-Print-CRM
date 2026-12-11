@@ -898,8 +898,8 @@ route('DELETE', '/api/items/:id', (req, p) => {
 // won — оплата получена, создан проект, lost — отказ (с причиной и обязательным комментарием).
 const LEAD_STATUSES = ['new', 'in_work', 'agreed', 'won', 'lost'];
 // Откуда клиент: для новых заказов — LEAD_CHOICES; старые значения (звонок, сайт и т. д.) остаются у прежних заказов
-const LEAD_CHOICES = ['telegram', 'whatsapp', 'email', 'office', 'referral'];
-const LEAD_SOURCES = [...LEAD_CHOICES, 'call', 'instagram', 'site', 'other'];
+const LEAD_CHOICES = ['call', 'telegram', 'whatsapp', 'email', 'office', 'referral'];
+const LEAD_SOURCES = [...LEAD_CHOICES, 'instagram', 'site', 'other'];
 const LOST_REASONS = ['expensive', 'competitor', 'timing', 'not_actual', 'no_answer', 'other'];
 const LOST_CHOICES = ['expensive', 'competitor', 'timing', 'other'];
 // Обрабатывать заявки могут менеджеры по продажам и администраторы
