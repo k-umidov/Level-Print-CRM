@@ -1641,7 +1641,8 @@ route('PUT', '/api/design/:id/meta', async (req, p) => {
 // ---------- Производство: печатник и фрезеровщик/лазерщик ----------
 // Видят только заказы со своим получателем (руководство — все), без данных клиента.
 // Этапы: new — информация и файлы дизайнера → work — в работе (печатается) → result — фото результата → done — завершён
-const PROD_FLOW = { new: ['work'], work: ['result'], result: ['done', 'work'], done: ['result'] };
+// Последний шаг — «Готово» на вкладке файла: заказ завершается без фото результата (result — только у старых заказов)
+const PROD_FLOW = { new: ['work'], work: ['done'], result: ['done', 'work'], done: ['work'] };
 // Свой заказ производства: печатник — получатель printer, фрезеровщик — cutter, руководство — любой
 // Печать (printer) — раздел print, резка (cutter) — раздел cut; руководство видит оба раздела, но каждый отдельно
 const workKinds = (u) => [canSection(u, 'print') && 'printer', canSection(u, 'cut') && 'cutter'].filter(Boolean);
@@ -1681,7 +1682,6 @@ route('POST', '/api/work/:id/stage', async (req, p) => {
   const { u, lead } = workLead(req, p.id);
   const { stage } = await readBody(req);
   if (!(PROD_FLOW[lead.prod_status] || []).includes(stage)) throw new HttpError(409, 'bad_stage');
-  if (stage === 'done' && !db.prepare("SELECT 1 FROM lead_design_files WHERE lead_id = ? AND kind = 'result'").get(lead.id)) throw new HttpError(409, 'result_photo_required');
   db.prepare(`UPDATE leads SET prod_status = ?, prod_user_id = COALESCE(prod_user_id, ?), prod_done_at = ${stage === 'done' ? "datetime('now')" : "''"} WHERE id = ?`).run(stage, u.id, lead.id);
   leadEvent(lead.id, u.id, 'prod', stage);
   return { ok: true };

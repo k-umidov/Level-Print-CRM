@@ -3590,7 +3590,7 @@
     : f === 'process' ? ['work', 'result'].includes(d.prod_status) : d.prod_status === 'done');
   const workTag = (s) => `<span class="tag ${s === 'done' ? 'ok' : s === 'new' ? 'lead-new' : 'lead-in_work'}">${t('pst_' + s)}</span>`;
   const workTitle = (sec) => t(sec === 'cut' ? 'navWork_cutter' : 'navWork_printer');
-  const workStepTab = (d) => (d.prod_status === 'work' ? 'file' : ['result', 'done'].includes(d.prod_status) ? 'result' : 'info');
+  const workStepTab = (d) => (d.prod_status && d.prod_status !== 'new' ? 'file' : 'info');
 
   async function viewWorks(sec, filter = 'all') {
     if (!WORK_FILTERS.includes(filter)) filter = 'all';
@@ -3638,14 +3638,12 @@
     // Заказ на резку не открывается в разделе печати и наоборот
     if (d.design_target !== WORK_KIND[sec]) { location.hash = `#/${d.design_target === 'cutter' ? 'cut' : 'print'}-order/${d.id}`; return; }
     const st = d.prod_status;
-    const fileOpen = st !== 'new', resultOpen = st === 'result' || st === 'done';
-    if (!['info', 'file', 'result'].includes(tab) || (tab === 'file' && !fileOpen) || (tab === 'result' && !resultOpen)) tab = workStepTab(d);
-    const canResult = st === 'result';
-    const stepIdx = { new: 0, work: 1, result: 2, done: 3 }[st];
-    // Кнопка внизу: «Готово → Скачать файл» → «Готово → Загрузить результат» → «Готово»
+    const fileOpen = st !== 'new';
+    if (!['info', 'file'].includes(tab) || (tab === 'file' && !fileOpen)) tab = workStepTab(d);
+    const stepIdx = { new: 0, work: 1, result: 1, done: 2 }[st];
+    // Кнопка внизу: «Готово → Скачать файл», затем «Готово» — заказ завершён (последний шаг)
     const next = tab === 'info' && st === 'new' ? ['work', 'workNextFile']
-      : tab === 'file' && st === 'work' ? ['result', 'workNextResult']
-        : tab === 'result' && st === 'result' ? ['done', 'workNextDone'] : null;
+      : tab === 'file' && (st === 'work' || st === 'result') ? ['done', 'workNextDone'] : null;
     const nextHtml = next ? `<div class="card step-next">
         <div class="muted small">${t(next[1] + 'Hint')}</div>
         <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}">✓ ${t('stepDone')}${next[0] === 'done' ? '' : `<span>→ ${t(next[1])}</span>`}</button>
@@ -3666,35 +3664,26 @@
         ${d.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFrom')}</div>${esc(d.design_comment)}</div>` : ''}
       </div>`;
     const file = `
+      ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t('workDoneBanner')}</b> <span class="muted small">${when(d.prod_done_at)}</span> <button type="button" data-stage="work">${t('workReopen')}</button></div>` : ''}
       <div class="card">
         <h2>${t('workFiles')}</h2>
         <p class="muted small">${t('workFilesHint')}</p>
         ${d.design_finals.length ? designFilesHtml(d.design_finals, designFileUrl) : `<div class="receipt-empty">${t('designFinalNone')}</div>`}
         ${d.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFrom')}</div>${esc(d.design_comment)}</div>` : ''}
       </div>`;
-    const result = `
-      ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t('workDoneBanner')}</b> <span class="muted small">${when(d.prod_done_at)}</span> <button type="button" data-stage="result">${t('workReopen')}</button></div>` : ''}
-      <div class="card">
-        <div class="photos-head"><h2>${t('resultTitle')}</h2>
-          ${canResult ? `<label class="upload-btn"><input type="file" id="res-input" accept="image/*" multiple hidden>${t('resultUpload')}</label>` : ''}</div>
-        <p class="muted small">${t('workResultHint')}</p>
-        <div class="muted small" id="res-status"></div>
-        ${d.prod_results.length ? designFilesHtml(d.prod_results, designFileUrl, canResult ? 'data-del-result' : '') : `<div class="receipt-empty">${t('resultNone')}</div>`}
-        ${st === 'result' ? `<div class="form-actions"><button type="button" class="btn-link" data-stage="work">${t('workBack')}</button></div>` : ''}
-      </div>`;
-    const tabs = [['info', true], ['file', fileOpen], ['result', resultOpen]];
+    const tabs = [['info', true], ['file', fileOpen]];
     const main = shell(sec, `
       ${backButton('#/' + sec)}
       <div class="page-head"><div>
         <div class="muted"><a href="#/${sec}">${workTitle(sec)}</a> · ${when(d.prod_sent_at)}</div>
         <h1>${t('workOrderNo', { n: leadNo(d.id) })} ${workTag(st)}</h1>
       </div></div>
-      <ol class="steps">${['wtab_info', 'wtab_file', 'wtab_result'].map((k, i) => `<li class="${i < stepIdx ? 'done' : i === stepIdx ? 'on' : ''}">${t(k)}</li>`).join('')}</ol>
+      <ol class="steps">${['wtab_info', 'wtab_file'].map((k, i) => `<li class="${i < stepIdx ? 'done' : i === stepIdx ? 'on' : ''}">${t(k)}</li>`).join('')}</ol>
       ${d.lead_lost ? `<div class="card banner banner-lost"><b>${t('designLeadLost')}</b></div>` : ''}
       <nav class="tabs tabs-big" role="tablist">
         ${tabs.filter(([, on]) => on).map(([k]) => `<a role="tab" href="#/${sec}-order/${d.id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${t('wtab_' + k)}${k === 'file' && d.design_finals.length ? ` <span class="count">${d.design_finals.length}</span>` : ''}${k === 'result' && d.prod_results.length ? ` <span class="count">${d.prod_results.length}</span>` : ''}</a>`).join('')}
       </nav>
-      ${tab === 'info' ? info : tab === 'file' ? file : result}
+      ${tab === 'info' ? info : file}
       ${nextHtml}`);
     const reload = (to) => { const h = `#/${sec}-order/${d.id}/${to || tab}`; if (location.hash === h) route(); else location.hash = h; };
     main.addEventListener('click', async (e) => {
@@ -3705,7 +3694,7 @@
           await api('POST', `/api/work/${d.id}/stage`, { stage: sb.dataset.stage });
           refreshBadge();
           if (sb.dataset.stage === 'done') toast(t('workDoneBanner'));
-          reload({ work: 'file', result: 'result', done: 'result' }[sb.dataset.stage]);
+          reload('file');
         } catch (err) { sb.disabled = false; fail(err); }
         return;
       }
