@@ -77,7 +77,7 @@ button.icon:hover { color: var(--red); background: var(--red-soft); }
 .langs { display: inline-flex; background: var(--brand-2); border-radius: var(--radius); padding: 3px; margin: 12px 4px 0; }
 .langs button { height: 26px; padding: 0 12px; border: none; background: none; color: #b4b2a9; font-size: 12px; border-radius: 6px; }
 .langs button.on { background: var(--red); color: #fff; }
-.main { padding: 28px 32px 48px; max-width: 1100px; width: 100%; }
+.main { padding: 28px 32px 48px; max-width: none; width: 100%; }
 .page-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; margin-bottom: 20px; }
 .page-head .actions { display: flex; gap: 8px; }
 
@@ -548,7 +548,7 @@ dialog textarea { min-height: 90px; }
    ≥1440 большой экран · 1101–1439 ноутбук · 801–1100 планшет горизонтально / маленький ноутбук (меню-иконки)
    641–800 планшет вертикально · ≤640 телефон (таблицы — карточками) */
 @media (min-width: 1440px) {
-  .main { max-width: 1280px; padding: 32px 40px 56px; }
+  .main { max-width: none; padding: 32px 40px 56px; }
 }
 @media (min-width: 1101px) and (max-width: 1280px) {
   .layout { grid-template-columns: 200px minmax(0, 1fr); }
@@ -1435,3 +1435,49 @@ tr.age-day .age-text { color: #a00000; }
 .note-form textarea { width: 100%; }
 .note-form[hidden], .note-open[hidden] { display: none; }
 .size-extra .size-area b { white-space: normal; }
+
+/* Список заказов: пункты по этапам отделены от статусов */
+.tabs a.tab-sep { margin-left: 12px; }
+.stage-list-hint { margin: 0 0 10px; }
+.size-kv { line-height: 1.6; }
+.install-wait { padding: 12px 14px; border-radius: var(--radius); background: var(--tag-bg); color: var(--text-2); }
+/* Уведомления */
+.notif-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.notif a { display: block; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; color: inherit; text-decoration: none; }
+.notif a:hover { border-color: var(--border-hover); background: var(--hover); }
+.notif.unread a { border-color: var(--red); background: var(--red-soft); }
+[data-theme="dark"] .notif.unread a { background: rgba(217, 38, 28, .12); }
+.notif-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 4px; }
+.notif-text { margin-top: 6px; white-space: pre-wrap; }
+.notif-files { margin-top: 6px; }
+.notif-file { display: inline-block; margin: 4px 6px 0 0; padding: 2px 8px; border-radius: 6px; background: var(--tag-bg); font-size: 13px; }
+
+/* Сайт на всю ширину экрана: вкладки занимают всю строку и переносятся, а не прячутся за прокруткой */
+@media (min-width: 801px) {
+  .tabs { flex-wrap: wrap; overflow-x: visible; }
+  .tabs a { flex: 1 1 auto; text-align: center; }
+  .tabs.tabs-big a { flex: 1 1 0; }
+}
+/* Монтаж в списке заказов */
+.install-list { display: grid; gap: 10px; }
+.install-row { display: grid; grid-template-columns: 140px 1fr auto; gap: 14px; align-items: center; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.install-no { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 16px; }
+.install-photos { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.install-photos figure { position: relative; margin: 0; }
+.install-photos img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; display: block; }
+.install-photos .ph-del { position: absolute; top: 2px; right: 2px; }
+.install-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
+@media (max-width: 800px) { .install-row { grid-template-columns: 1fr; } .install-actions { justify-content: flex-start; } }
+@media (min-width: 801px) {
+  .tabs:not(.tabs-big) a { padding: 9px 10px; }
+  .tabs a.tab-sep { margin-left: 6px; }
+}
+/* Большой экран: все вкладки в одну строку на всю ширину, длинные подписи переносятся внутри вкладки */
+@media (min-width: 1101px) {
+  .tabs:not(.tabs-big) { flex-wrap: nowrap; }
+  .tabs:not(.tabs-big) a { flex: 1 1 auto; min-width: 0; white-space: normal; padding: 8px 8px; line-height: 1.3; }
+}
+/* Вкладки: подпись по центру, шрифт крупнее (на всех страницах) */
+.tabs a { display: flex; align-items: center; justify-content: center; gap: 6px; text-align: center; font-size: 15px; }
+@media (min-width: 1101px) { .tabs:not(.tabs-big) a { padding: 9px 8px; } }
+@media (max-width: 640px) { .tabs a { font-size: 14px; } }
