@@ -2133,6 +2133,8 @@
     else if (e.kind === 'receipt') text = t('ev_receipt') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'receipt_del') text = t('ev_receipt_del') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'design_sent') text = t('ev_design_sent');
+    else if (e.kind === 'note_design') text = t('ev_note_design') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
+    else if (e.kind === 'note_prod') text = t('ev_note_prod', { s: t('target_' + (e.text === 'cutter' ? 'cutter' : 'printer')) });
     else if (e.kind === 'prod') text = t('ev_prod', { s: `<b>${t('pst_' + e.text)}</b>` });
     else if (e.kind === 'design_meta') { const [tg, ...cm] = e.text.split('|'); text = t('ev_design_meta') + (tg ? ': <b>' + t('target_' + tg) + '</b>' : '') + (cm.join('|') ? '<div class="ev-note">' + esc(cm.join('|')) + '</div>' : ''); }
     else if (e.kind === 'design') text = t('ev_design', { s: `<b>${t('dst_' + e.text)}</b>` });
@@ -2248,7 +2250,8 @@
       agreed: [btn('data-st="in_work"', 'act_back'), btn('data-lost', 'act_lost', 'danger')],
       lost: [btn('data-st="in_work"', 'act_reopen')],
     }[lead.status];
-    const dis = work ? '' : 'disabled';
+    // После отправки дизайнеру детали заказа не меняются
+    const dis = work && !lead.design_status ? '' : 'disabled';
     // КП готовится до оплаты: с этапа «В работе»
     // Вкладки появляются по шагам: новый заказ — только «Заказ»; «Готово» → калькуляция → КП → оплата
     const calcTab = lead.status !== 'new' || lead.items.length > 0;
@@ -2312,7 +2315,7 @@
       : tab === 'payment' && lead.status === 'agreed' ? 'nextCreateProject' : null;
     const nextHtml = nextKey ? `<div class="card step-next no-print">
         <div class="muted small">${t(nextKey + 'Hint')}</div>
-        <button type="button" class="primary step-next-btn" id="step-next">✓ ${t('stepDone')}<span>→ ${t(nextKey)}</span></button>
+        <button type="button" class="primary step-next-btn" id="step-next">✓ ${t('stepDone')}${tab === 'main' && !lead.design_status ? `<b class="step-send" ${lead.design_need === 1 ? '' : 'hidden'}>· ${t('designSend')}</b>` : ''}<span>→ ${t(nextKey)}</span></button>
       </div>` : '';
     const main = shell('leads', `
       ${backButton('#/leads')}
@@ -2355,9 +2358,10 @@
         <form class="card" id="work-form" novalidate>
           <h2 class="details-title">${t('details')}</h2>
           ${!can ? `<p class="muted small">${t('managerOnly')}</p>` : ''}
+          ${lead.design_status ? `<div class="lock-note">🔒 ${t('leadLockedDesign')}</div>` : ''}
           <div class="form-grid">
             <div class="wide"><label for="w-details">${t('detailsAgreed')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
-            <div class="size-box"><span class="label">${t('sizes')}</span>
+            <div class="size-box"><span class="label">${t('sizesMain')}</span>
               <div class="size-row">
                 <label class="size-in"><span class="muted small">${t('sizeW')}</span><input id="w-size-w" name="size_w" inputmode="decimal" value="${lead.size_w != null ? esc(String(lead.size_w).replace('.', ',')) : ''}" placeholder="2,2" ${dis}></label>
                 <span class="size-x">×</span>
@@ -2366,6 +2370,21 @@
                 <div class="size-area"><span class="muted small">${t('sizeArea')}</span><b id="w-area">—</b></div>
               </div>
               ${lead.sizes && lead.size_w == null ? `<div class="muted small">${t('sizesOld', { s: esc(lead.sizes) })}</div>` : ''}
+            </div>
+            <div class="wide"><span class="label">${t('sizeExtraQ')}</span>
+              <div class="segment yes-no" role="radiogroup" data-yn="size_extra">
+                <label class="${lead.size_extra === 1 ? 'on' : ''}"><input type="radio" name="size_extra" value="1" ${lead.size_extra === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
+                <label class="${lead.size_extra === 0 ? 'on' : ''}"><input type="radio" name="size_extra" value="0" ${lead.size_extra === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
+              </div></div>
+            <div class="size-box size-extra" ${lead.size_extra === 1 ? '' : 'hidden'}><span class="label">${t('sizesExtra')}</span>
+              <div class="size-row">
+                <label class="size-in"><span class="muted small">${t('sizeWcm')}</span><input id="w-size2-w" name="size2_w" inputmode="decimal" value="${lead.size2_w != null ? esc(String(lead.size2_w).replace('.', ',')) : ''}" placeholder="50" ${dis}></label>
+                <span class="size-x">×</span>
+                <label class="size-in"><span class="muted small">${t('sizeHcm')}</span><input id="w-size2-h" name="size2_h" inputmode="decimal" value="${lead.size2_h != null ? esc(String(lead.size2_h).replace('.', ',')) : ''}" placeholder="30" ${dis}></label>
+                <span class="size-x">=</span>
+                <div class="size-area"><span class="muted small">${t('sizeArea')}</span><b id="w-area2">—</b></div>
+              </div>
+              <div class="size-total"><span>${t('sizesTotal')}</span><b id="w-area-total">—</b></div>
             </div>
             <div><label for="w-days">${t('prodDays')} *</label><select id="w-days" name="prod_days" ${dis}>
               <option value="" ${lead.prod_days ? '' : 'selected'}>${t('prodDaysChoose')}</option>
@@ -2388,21 +2407,22 @@
                 <label class="${lead.design_sample === 0 ? 'on' : ''}"><input type="radio" name="design_sample" value="0" ${lead.design_sample === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
               </div></div>
             <div class="wide design-samples" ${lead.design_need != null && lead.design_sample === 1 ? '' : 'hidden'}>
-              <div class="photos-head"><span class="muted small">${t('designSampleHint')}</span>${work ? `<label class="upload-btn"><input type="file" id="ds-sample" multiple hidden>${t('designSampleUpload')}</label>` : ''}</div>
+              <div class="photos-head"><span class="muted small">${t('designSampleHint')}</span>${work && !lead.design_status ? `<label class="upload-btn"><input type="file" id="ds-sample" multiple hidden>${t('designSampleUpload')}</label>` : ''}</div>
               <div class="muted small" id="ds-sample-status"></div>
-              ${designFilesHtml(lead.design_samples || [], designFileUrl, work ? 'data-del-sample' : '')}
+              ${designFilesHtml(lead.design_samples || [], designFileUrl, work && !lead.design_status ? 'data-del-sample' : '')}
             </div>
-            <div class="wide design-send" ${lead.design_need === 1 ? '' : 'hidden'}>
+            ${lead.design_status ? `<div class="wide design-send">
               ${lead.design_status ? `<div class="design-state"><span class="tag ${lead.design_status === 'done' ? 'ok' : lead.design_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('designStatusLabel')}: ${t('dst_' + lead.design_status)}</span> <span class="muted small">${t('designSent', { d: when(lead.design_sent_at) })}${lead.designer_name ? ' · ' + esc(lead.designer_name) : ''}</span></div>
                 ${lead.design_target ? `<div class="small" style="margin-top:6px">${t('designTarget')}: <b>${t('target_' + lead.design_target)}</b></div>` : ''}
                 ${lead.prod_status ? `<div class="design-state" style="margin-top:8px"><span class="tag ${lead.prod_status === 'done' ? 'ok' : lead.prod_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('target_' + lead.design_target)}: ${t('pst_' + lead.prod_status)}</span>${lead.worker_name ? ` <span class="muted small">${esc(lead.worker_name)}</span>` : ''}</div>` : ''}
                 ${(lead.prod_results || []).length ? `<div class="muted small" style="margin-top:10px">${t('resultTitle')}</div>${designFilesHtml(lead.prod_results, designFileUrl)}` : ''}
                 ${lead.design_comment ? `<div class="note"><div class="muted small">${t('designComment')}</div>${esc(lead.design_comment)}</div>` : ''}
-                ${(lead.design_kp || []).length || (lead.design_finals || []).length ? `<div class="muted small" style="margin-top:10px">${t('designFromDesigner')}</div>${designFilesHtml(lead.design_kp || [], leadPhotoUrl)}${designFilesHtml(lead.design_finals || [], designFileUrl)}` : ''}`
-                : work ? `<button type="button" class="primary" id="design-send">${t('designSend')}</button>` : ''}
-            </div>
+                ${(lead.design_kp || []).length || (lead.design_finals || []).length ? `<div class="muted small" style="margin-top:10px">${t('designFromDesigner')}</div>${designFilesHtml(lead.design_kp || [], leadPhotoUrl)}${designFilesHtml(lead.design_finals || [], designFileUrl)}` : ''}
+                ${notesHtml(lead.notes)}
+                ${can && lead.status !== 'lost' ? noteBoxHtml(false) : ''}`
+                : ''}
+            </div>` : ''}
           </div>
-          ${work ? `<div class="form-actions"><button type="submit">${t('save')}</button></div>` : ''}
           <div class="error" id="work-error"></div>
         </form>
       </div>
@@ -2453,7 +2473,8 @@
       if (!wForm) return {};
       const d = Object.fromEntries(new FormData(wForm));
       if (!('install' in d)) d.install = null;          // «Да/Нет» ещё не выбрано
-      for (const k of ['design_need', 'design_sample']) if (!(k in d)) d[k] = null;
+      for (const k of ['design_need', 'design_sample', 'size_extra']) if (!(k in d)) d[k] = null;
+      if (d.size_extra !== '1') { d.size2_w = ''; d.size2_h = ''; }
       if (d.install !== '1') d.install_location = '';
       return d;
     };
@@ -2466,7 +2487,7 @@
     }));
     // strict — для «Готово» и «Сохранить»: срок изготовления и «Нужна установка?» обязательны (отказ их не требует)
     const saveWork = async (silent, strict) => {
-      if (!work || !wForm) return true;
+      if (!work || !wForm || lead.design_status) return true;
       const data = workData();
       const errEl = main.querySelector('#work-error');
       if (strict && !data.prod_days) { errEl.textContent = t('err_prod_days_required'); wForm.prod_days.focus(); wForm.prod_days.classList.add('invalid'); return false; }
@@ -2484,22 +2505,35 @@
     };
     wForm?.addEventListener('submit', (ev) => { ev.preventDefault(); saveWork(false, true); });
     // Площадь: ширина × высота (в метрах) — считается сразу при вводе
+    // Дополнительный размер — в сантиметрах; «Общая площадь» = основная + дополнительная (м²)
     const drawArea = () => {
       const el = wForm?.querySelector('#w-area'); if (!el) return;
       const w = parseNum(wForm.size_w.value), h = parseNum(wForm.size_h.value);
-      el.textContent = w > 0 && h > 0 ? `${fmt(w * h)} ${t('sqm')}` : '—';
+      const a1 = w > 0 && h > 0 ? w * h : 0;
+      el.textContent = a1 ? `${fmt(a1)} ${t('sqm')}` : '—';
+      // Дополнительная площадь — в см² (15 × 5 см = 75 см²), в общей площади переводится в м² (75 см² = 0,0075 м²)
+      const w2 = parseNum(wForm.size2_w.value), h2 = parseNum(wForm.size2_h.value);
+      const cm2 = w2 > 0 && h2 > 0 ? w2 * h2 : 0;
+      const a2 = cm2 / 10000;
+      const fmt4 = (v) => (Math.round(v * 10000) / 10000).toLocaleString('ru-RU', { maximumFractionDigits: 4 });
+      wForm.querySelector('#w-area2').textContent = cm2 ? `${fmt(cm2)} ${t('sqcm')} = ${fmt4(a2)} ${t('sqm')}` : '—';
+      wForm.querySelector('#w-area-total').textContent = a1 + a2 ? `${fmt4(a1 + a2)} ${t('sqm')}` : '—';
     };
     drawArea();
-    wForm?.querySelectorAll('#w-size-w, #w-size-h').forEach((x) => x.addEventListener('input', drawArea));
+    wForm?.querySelectorAll('#w-size-w, #w-size-h, #w-size2-w, #w-size2-h').forEach((x) => x.addEventListener('input', drawArea));
     // Дизайн: «Да/Нет» — показать загрузку примера и кнопку «Отправить дизайнеру»
     wForm?.addEventListener('change', (ev) => {
       const g = ev.target.closest('[data-yn]');
-      if (!g || !['design_need', 'design_sample'].includes(g.dataset.yn)) return;
+      if (!g || !['design_need', 'design_sample', 'size_extra'].includes(g.dataset.yn)) return;
       g.querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
       const yes = ev.target.value === '1';
-      if (g.dataset.yn === 'design_need') {
+      if (g.dataset.yn === 'size_extra') {
+        wForm.querySelector('.size-extra').hidden = !yes;
+        if (yes) wForm.size2_w.focus();
+      } else if (g.dataset.yn === 'design_need') {
         // Сначала «Нужна дизайнерская услуга?», после ответа — «Есть пример или готовый дизайн?»
-        wForm.querySelector('.design-send').hidden = !yes;
+        const sendLabel = main.querySelector('#step-next .step-send');
+        if (sendLabel) sendLabel.hidden = !yes;
         wForm.querySelector('.design-sample-q').hidden = false;
         wForm.querySelector('.design-samples').hidden = wForm.querySelector('input[name="design_sample"]:checked')?.value !== '1';
       } else wForm.querySelector('.design-samples').hidden = !yes;
@@ -2518,13 +2552,8 @@
         try { await api('DELETE', `/api/design-files/${del.dataset.delSample}`); route(); } catch (err) { fail(err); }
         return;
       }
-      const send = e.target.closest('#design-send');
-      if (!send) return;
-      if (!(await saveWork(true, true))) return;
-      send.disabled = true;
-      try { await api('POST', `/api/leads/${id}/design-send`); toast(t('designSentOk')); route(); }
-      catch (err) { send.disabled = false; main.querySelector('#work-error').textContent = errText(err); }
     });
+    bindNoteBox(main, `/api/leads/${id}/design-notes`);
     wForm?.addEventListener('change', (ev) => { ev.target.closest('.invalid, select')?.classList.remove('invalid'); if (ev.target.name === 'install') wForm.querySelector('.yes-no').classList.remove('invalid'); });
 
     main.querySelector('.lead-actions')?.addEventListener('click', async (e) => {
@@ -2578,7 +2607,13 @@
       b.disabled = true;
       try {
         if (tab === 'main') {
-          if (!(await saveWork(true, true))) { main.querySelector('#work-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return; }
+          const toForm = () => main.querySelector('#work-form')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+          if (!(await saveWork(true, true))) { toForm(); return; }
+          // Нужна услуга дизайнера — информация сразу уходит дизайнеру
+          if (!lead.design_status && workData().design_need === '1') {
+            try { await api('POST', `/api/leads/${id}/design-send`); toast(t('designSentOk')); }
+            catch (err) { main.querySelector('#work-error').textContent = errText(err); toForm(); return; }
+          }
           if (lead.status === 'new') await api('POST', `/api/leads/${id}/status`, { status: 'in_work' });
           refreshBadge();
           location.hash = `#/lead/${id}/calc`;
@@ -3402,6 +3437,61 @@
     return ok;
   }
   // Плитки файлов: картинка — превью, PDF/CDR/другие — значок с расширением; файл открывается или скачивается
+  // Дополнительная информация и файлы: менеджер → дизайнеру, дизайнер → печатнику / фрезеровщику
+  function notesHtml(notes) {
+    if (!notes || !notes.length) return '';
+    return `<div class="notes-list"><div class="muted small">${t('notesTitle')}</div>${notes.map((n) => `
+      <div class="note-item">
+        <div class="note-head"><b>${n.kind === 'to_design' ? t('noteToDesign') : t('noteToTarget_' + (n.target === 'cutter' ? 'cutter' : 'printer'))}</b>
+          <span class="muted small">${esc(n.user_name || '—')} · ${when(n.created_at)}</span></div>
+        ${n.text ? `<div class="pre">${esc(n.text)}</div>` : ''}
+        ${designFilesHtml(n.files || [], designFileUrl)}
+      </div>`).join('')}</div>`;
+  }
+  // Кнопка «Отправить дополнительную информацию» → файл, комментарий (дизайнеру — ещё «Кому отправить файл») и «Отправить»
+  const noteBoxHtml = (withTarget, cur = '') => `<div class="note-box">
+      <button type="button" class="note-open">+ ${t(withTarget ? 'noteOpenProd' : 'noteOpenDesign')}</button>
+      <div class="note-form" hidden>
+        <div><label class="upload-btn"><input type="file" class="note-files" multiple hidden>${t('noteFile')}</label></div>
+        <div class="muted small note-chosen"></div>
+        <label>${t('noteComment')}</label>
+        <textarea class="note-text" rows="3" maxlength="3000" placeholder="${esc(t('noteCommentPh'))}"></textarea>
+        ${withTarget ? `<span class="label">${t('designTarget')} *</span>
+          <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('designTarget'))}">
+            ${['printer', 'cutter'].map((x) => `<label class="${cur === x ? 'on' : ''}"><input type="radio" name="note-target" value="${x}" ${cur === x ? 'checked' : ''}> ${t('target_' + x)}</label>`).join('')}
+          </div>` : ''}
+        <div class="muted small note-status"></div>
+        <div class="error note-error"></div>
+        <div class="form-actions"><button type="button" class="primary note-send">${t('noteSend')}</button></div>
+      </div>
+    </div>`;
+  function bindNoteBox(root, url) {
+    const box = root.querySelector('.note-box');
+    if (!box) return;
+    const err = box.querySelector('.note-error');
+    box.querySelector('.note-open').addEventListener('click', (e) => { e.currentTarget.hidden = true; box.querySelector('.note-form').hidden = false; });
+    box.querySelector('.note-files').addEventListener('change', (e) => { box.querySelector('.note-chosen').textContent = [...e.target.files].map((f) => f.name).join(', '); });
+    box.querySelectorAll('input[name="note-target"]').forEach((r) => r.addEventListener('change', () => {
+      r.closest('.segment').querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+    }));
+    box.querySelector('.note-send').addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      const files = [...box.querySelector('.note-files').files], text = box.querySelector('.note-text').value.trim();
+      const tg = box.querySelector('input[name="note-target"]');
+      const target = box.querySelector('input[name="note-target"]:checked')?.value || '';
+      err.textContent = '';
+      if (!files.length && !text) { err.textContent = t('err_note_empty'); return; }
+      if (tg && !target) { err.textContent = t('err_design_target_required'); return; }
+      b.disabled = true;
+      try {
+        const r = await api('POST', url, { text, target, files: files.length });
+        if (files.length) await uploadDesignFiles(`/api/lead-notes/${r.id}/files`, files, box.querySelector('.note-status'));
+        toast(t('noteSent'));
+        refreshBadge();
+        route();
+      } catch (ex) { b.disabled = false; err.textContent = errText(ex); }
+    });
+  }
   function designFilesHtml(list, urlOf, delAttr = '') {
     if (!list.length) return '';
     return `<div class="receipts design-files">${list.map((f) => {
@@ -3450,7 +3540,7 @@
             <td class="muted small m-date">${when(d.design_sent_at)}${isNew ? `<div class="age-text">${ageText(d.design_sent_at)}</div>` : ''}</td>
             <td class="m-title">${esc(d.service || '—')}${d.details ? `<div class="muted small clamp2">${esc(d.details)}</div>` : ''}</td>
             <td data-label="${esc(t('manager'))}">${esc(d.manager_name || '—')}</td>
-            <td class="m-status">${designTag(d.design_status)}${d.lead_lost ? `<div class="small muted">${t('designLeadLost')}</div>` : ''}</td>
+            <td class="m-status">${designTag(d.design_status)}${d.new_info ? ` <span class="tag lead-new">${t('designNewInfo')}</span>` : ''}${d.lead_lost ? `<div class="small muted">${t('designLeadLost')}</div>` : ''}</td>
           </tr>`;
         }).join('') : `<tr><td colspan="5" class="empty">${list.length ? t('noResults') : t('noDesigns')}</td></tr>`}</tbody>
       </table></div>`;
@@ -3494,7 +3584,8 @@
       <div class="card">
         <h2>${t('designSampleTitle')}</h2>
         ${d.design_samples.length ? designFilesHtml(d.design_samples, designFileUrl) : `<div class="receipt-empty">${t('designNoSample')}</div>`}
-      </div>`;
+      </div>
+      ${d.notes.some((n) => n.kind === 'to_design') ? `<div class="card">${notesHtml(d.notes.filter((n) => n.kind === 'to_design'))}</div>` : ''}`;
     const kp = `
       <div class="card">
         <div class="photos-head"><h2>${t('designKpTitle')}</h2>
@@ -3504,7 +3595,7 @@
         ${d.design_kp.length ? designFilesHtml(d.design_kp, leadPhotoUrl, canKp ? 'data-del-kp' : '') : `<div class="receipt-empty">${t('designKpNone')}</div>`}
       </div>`;
     const fin = `
-      ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_target ? 'designSentTo_' + d.design_target : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span> <button type="button" data-stage="final">${t('designReopen')}</button></div>` : ''}
+      ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_target ? 'designSentTo_' + d.design_target : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span></div>` : ''}
       <div class="card">
         <div class="photos-head"><h2>${t('designFinalTitle')}</h2>
           ${canFinal ? `<label class="upload-btn"><input type="file" id="fin-input" accept=".cdr,application/pdf,image/*" multiple hidden>${t('designFinalUpload')}</label>` : ''}</div>
@@ -3523,7 +3614,12 @@
           ${canFinal ? `<div class="form-actions"><button type="button" id="d-comment-save">${t('save')}</button></div>` : ''}
         </div>` : ''}
         ${st === 'final' ? `<div class="form-actions"><button type="button" class="btn-link" data-stage="kp">${t('designBackKp')}</button></div>` : ''}
-      </div>`;
+      </div>
+      ${st === 'done' ? `<div class="card">
+        ${d.notes.some((n) => n.kind === 'to_design') ? notesHtml(d.notes.filter((n) => n.kind === 'to_design')) : ''}
+        ${notesHtml(d.notes.filter((n) => n.kind === 'to_prod'))}
+        ${d.lead_lost ? '' : noteBoxHtml(true, d.design_target)}
+      </div>` : ''}`;
     const tabs = [['info', true], ['kp', kpOpen], ['final', finalOpen]];
     const main = shell('design', `
       ${backButton('#/design')}
@@ -3565,6 +3661,7 @@
         if (lb) lb.textContent = t('designSendTo_' + r.value);
         if (hn) hn.textContent = t('designSendTo_' + r.value + 'Hint'); } catch (err) { fail(err); }
     }));
+    bindNoteBox(main, `/api/design/${d.id}/notes`);
     main.querySelector('#d-comment-save')?.addEventListener('click', async () => {
       const v = main.querySelector('#d-comment').value;
       try { await api('PUT', `/api/design/${d.id}/meta`, { comment: v }); d.design_comment = v.trim(); toast(t('saved')); } catch (err) { fail(err); }
@@ -3636,7 +3733,7 @@
   async function viewWorkOrder(sec, id, tab) {
     const d = await api('GET', `/api/work/${id}`);
     // Заказ на резку не открывается в разделе печати и наоборот
-    if (d.design_target !== WORK_KIND[sec]) { location.hash = `#/${d.design_target === 'cutter' ? 'cut' : 'print'}-order/${d.id}`; return; }
+    if (!(d.kinds || [d.design_target]).includes(WORK_KIND[sec])) { location.hash = `#/${d.design_target === 'cutter' ? 'cut' : 'print'}-order/${d.id}`; return; }
     const st = d.prod_status;
     const fileOpen = st !== 'new';
     if (!['info', 'file'].includes(tab) || (tab === 'file' && !fileOpen)) tab = workStepTab(d);
@@ -3662,6 +3759,7 @@
           ${d.worker_name ? `<dt>${t('workDoneBy')}</dt><dd>${esc(d.worker_name)}</dd>` : ''}
         </dl>
         ${d.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFrom')}</div>${esc(d.design_comment)}</div>` : ''}
+        ${notesHtml(d.notes)}
       </div>`;
     const file = `
       ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t('workDoneBanner')}</b> <span class="muted small">${when(d.prod_done_at)}</span> <button type="button" data-stage="work">${t('workReopen')}</button></div>` : ''}
@@ -3670,6 +3768,7 @@
         <p class="muted small">${t('workFilesHint')}</p>
         ${d.design_finals.length ? designFilesHtml(d.design_finals, designFileUrl) : `<div class="receipt-empty">${t('designFinalNone')}</div>`}
         ${d.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFrom')}</div>${esc(d.design_comment)}</div>` : ''}
+        ${notesHtml(d.notes)}
       </div>`;
     const tabs = [['info', true], ['file', fileOpen]];
     const main = shell(sec, `

@@ -247,7 +247,26 @@ for (const [col, def] of [['size_w', 'REAL'], ['size_h', 'REAL'], ['design_targe
   if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
 }
 // Готовый дизайн без услуги дизайнера: копия картинки в изображениях КП (lead_photos)
+// Дополнительный размер к основному (в сантиметрах): нужен ли (1/0/NULL), ширина и высота
+for (const [col, def] of [['size_extra', 'INTEGER'], ['size2_w', 'REAL'], ['size2_h', 'REAL']]) {
+  if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
+}
 if (!hasColumn('lead_design_files', 'kp_photo_id')) db.exec('ALTER TABLE lead_design_files ADD COLUMN kp_photo_id INTEGER');
+// Дополнительная информация и файлы после отправки: to_design — менеджер → дизайнеру, to_prod — дизайнер → печатнику / фрезеровщику (target)
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lead_notes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    target TEXT NOT NULL DEFAULT '',
+    text TEXT NOT NULL DEFAULT '',
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE INDEX IF NOT EXISTS lead_notes_lead ON lead_notes(lead_id);
+`);
+// Файлы дополнительной информации — lead_design_files kind 'extra' со ссылкой на запись
+if (!hasColumn('lead_design_files', 'note_id')) db.exec('ALTER TABLE lead_design_files ADD COLUMN note_id INTEGER');
 // Производство (печатник / фрезеровщик-лазерщик): '' — ещё не передан, new — новый, work — в работе, result — загрузка результата, done — завершён
 for (const [col, def] of [['prod_status', "TEXT NOT NULL DEFAULT ''"], ['prod_sent_at', "TEXT NOT NULL DEFAULT ''"], ['prod_done_at', "TEXT NOT NULL DEFAULT ''"], ['prod_user_id', 'INTEGER']]) {
   if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
@@ -956,7 +975,7 @@ route('GET', '/api/leads/counts', (req) => {
   // Дизайн-заказы: новые, отправленные после последнего посещения раздела
   const design = canSection(u, 'design') ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE design_status = 'new' AND id > ?").get(seen.seen_design_id).c : 0;
   const prodNew = (kind, seenId) => (workKinds(u).includes(kind)
-    ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE prod_status = 'new' AND design_target = ? AND id > ?").get(kind, seenId).c : 0);
+    ? db.prepare(`SELECT COUNT(*) AS c FROM leads l WHERE l.prod_status = 'new' AND ${WORK_OF_KIND} AND l.id > ?`).get(kind, kind, seenId).c : 0);
   return { new: n, projects, done, design, print: prodNew('printer', seen.seen_work_id), cut: prodNew('cutter', seen.seen_cut_id) };
 });
 route('POST', '/api/seen', async (req) => {
@@ -1034,6 +1053,7 @@ route('GET', '/api/leads/:id', (req, p) => {
   // второй чек можно добавить, пока проект (если есть) не готов
   lead.project_done = db.prepare('SELECT stage FROM projects WHERE lead_id = ?').get(lead.id)?.stage === 'done';
   Object.assign(lead, designFilesOf(lead.id));
+  lead.notes = notesOf(lead.id, ['to_design', 'to_prod']);
   lead.worker_name = lead.prod_user_id ? (db.prepare('SELECT name FROM users WHERE id = ?').get(lead.prod_user_id)?.name || '') : '';
   lead.designer_name = lead.designer_id ? (db.prepare('SELECT name FROM users WHERE id = ?').get(lead.designer_id)?.name || '') : '';
   lead.events = db.prepare(`SELECT e.*, u.name AS user_name FROM lead_events e LEFT JOIN users u ON u.id = e.user_id
@@ -1067,8 +1087,15 @@ route('PUT', '/api/leads/:id', async (req, p) => {
       if (b[k] === '' || b[k] === null) next[k] = null;
       else { const v = num(b[k]); if (v <= 0 || v > 1000) throw new HttpError(400, 'bad_number'); next[k] = Math.round(v * 1000) / 1000; }
     }
+    // Дополнительный размер — в сантиметрах
+    if (has('size_extra')) next.size_extra = b.size_extra === '' || b.size_extra === null ? null : (b.size_extra === true || b.size_extra === 1 || b.size_extra === '1' ? 1 : 0);
+    for (const k of ['size2_w', 'size2_h']) if (has(k)) {
+      if (b[k] === '' || b[k] === null) next[k] = null;
+      else { const v = num(b[k]); if (v <= 0 || v > 100000) throw new HttpError(400, 'bad_number'); next[k] = Math.round(v * 10) / 10; }
+    }
+    if (next.size_extra !== 1) { next.size2_w = null; next.size2_h = null; }
     // Ширина × высота — текст размеров с площадью (его видят дизайнер, шаблон и проект)
-    if ((has('size_w') || has('size_h')) && next.size_w && next.size_h) next.sizes = sizesText(next.size_w, next.size_h);
+    if (['size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h'].some(has) && next.size_w && next.size_h) next.sizes = sizesText(next);
     if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
     if (has('next_call_at')) next.next_call_at = /^\d{4}-\d{2}-\d{2}(T\d{2}:\d{2})?$/.test(String(b.next_call_at)) ? String(b.next_call_at) : '';
     if (has('prod_days')) {
@@ -1081,6 +1108,10 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     for (const k of ['design_need', 'design_sample']) if (has(k)) next[k] = b[k] === '' || b[k] === null ? null : (b[k] === true || b[k] === 1 || b[k] === '1' ? 1 : 0);
     // Заказ уже у дизайнера — от услуги дизайна отказаться нельзя
     if (cur.design_status && next.design_need !== 1) next.design_need = 1;
+    // Заказ уже у дизайнера — детали заказа не меняются (дополнения — через «Отправить дополнительную информацию»)
+    if (cur.design_status && ['details', 'size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h', 'prod_days', 'install', 'design_sample']
+      .some((k) => has(k) && (next[k] ?? null) !== (cur[k] ?? null))) throw new HttpError(409, 'lead_locked_design');
+    if (cur.design_status && has('install_location') && str(b.install_location, 300) !== (cur.install_location || '')) throw new HttpError(409, 'lead_locked_design');
     if (next.install !== 1) next.install_location = '';
     if (next.install === 1 && has('install') && !next.install_location) throw new HttpError(400, 'install_location_required');
     if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
@@ -1095,13 +1126,13 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   else if (!next.client_name && !next.company) throw new HttpError(400, 'required');
   if (!next.service) throw new HttpError(400, 'required');
   db.prepare(`UPDATE leads SET client_name = ?, company = ?, client_type = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
-    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, prod_days = ?, install = ?, install_location = ?, design_need = ?, design_sample = ?, size_w = ?, size_h = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
-    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.prod_days ?? null, next.install ?? null, next.install_location || '', next.design_need ?? null, next.design_sample ?? null, next.size_w ?? null, next.size_h ?? null, p.id);
+    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, prod_days = ?, install = ?, install_location = ?, design_need = ?, design_sample = ?, size_w = ?, size_h = ?, size_extra = ?, size2_w = ?, size2_h = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
+    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.prod_days ?? null, next.install ?? null, next.install_location || '', next.design_need ?? null, next.design_sample ?? null, next.size_w ?? null, next.size_h ?? null, next.size_extra ?? null, next.size2_w ?? null, next.size2_h ?? null, p.id);
   syncSampleToOffer(p.id);
   if (next.manager_id !== cur.manager_id) {
     const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
     leadEvent(p.id, u.id, 'assigned', m ? m.name : '');
-  } else if (['client_name', 'company', 'client_type', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at', 'prod_days', 'install', 'install_location', 'design_need', 'design_sample', 'size_w', 'size_h'].some((k) => next[k] !== cur[k])) {
+  } else if (['client_name', 'company', 'client_type', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at', 'prod_days', 'install', 'install_location', 'design_need', 'design_sample', 'size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h'].some((k) => next[k] !== cur[k])) {
     leadEvent(p.id, u.id, 'edited');
   }
   return { ok: true };
@@ -1459,7 +1490,17 @@ route('DELETE', '/api/leads/:id', (req, p) => {
 });
 
 const sqmFmt = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
-const sizesText = (w, h) => `${sqmFmt(w)} × ${sqmFmt(h)} м = ${sqmFmt(w * h)} м²`;
+// «2,2 × 2,8 м = 6,16 м²»; с дополнительным размером (см): «… + доп. 50 × 30 см = 0,15 м²; всего 6,31 м²»
+function sizesText(l) {
+  const main = l.size_w * l.size_h;
+  let s = `${sqmFmt(l.size_w)} × ${sqmFmt(l.size_h)} м = ${sqmFmt(main)} м²`;
+  if (l.size_extra === 1 && l.size2_w && l.size2_h) {
+    const cm2 = l.size2_w * l.size2_h, extra = cm2 / 10000;
+    const f4 = (v) => String(Math.round(v * 10000) / 10000).replace('.', ',');
+    s += `; доп. ${sqmFmt(l.size2_w)} × ${sqmFmt(l.size2_h)} см = ${sqmFmt(cm2)} см² (${f4(extra)} м²); всего ${f4(main + extra)} м²`;
+  }
+  return s;
+}
 // Готовый дизайн от менеджера без услуги дизайнера: картинки автоматически попадают в КП заказа
 function syncSampleToOffer(leadId) {
   const lead = db.prepare('SELECT id, status, offer, design_need, design_sample FROM leads WHERE id = ?').get(leadId);
@@ -1486,7 +1527,7 @@ const DESIGN_TARGETS = ['printer', 'cutter'];
 // Менеджер отмечает «Нужна услуга дизайна» и отправляет заказ дизайнеру. Дизайнер видит только данные заказа
 // (без клиента): что договорились, размеры, срок, пример дизайна. Этапы у дизайнера:
 // new — новый → kp — дизайн для КП (картинки сразу попадают в КП заказа) → final — финальный дизайн (CorelDRAW) → done — готов.
-const DESIGN_FLOW = { new: ['kp'], kp: ['final'], final: ['done', 'kp'], done: ['final'] };
+const DESIGN_FLOW = { new: ['kp'], kp: ['final'], final: ['done', 'kp'], done: [] };
 const DESIGN_FILE_MAX = 50 * 1024 * 1024;
 // Пример дизайна: картинки, PDF, CorelDRAW и другие файлы (неизвестные типы только скачиваются)
 const INLINE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
@@ -1523,6 +1564,16 @@ function saveDesignFile(req, data, leadId, kind, u) {
     .run(leadId, kind, file, mime, original, u.id);
   return Number(lastInsertRowid);
 }
+// Дополнительная информация заказа с файлами; targets — только записи для этих получателей
+function notesOf(leadId, kinds, targets = null) {
+  const files = db.prepare("SELECT id, note_id, mime, original_name, created_at FROM lead_design_files WHERE lead_id = ? AND kind = 'extra' ORDER BY id").all(leadId);
+  return db.prepare('SELECT n.*, u.name AS user_name FROM lead_notes n LEFT JOIN users u ON u.id = n.user_id WHERE n.lead_id = ? ORDER BY n.id').all(leadId)
+    .filter((n) => kinds.includes(n.kind) && (!targets || targets.includes(n.target)))
+    .map((n) => ({ id: n.id, kind: n.kind, target: n.target, text: n.text, user_name: n.user_name || '', created_at: n.created_at, files: files.filter((f) => f.note_id === n.id) }));
+}
+function addNote(leadId, kind, target, text, u) {
+  return Number(db.prepare('INSERT INTO lead_notes (lead_id, kind, target, text, user_id) VALUES (?, ?, ?, ?, ?)').run(leadId, kind, target, text, u.id).lastInsertRowid);
+}
 function designFilesOf(leadId) {
   const files = db.prepare('SELECT id, kind, mime, original_name, created_at FROM lead_design_files WHERE lead_id = ? ORDER BY id').all(leadId);
   return {
@@ -1534,13 +1585,16 @@ function designFilesOf(leadId) {
 }
 const canDesign = (u) => canSection(u, 'design');
 const DESIGN_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.design_sample, l.design_status, l.design_sent_at,
-    l.design_done_at, l.status, l.size_w, l.size_h, l.design_target, l.design_comment, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name
+    l.design_done_at, l.status, l.size_w, l.size_h, l.design_target, l.design_comment, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
+    (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_design') AS note_in_at,
+    (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_prod') AS note_out_at
   FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id`;
 // Данные для дизайнера: без имени, телефона, компании и адреса клиента
 const designView = (l) => ({
   id: l.id, service: l.service, details: l.details, sizes: l.sizes, prod_days: l.prod_days, install: l.install, design_sample: l.design_sample,
   design_status: l.design_status, design_sent_at: l.design_sent_at, design_done_at: l.design_done_at, lead_lost: l.status === 'lost', size_w: l.size_w, size_h: l.size_h, design_target: l.design_target, design_comment: l.design_comment,
   manager_name: fullName(l.manager_first, l.manager_last) || l.manager_name || '', designer_name: l.designer_name || '',
+  new_info: !!l.note_in_at && (l.design_status === 'done' || l.design_status === 'final') && l.note_in_at > (l.design_status === 'done' ? l.design_done_at : '') && l.note_in_at > (l.note_out_at || ''),
 });
 function designLead(req, id) {
   const u = requireSection(req, 'design');
@@ -1554,7 +1608,7 @@ route('GET', '/api/design', (req) => {
 });
 route('GET', '/api/design/:id', (req, p) => {
   const { lead } = designLead(req, p.id);
-  return { ...designView(lead), ...designFilesOf(lead.id) };
+  return { ...designView(lead), ...designFilesOf(lead.id), notes: notesOf(lead.id, ['to_design', 'to_prod']) };
 });
 // Переход по этапам: «Готов дизайн к КП» и «Готов финальный дизайн» требуют загруженных файлов
 route('POST', '/api/design/:id/stage', async (req, p) => {
@@ -1646,7 +1700,9 @@ const PROD_FLOW = { new: ['work'], work: ['done'], result: ['done', 'work'], don
 // Свой заказ производства: печатник — получатель printer, фрезеровщик — cutter, руководство — любой
 // Печать (printer) — раздел print, резка (cutter) — раздел cut; руководство видит оба раздела, но каждый отдельно
 const workKinds = (u) => [canSection(u, 'print') && 'printer', canSection(u, 'cut') && 'cutter'].filter(Boolean);
-const canWorkOn = (u, lead) => !!lead.prod_status && workKinds(u).includes(lead.design_target);
+const leadWorkKinds = (lead) => [...new Set([lead.design_target, ...db.prepare("SELECT DISTINCT target FROM lead_notes WHERE lead_id = ? AND kind = 'to_prod'").all(lead.id).map((r) => r.target)])];
+const canWorkOn = (u, lead) => !!lead.prod_status && leadWorkKinds(lead).some((k) => workKinds(u).includes(k));
+const WORK_OF_KIND = "(l.design_target = ? OR EXISTS (SELECT 1 FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_prod' AND n.target = ?))";
 // kind — какой раздел открыт (printer / cutter); без доступа к нему — 403
 function workKindOf(req, u) {
   const kind = new URL(req.url, 'http://x').searchParams.get('kind');
@@ -1670,13 +1726,13 @@ function workLead(req, id) {
 route('GET', '/api/work', (req) => {
   const u = requireUser(req);
   const kind = workKindOf(req, u);
-  return db.prepare(`${WORK_SQL} WHERE l.prod_status <> '' AND l.design_target = ? ORDER BY l.id DESC`).all(kind).map(workView);
+  return db.prepare(`${WORK_SQL} WHERE l.prod_status <> '' AND ${WORK_OF_KIND} ORDER BY l.id DESC`).all(kind, kind).map(workView);
 });
 route('GET', '/api/work/:id', (req, p) => {
-  const { lead } = workLead(req, p.id);
+  const { u, lead } = workLead(req, p.id);
   const f = designFilesOf(lead.id);
   // Картинки для КП печатнику и фрезеровщику не показываются — только финальный файл
-  return { ...workView(lead), design_finals: f.design_finals, prod_results: f.prod_results };
+  return { ...workView(lead), kinds: leadWorkKinds(lead), design_finals: f.design_finals, prod_results: f.prod_results, notes: notesOf(lead.id, ['to_prod'], isFull(u) ? null : workKinds(u)) };
 });
 route('POST', '/api/work/:id/stage', async (req, p) => {
   const { u, lead } = workLead(req, p.id);
@@ -1706,6 +1762,7 @@ route('POST', '/api/leads/:id/design-files', async (req, p) => {
   if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
   const lead = getLead(p.id);
   if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  if (lead.design_status) throw new HttpError(409, 'lead_locked_design');
   const data = await readUpload(req, DESIGN_FILE_MAX, 'design_too_large');
   const id = saveDesignFile(req, data, lead.id, 'sample', u);
   syncSampleToOffer(lead.id);
@@ -1733,7 +1790,10 @@ route('GET', '/api/design-files/:id', (req, p, res) => {
   const f = db.prepare('SELECT * FROM lead_design_files WHERE id = ?').get(p.id);
   if (!f) throw new HttpError(404, 'not_found');
   const lead = getLead(f.lead_id);
-  if (!canSeeLeadFiles(u) && !(canDesign(u) && lead.design_status) && !(f.kind !== 'sample' && canWorkOn(u, lead))) throw new HttpError(403, 'forbidden');
+  const note = f.kind === 'extra' ? db.prepare('SELECT kind, target FROM lead_notes WHERE id = ?').get(f.note_id) : null;
+  const workerOk = f.kind === 'extra' ? !!(note && note.kind === 'to_prod' && lead.prod_status && workKinds(u).includes(note.target))
+    : f.kind !== 'sample' && canWorkOn(u, lead);
+  if (!canSeeLeadFiles(u) && !(canDesign(u) && lead.design_status) && !workerOk) throw new HttpError(403, 'forbidden');
   const full = path.join(UPLOADS, path.basename(f.file));
   if (!fs.existsSync(full)) throw new HttpError(404, 'not_found');
   const inline = INLINE_TYPES.includes(f.mime);
@@ -1754,6 +1814,10 @@ route('DELETE', '/api/design-files/:id', (req, p) => {
   if (f.kind === 'sample') {
     if (!canSection(u, 'leads') || !canProcessLeads(u)) throw new HttpError(403, 'forbidden');
     if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+    if (lead.design_status) throw new HttpError(409, 'lead_locked_design');
+  } else if (f.kind === 'extra') {
+    // Отправленную дополнительную информацию не удаляют
+    throw new HttpError(403, 'forbidden');
   } else if (f.kind === 'result') {
     if (!canWorkOn(u, lead)) throw new HttpError(403, 'forbidden');
     if (lead.prod_status !== 'result') throw new HttpError(409, 'bad_stage');
@@ -1775,6 +1839,47 @@ route('DELETE', '/api/design-files/:id', (req, p) => {
   db.prepare('DELETE FROM lead_design_files WHERE id = ?').run(f.id);
   fs.rm(path.join(UPLOADS, path.basename(f.file)), { force: true }, () => {});
   return { ok: true };
+});
+
+// ---------- Дополнительная информация и файлы ----------
+// Менеджер → дизайнеру (после отправки заказа дизайнеру)
+route('POST', '/api/leads/:id/design-notes', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const lead = getLead(p.id);
+  if (!lead.design_status) throw new HttpError(409, 'design_not_sent');
+  if (lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  const b = await readBody(req);
+  const text = str(b.text, 3000);
+  if (!text && !(Number(b.files) > 0)) throw new HttpError(400, 'note_empty');
+  const id = addNote(lead.id, 'to_design', '', text, u);
+  leadEvent(lead.id, u.id, 'note_design', text);
+  return { id };
+});
+// Дизайнер → печатнику или фрезеровщику / лазерщику (после отправки финального дизайна)
+route('POST', '/api/design/:id/notes', async (req, p) => {
+  const { u, lead } = designLead(req, p.id);
+  if (lead.design_status !== 'done') throw new HttpError(409, 'bad_stage');
+  const b = await readBody(req);
+  if (!DESIGN_TARGETS.includes(b.target)) throw new HttpError(409, 'design_target_required');
+  const text = str(b.text, 3000);
+  if (!text && !(Number(b.files) > 0)) throw new HttpError(400, 'note_empty');
+  const id = addNote(lead.id, 'to_prod', b.target, text, u);
+  // Производство снова получает заказ как новый, если уже закончило
+  db.prepare("UPDATE leads SET prod_status = 'new', prod_sent_at = datetime('now'), prod_done_at = '' WHERE id = ? AND prod_status IN ('', 'done')").run(lead.id);
+  leadEvent(lead.id, u.id, 'note_prod', b.target);
+  return { id };
+});
+// Файлы к записи загружает её автор сразу после отправки
+route('POST', '/api/lead-notes/:id/files', async (req, p) => {
+  const u = requireUser(req);
+  const n = db.prepare('SELECT * FROM lead_notes WHERE id = ?').get(p.id);
+  if (!n || n.user_id !== u.id) throw new HttpError(404, 'not_found');
+  if (Date.now() - Date.parse(n.created_at.replace(' ', 'T') + 'Z') > 30 * 60 * 1000) throw new HttpError(409, 'note_closed');
+  const data = await readUpload(req, DESIGN_FILE_MAX, 'design_too_large');
+  const fid = saveDesignFile(req, data, n.lead_id, 'extra', u);
+  db.prepare('UPDATE lead_design_files SET note_id = ? WHERE id = ?').run(n.id, fid);
+  return { id: fid };
 });
 
 // ---------- База клиентов ----------
@@ -1898,7 +2003,7 @@ route('POST', '/api/admin/clear-orders', async (req) => {
   try {
     // Позиции, фото, события и чеки удаляются вместе с проектами и заявками (ON DELETE CASCADE)
     db.exec('DELETE FROM projects; DELETE FROM leads;');
-    db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects', 'leads', 'project_items', 'lead_items', 'project_photos', 'lead_photos', 'lead_receipts', 'lead_events', 'project_events', 'lead_design_files')");
+    db.exec("DELETE FROM sqlite_sequence WHERE name IN ('projects', 'leads', 'project_items', 'lead_items', 'project_photos', 'lead_photos', 'lead_receipts', 'lead_events', 'project_events', 'lead_design_files', 'lead_notes')");
     db.exec("UPDATE users SET seen_lead_id = 0, seen_project_id = 0, seen_done_at = '', seen_design_id = 0, seen_work_id = 0, seen_cut_id = 0");
     db.exec('COMMIT');
   } catch (err) { db.exec('ROLLBACK'); throw err; }
@@ -2100,7 +2205,7 @@ async function handle(req, res) {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (!pathname.startsWith('/api/')) return serveStatic(req, res);
   // Запросы, меняющие данные, принимаем только как JSON — это защищает от подделки форм с чужих сайтов
-  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos|final-receipt|design-files)$/.test(pathname) || /^\/api\/design\/\d+\/(kp|final)$/.test(pathname) || /^\/api\/work\/\d+\/result$/.test(pathname) || pathname === '/api/profile/avatar');
+  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos|final-receipt|design-files)$/.test(pathname) || /^\/api\/design\/\d+\/(kp|final)$/.test(pathname) || /^\/api\/work\/\d+\/result$/.test(pathname) || /^\/api\/lead-notes\/\d+\/files$/.test(pathname) || pathname === '/api/profile/avatar');
   if (req.method !== 'GET' && !isPhotoUpload && !(req.headers['content-type'] || '').includes('application/json')) {
     return send(res, 415, { error: 'json_only' });
   }

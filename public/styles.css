@@ -1417,3 +1417,21 @@ tr.age-day .age-text { color: #a00000; }
 .pj-prod-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .pj-prod-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 800px) { .pj-prod-grid { grid-template-columns: 1fr; } }
+
+/* Дополнительный размер (см) и общая площадь */
+.size-extra { margin-top: -4px; }
+.size-total { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 10px; padding: 10px 14px; border-radius: 10px; background: var(--ok-bg); color: var(--ok); }
+.size-total b { font-size: 18px; white-space: nowrap; }
+.step-next-btn .step-send { font-weight: 600; }
+
+/* Детали заказа после отправки дизайнеру и дополнительная информация */
+.lock-note { margin: 0 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--bg); color: var(--text-2); font-size: 13px; }
+.notes-list { display: flex; flex-direction: column; gap: 10px; margin-top: 14px; }
+.note-item { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; }
+.note-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.note-item .pre { white-space: pre-wrap; }
+.note-box { margin-top: 14px; }
+.note-form { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 12px; border: 1px dashed var(--line); border-radius: 10px; }
+.note-form textarea { width: 100%; }
+.note-form[hidden], .note-open[hidden] { display: none; }
+.size-extra .size-area b { white-space: normal; }
