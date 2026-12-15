@@ -1661,7 +1661,9 @@
             <div class="of-what-pre">${esc(F.greet(o.to))} ${esc(F.lead(brand))}</div>
             <textarea id="of-what" rows="5" maxlength="2000" placeholder="${esc(t('ofWhatPh'))}">${esc(o.what)}</textarea></div></div>`)}
         ${section(t('ofSecImages'), `<div class="of-photos" id="of-slots"></div>
-          ${isAdmin() ? `<label class="upload-btn" style="margin-top:10px"><input type="file" id="of-up" accept="image/*" multiple hidden>${t('ofUploadPhotos')}</label>` : ''}`, t(isAdmin() ? 'ofImagesHint' : 'ofImagesHintSales'))}
+          ${cfg.designConfirm ? `<div class="of-confirm"><p class="muted small">${cfg.designConfirm.at ? t('ofConfirmedAt', { d: when(cfg.designConfirm.at) }) : t('ofConfirmHint')}</p>
+            <button type="button" class="primary" id="of-confirm">${t('ofConfirmSend')}</button></div>` : ''}
+          ${isAdmin() || cfg.canUpload ? `<label class="upload-btn" style="margin-top:10px"><input type="file" id="of-up" accept="image/*" multiple hidden>${t('ofUploadPhotos')}</label>` : ''}`, t(isAdmin() ? 'ofImagesHint' : cfg.canUpload ? 'ofImagesHintOwn' : 'ofImagesHintSales'))}
         ${section(t('ofSecPrice'), `
           <div class="of-col-toggles"><span class="muted">${t('ofShowCols')}</span>
             ${[['showUnit', 'unit'], ['showQty', 'colQty'], ['showPrice', 'ofUnitPrice']].map(([k, label]) => `<label class="check"><input type="checkbox" data-col="${k}" ${o[k] ? 'checked' : ''}> ${t(label)}</label>`).join('')}</div>
@@ -1769,12 +1771,20 @@
         area.querySelector('#of-slots').innerHTML = o.images.length ? o.images.map((im, i) => `
           <figure class="of-photo" data-i="${i}">
             <img src="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" alt="">
+            <a class="ph-dl" href="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" download title="${esc(t('designDownload'))}" aria-label="${esc(t('designDownload'))}">⬇</a>
             <button type="button" class="icon ph-del" data-drop title="${t('ofRemovePhoto')}" aria-label="${t('ofRemovePhoto')}">✕</button>
           </figure>`).join('') : `<div class="receipt-empty">${t('ofNoImages')}</div>`;
       };
       drawSlots();
       const slots = area.querySelector('#of-slots');
       const dropPhoto = (id) => { if (id) cfg.deletePhoto(id).catch(() => {}); };
+      area.querySelector('#of-confirm')?.addEventListener('click', async (e) => {
+        const b = e.currentTarget;
+        const ids = o.images.map((im) => Number(photoNo(im.photo_id))).filter((x) => x > 0);
+        if (!ids.length) { toast(t('err_design_confirm_empty'), true); return; }
+        b.disabled = true;
+        try { await save(); await cfg.designConfirm.send(ids); toast(t('ofConfirmed')); route(); } catch (err) { b.disabled = false; fail(err); }
+      });
       slots.addEventListener('click', (e) => {
         const fig = e.target.closest('.of-photo'); if (!fig || !e.target.closest('[data-drop]')) return;
         const i = Number(fig.dataset.i);
@@ -1854,6 +1864,7 @@
     try { await api('POST', '/api/seen', { section }); } catch {}
     refreshBadge();
   }
+  let lastCounts = null;
   async function refreshBadge() {
     if (!state.user) return;
     const leadEl = document.getElementById('lead-badge'), projEl = document.getElementById('project-badge');
@@ -1861,7 +1872,12 @@
     try {
       const c = await api('GET', '/api/leads/counts');
       const set = (el, n) => { if (!el) return; el.textContent = n > 99 ? '99+' : n; el.hidden = !n; };
-      const leads = canProcessLeads() ? c.new : 0;
+      const leads = c.new || 0;
+      const key = JSON.stringify(c);
+      // Пришло новое, а сотрудник смотрит список — перерисовываем, чтобы загорелась вкладка
+      if (lastCounts && key !== lastCounts && /^#\/(leads|design|print|cut)(\/[a-z_]+)?$/.test(location.hash)
+        && !document.querySelector('.modal, dialog[open]') && !(document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.value)) { lastCounts = key; route(); return; }
+      lastCounts = key;
       set(leadEl, leads);
       set(projEl, c.projects || 0);
       set(document.getElementById('done-badge'), c.done || 0);
@@ -1874,7 +1890,7 @@
       document.title = (all ? `(${all}) ` : '') + 'LevelPrint CRM';
     } catch {}
   }
-  if (!window.__badgeTimer) window.__badgeTimer = setInterval(() => { if (!document.hidden) refreshBadge(); }, 30000);
+  if (!window.__badgeTimer) window.__badgeTimer = setInterval(() => { if (!document.hidden) refreshBadge(); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBadge(); });
 
   // На каком шаге заказ: новый — карточка; в процессе — калькуляция, а если она готова — КП;
@@ -1959,6 +1975,14 @@
       } catch (err) { if (fin) fin.disabled = false; fail(err); }
     });
   }
+  // Красный счётчик «новое» на вкладке и отметка «просмотрено» при открытии вкладки
+  const hotCount = (n) => (n ? ` <span class="count hot" title="${esc(t('newActivity'))}">${n}</span>` : '');
+  async function markLeadsSeen(section, list) {
+    const ids = list.filter((x) => x.unseen).map((x) => x.id);
+    if (!ids.length) return;
+    try { await api('POST', '/api/seen-leads', { section, ids }); } catch {}
+    refreshBadge();
+  }
   // Этап заказа в списках «Дизайн», «Печать», «Резка», «Монтаж», «Завершённые»
   function workStageHtml(l) {
     const s = l.work_stage, sub = l.work_sub;
@@ -1972,9 +1996,9 @@
     const clickable = canProcessLeads() && (!opt.stage || isAdmin());
     const rowOpen = (l) => clickable && (l.work_stage !== 'done' || isAdmin());
     return `<div class="table-wrap"><table class="table leads-table m-cards">
-      <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th>${opt.kp ? `<th>${t('kpImgCol')}</th>` : ''}<th>${t(opt.stage ? 'colStage' : 'colStatus')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
+      <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th>${opt.kp ? `<th class="kp-col">${t('kpImgCol')}</th>` : ''}<th>${t(opt.stage ? 'colStage' : 'colStatus')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
       <tbody>${list.length ? list.map((l) => `
-        <tr class="${rowOpen(l) ? 'click' : ''} ${ageClass(l)}" ${rowOpen(l) ? `data-lead="${l.id}" data-step="${leadStepTab(l)}"${l.work_stage === 'done' && l.project_id ? ` data-href="#/project/${Number(l.project_id)}"` : ''}` : ''} ${l.status === 'new' && l.created_at ? `data-age="${esc(l.created_at)}"` : ''}>
+        <tr class="${rowOpen(l) ? 'click' : ''} ${ageClass(l)} ${l.unseen ? 'row-hot' : ''}" ${rowOpen(l) ? `data-lead="${l.id}" data-step="${leadStepTab(l)}"${l.work_stage === 'done' && l.project_id ? ` data-href="#/project/${Number(l.project_id)}"` : ''}` : ''} ${l.status === 'new' && l.created_at ? `data-age="${esc(l.created_at)}"` : ''}>
           <td class="m-no"><b>${leadNo(l.id)}</b></td>
           <td class="muted small m-date">${when(l.created_at)}${l.status === 'new' && l.created_at ? `<div class="age-text">${ageText(l.created_at)}</div>` : ''}</td>
           <td class="m-title">${esc(leadClient(l) || '—')}</td>
@@ -1982,7 +2006,7 @@
           <td data-label="${esc(t('service'))}">${esc(l.service)}</td>
           <td class="${l.manager_name ? '' : 'muted'}" data-label="${esc(t('manager'))}">${esc(l.manager_name || t('notAssigned'))}</td>
           <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? `<b>${money(l.total)}</b>` : '<span class="muted">—</span>'}</td>
-          ${opt.kp ? `<td data-label="${esc(t('kpImgCol'))}">${l.kp_images ? `<span class="tag ok">${t('kpHas')}</span>` : `<span class="tag lead-lost">${t('kpNone')}</span>`}</td>` : ''}
+          ${opt.kp ? `<td class="kp-col" data-label="${esc(t('kpImgCol'))}">${l.kp_images ? `<span class="tag ok">${t('kpHas')}</span>` : `<span class="tag lead-lost">${t('kpNone')}</span>`}</td>` : ''}
           <td class="m-status">${opt.stage ? workStageHtml(l) : statusTag(l.status)}${l.next_call_at && ['new', 'in_work', 'agreed'].includes(l.status)
             ? `<div class="small ${isOverdue(l) ? 'overdue' : 'muted'}">${t('nextCall')}: ${whenLocal(l.next_call_at)}</div>` : ''}${l.project_number && has('projects') ? `<div class="small muted">${t('project')} №${esc(l.project_number)}</div>` : ''}${l.status === 'won' ? `<div class="pay-cell small ${l.paid_full ? 'ok' : 'bad'}">${t('paidPct', { p: fmt(l.paid_full ? 100 : Number(l.pay_percent) || 0) })}</div>` : ''}</td>
           ${isAdmin() ? `<td class="num m-del"><button class="icon" data-del-lead="${l.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button></td>` : ''}
@@ -2142,7 +2166,7 @@
         <div class="actions">${has('callcenter') ? `<a class="btn-link primary" href="#/callcenter">+ ${t('newLeadTitle')}</a>` : ''}</div>
       </div>
       <nav class="tabs" role="tablist">
-        ${LEAD_FILTERS.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}${f === LEAD_STAGE_FILTERS[0] ? ' tab-sep' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`; }).join('')}
+        ${LEAD_FILTERS.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}${f === LEAD_STAGE_FILTERS[0] ? ' tab-sep' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(base.filter(fits(f)).filter((l) => l.unseen).length) : ''}</a>`; }).join('')}
       </nav>
       <div class="card">
         <div class="toolbar">
@@ -2176,11 +2200,12 @@
       const stageList = LEAD_STAGE_FILTERS.includes(filter);
       if (filter === 'install') { listEl.innerHTML = installListHtml(list); return; }
       listEl.innerHTML = (stageList ? `<p class="muted small stage-list-hint">${t('stageListHint')}</p>` : '')
-        + leadTable(list, leads.length ? (leadsView.period !== 'all' ? t('noLeadsPeriod') : t('noResults')) : t('noLeads'), { stage: stageList, kp: filter === 'won' });
+        + leadTable(list, leads.length ? (leadsView.period !== 'all' ? t('noLeadsPeriod') : t('noResults')) : t('noLeads'), { stage: stageList, kp: filter === 'won' || filter === 'in_work' });
     };
     draw();
     bindLeadRows(listEl);
     bindInstall(listEl);
+    if (filter !== 'all') markLeadsSeen('leads', base.filter(fits(filter)));
     main.querySelector('#search').addEventListener('input', (e) => { leadsView.q = e.target.value; draw(); });
     main.querySelector('#mine')?.addEventListener('change', (e) => { leadsView.mine = e.target.checked; viewLeads(filter); });
     // Период меняет и счётчики на вкладках — перерисовываем страницу
@@ -2214,6 +2239,9 @@
     else if (e.kind === 'prod') text = t('ev_prod', { s: `<b>${t('pst_' + e.text)}</b>` });
     else if (e.kind === 'design_meta') { const [tg, ...cm] = e.text.split('|'); text = t('ev_design_meta') + (tg ? ': <b>' + t('target_' + tg) + '</b>' : '') + (cm.join('|') ? '<div class="ev-note">' + esc(cm.join('|')) + '</div>' : ''); }
     else if (e.kind === 'design') text = t('ev_design', { s: `<b>${t('dst_' + e.text)}</b>` });
+    else if (e.kind === 'note_file') text = t('ev_note_file');
+    else if (e.kind === 'design_kp_sent') text = t('ev_design_kp_sent', { n: esc(e.text) });
+    else if (e.kind === 'kp_confirmed') text = t('ev_kp_confirmed', { n: esc(e.text) });
     else if (e.kind === 'design_kp' || e.kind === 'design_final') text = t('ev_' + e.kind) + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'won') text = t('ev_won', { n: `<b>${esc(e.text)}</b>` });
     else if (e.kind === 'lost') {
@@ -2524,6 +2552,8 @@
         reload: () => api('GET', `/api/leads/${id}`),
         markSent: () => api('POST', `/api/leads/${id}/offer-sent`),
         closed: lead.status === 'lost',
+        canUpload: lead.design_need === 0,
+        designConfirm: lead.design_status === 'kp' && lead.status !== 'lost' ? { at: lead.design_confirmed_at, send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
         sentHtml: offerSent ? `<span class="tag ok offer-sent-tag">✓ ${t('offerSentAt', { d: when(lead.offer_sent_at) })}</span>` : '',
       });
       if (lead.status === 'in_work' && !offerSent) {
@@ -3592,7 +3622,7 @@
     const main = shell('design', `
       <div class="page-head"><div><h1>${t('designListTitle')}</h1></div></div>
       <nav class="tabs" role="tablist">
-        ${DESIGN_FILTERS.map((f) => { const n = list.filter(designFits(f)).length; return `<a role="tab" href="#/design/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('dflt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`; }).join('')}
+        ${DESIGN_FILTERS.map((f) => { const n = list.filter(designFits(f)).length; return `<a role="tab" href="#/design/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('dflt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(list.filter(designFits(f)).filter((x) => x.unseen).length) : ''}</a>`; }).join('')}
       </nav>
       <div class="card">
         <div class="toolbar"><input id="search" type="search" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"></div>
@@ -3610,7 +3640,7 @@
         <thead><tr><th style="width:64px">№</th><th>${t('colReceived')}</th><th>${t('service')}</th><th>${t('manager')}</th><th>${t('colStatus')}</th></tr></thead>
         <tbody>${rows.length ? rows.map((d) => {
           const isNew = d.design_status === 'new';
-          return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.design_sent_at }) : ''}" data-design="${d.id}" data-step="${designStepTab(d)}" ${isNew ? `data-age="${esc(d.design_sent_at)}"` : ''}>
+          return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.design_sent_at }) : ''} ${d.unseen ? 'row-hot' : ''}" data-design="${d.id}" data-step="${designStepTab(d)}" ${isNew ? `data-age="${esc(d.design_sent_at)}"` : ''}>
             <td class="m-no"><b>${leadNo(d.id)}</b></td>
             <td class="muted small m-date">${when(d.design_sent_at)}${isNew ? `<div class="age-text">${ageText(d.design_sent_at)}</div>` : ''}</td>
             <td class="m-title">${esc(d.service || '—')}${d.details ? `<div class="muted small clamp2">${esc(d.details)}</div>` : ''}</td>
@@ -3621,6 +3651,7 @@
       </table></div>`;
     };
     draw();
+    if (filter !== 'all') markLeadsSeen('design', list.filter(designFits(filter)));
     main.querySelector('#search').addEventListener('input', (e) => { q = e.target.value; draw(); });
     listEl.addEventListener('click', (e) => {
       const tr = e.target.closest('tr[data-design]');
@@ -3648,9 +3679,10 @@
     const next = tab === 'info' && st === 'new' ? ['kp', 'designNextKp']
       : tab === 'kp' && st === 'kp' ? ['final', 'designNextFinal']
         : tab === 'final' && st === 'final' ? ['done', 'designSendTo_' + (d.design_target || 'none')] : null;
+    const blockFinal = next && next[0] === 'final' ? (!d.design_confirmed_at ? 'designWaitConfirm' : !(d.paid_pct > 0) ? 'designWaitPay' : '') : '';
     const nextHtml = next ? `<div class="card step-next">
-        <div class="muted small" id="step-hint">${t(next[1] + 'Hint')}</div>
-        <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}">${next[0] === 'done' ? '➜ ' : '✓ ' + t('stepDone')}<span id="step-label">${next[0] === 'done' ? '' : '→ '}${t(next[1])}</span></button>
+        <div class="muted small" id="step-hint">${t((blockFinal || next[1]) + 'Hint')}</div>
+        <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}" ${blockFinal ? 'disabled' : ''}>${next[0] === 'done' ? '➜ ' : '✓ ' + t('stepDone')}<span id="step-label">${next[0] === 'done' ? '' : '→ '}${t(next[1])}</span></button>
       </div>` : '';
     const info = `
       <div class="card">
@@ -3670,13 +3702,22 @@
         ${d.design_samples.length ? designFilesHtml(d.design_samples, designFileUrl) : `<div class="receipt-empty">${t('designNoSample')}</div>`}
       </div>
       ${d.notes.some((n) => n.kind === 'to_design') ? `<div class="card">${notesHtml(d.notes.filter((n) => n.kind === 'to_design'))}</div>` : ''}`;
+    // Дизайн для КП: большой «+» → загрузка, «Отправить изображения для КП» → в КП менеджера; ниже — подтверждённые клиентом
+    const kpUnsent = d.design_kp.filter((f) => f.kp_sent === 0).length;
     const kp = `
       <div class="card">
-        <div class="photos-head"><h2>${t('designKpTitle')}</h2>
-          ${canKp ? `<label class="upload-btn"><input type="file" id="kp-input" accept="image/jpeg,image/png,image/webp" multiple hidden>${t('designKpUpload')}</label>` : ''}</div>
+        <h2>${t('designKpUploadTitle')}</h2>
         <p class="muted small">${t('designKpHint')}</p>
         <div class="muted small" id="kp-status"></div>
-        ${d.design_kp.length ? designFilesHtml(d.design_kp, leadPhotoUrl, canKp ? 'data-del-kp' : '') : `<div class="receipt-empty">${t('designKpNone')}</div>`}
+        ${d.design_kp.length ? designFilesHtml(d.design_kp, leadPhotoUrl, canKp ? 'data-del-kp' : '') : ''}
+        ${canKp ? `<label class="kp-plus" title="${esc(t('designKpUpload'))}"><input type="file" id="kp-input" accept="image/jpeg,image/png,image/webp" multiple hidden><span aria-hidden="true">+</span><small>${t('designKpUpload')}</small></label>`
+          : d.design_kp.length ? '' : `<div class="receipt-empty">${t('designKpNone')}</div>`}
+        ${canKp ? `<div class="form-actions kp-send-row">${kpUnsent ? `<span class="muted small">${t('designKpUnsent', { n: kpUnsent })}</span>` : ''}<button type="button" class="primary" id="kp-send" ${kpUnsent ? '' : 'disabled'}>${t('designKpSend')}</button></div>` : ''}
+      </div>
+      <div class="card">
+        <h2>${t('designKpTitle')}</h2>
+        <p class="kp-confirmed-label"><b>${t('designConfirmedTitle')}</b>${d.design_confirmed_at ? ` <span class="muted small">${when(d.design_confirmed_at)}</span>` : ''}</p>
+        ${d.confirmed.length ? designFilesHtml(d.confirmed, leadPhotoUrl) : `<div class="receipt-empty">${t('designConfirmedNone')}</div>`}
       </div>`;
     const fin = `
       ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_target ? 'designSentTo_' + d.design_target : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span></div>` : ''}
@@ -3697,7 +3738,6 @@
           <textarea id="d-comment" rows="3" maxlength="3000" placeholder="${esc(t('designCommentPh'))}" ${canFinal ? '' : 'disabled'}>${esc(d.design_comment || '')}</textarea>
           ${canFinal ? `<div class="form-actions"><button type="button" id="d-comment-save">${t('save')}</button></div>` : ''}
         </div>` : ''}
-        ${st === 'final' ? `<div class="form-actions"><button type="button" class="btn-link" data-stage="kp">${t('designBackKp')}</button></div>` : ''}
       </div>
       ${st === 'done' ? `<div class="card">
         ${d.notes.some((n) => n.kind === 'to_design') ? notesHtml(d.notes.filter((n) => n.kind === 'to_design')) : ''}
@@ -3710,6 +3750,7 @@
       <div class="page-head"><div>
         <div class="muted"><a href="#/design">${t('navDesign')}</a> · ${when(d.design_sent_at)}</div>
         <h1>${t('designOrderNo', { n: leadNo(d.id) })} ${designTag(st)}</h1>
+        <div class="pay-cell ${d.paid_pct > 0 ? 'ok' : 'bad'}">${d.paid_pct > 0 ? t('paidPct', { p: fmt(d.paid_pct) }) : t('notPaid')}</div>
       </div></div>
       <ol class="steps">${['dtab_info', 'dtab_kp', 'dtab_final'].map((k, i) => `<li class="${i < stepIdx ? 'done' : i === stepIdx ? 'on' : ''}">${t(k)}</li>`).join('')}</ol>
       ${d.lead_lost ? `<div class="card banner banner-lost"><b>${t('designLeadLost')}</b></div>` : ''}
@@ -3750,6 +3791,11 @@
       const v = main.querySelector('#d-comment').value;
       try { await api('PUT', `/api/design/${d.id}/meta`, { comment: v }); d.design_comment = v.trim(); toast(t('saved')); } catch (err) { fail(err); }
     });
+    main.querySelector('#kp-send')?.addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { const r = await api('POST', `/api/design/${d.id}/kp-send`, {}); toast(t('designKpSent', { n: r.sent })); route(); } catch (err) { b.disabled = false; fail(err); }
+    });
     main.querySelector('#kp-input')?.addEventListener('change', async (e) => {
       const files = [...e.target.files]; e.target.value = '';
       await uploadDesignFiles(`/api/design/${d.id}/kp`, files, main.querySelector('#kp-status'), { shrink: true });
@@ -3779,7 +3825,7 @@
     const main = shell(sec, `
       <div class="page-head"><div><h1>${workTitle(sec)}</h1></div></div>
       <nav class="tabs" role="tablist">
-        ${WORK_FILTERS.map((f) => { const n = list.filter(workFits(f)).length; return `<a role="tab" href="#/${sec}/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('dflt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`; }).join('')}
+        ${WORK_FILTERS.map((f) => { const n = list.filter(workFits(f)).length; return `<a role="tab" href="#/${sec}/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('dflt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(list.filter(workFits(f)).filter((x) => x.unseen).length) : ''}</a>`; }).join('')}
       </nav>
       <div class="card">
         <div class="toolbar"><input id="search" type="search" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"></div>
@@ -3796,7 +3842,7 @@
         <thead><tr><th style="width:64px">№</th><th>${t('colReceived')}</th><th>${t('service')}</th><th>${t('prodDays')}</th><th>${t('colStatus')}</th></tr></thead>
         <tbody>${rows.length ? rows.map((d) => {
           const isNew = d.prod_status === 'new';
-          return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.prod_sent_at }) : ''}" data-work="${d.id}" data-step="${workStepTab(d)}" ${isNew ? `data-age="${esc(d.prod_sent_at)}"` : ''}>
+          return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.prod_sent_at }) : ''} ${d.unseen ? 'row-hot' : ''}" data-work="${d.id}" data-step="${workStepTab(d)}" ${isNew ? `data-age="${esc(d.prod_sent_at)}"` : ''}>
             <td class="m-no"><b>${leadNo(d.id)}</b></td>
             <td class="muted small m-date">${when(d.prod_sent_at)}${isNew ? `<div class="age-text">${ageText(d.prod_sent_at)}</div>` : ''}</td>
             <td class="m-title">${esc(d.service || '—')}${d.sizes ? `<div class="muted small">${esc(d.sizes)}</div>` : ''}</td>
@@ -3807,6 +3853,7 @@
       </table></div>`;
     };
     draw();
+    if (filter !== 'all') markLeadsSeen(sec, list.filter(workFits(filter)));
     main.querySelector('#search').addEventListener('input', (e) => { q = e.target.value; draw(); });
     listEl.addEventListener('click', (e) => {
       const tr = e.target.closest('tr[data-work]');

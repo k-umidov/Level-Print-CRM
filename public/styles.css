@@ -1481,3 +1481,31 @@ tr.age-day .age-text { color: #a00000; }
 .tabs a { display: flex; align-items: center; justify-content: center; gap: 6px; text-align: center; font-size: 15px; }
 @media (min-width: 1101px) { .tabs:not(.tabs-big) a { padding: 9px 8px; } }
 @media (max-width: 640px) { .tabs a { font-size: 14px; } }
+
+/* Красные значки «новое» на вкладках и новые строки списка */
+.tabs .count.hot { background: var(--red); color: #fff; font-weight: 600; }
+tr.row-hot td:first-child { box-shadow: inset 3px 0 0 var(--red); }
+/* Колонка «Фото для КП» */
+.leads-table th.kp-col, .leads-table td.kp-col { text-align: center; white-space: nowrap; }
+/* Дизайн для КП: большой плюс для загрузки */
+.kp-plus { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 180px; margin-top: 12px;
+  border: 2px dashed var(--line); border-radius: 12px; color: var(--text-3); cursor: pointer; transition: border-color .15s, color .15s, background .15s; }
+.kp-plus span { font-size: 64px; line-height: 1; font-weight: 300; }
+.kp-plus small { font-size: 13px; }
+.kp-plus:hover { border-color: var(--red); color: var(--red); background: var(--red-soft); }
+.kp-send-row { align-items: center; gap: 12px; }
+.kp-confirmed-label { margin: -4px 0 10px; }
+.page-head .pay-cell { margin-top: 6px; font-size: 14px; }
+/* Редактор КП: скачать изображение и отправить финальные изображения дизайнеру */
+.of-photo { position: relative; }
+.of-photo .ph-dl { position: absolute; left: 6px; top: 6px; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center;
+  border-radius: 6px; background: rgba(0,0,0,.55); color: #fff; text-decoration: none; font-size: 15px; }
+.of-confirm { margin-top: 12px; display: grid; gap: 8px; justify-items: start; }
+.of-confirm p { margin: 0; }
+.design-files + .kp-plus { min-height: 110px; }
+.design-files + .kp-plus span { font-size: 44px; }
+/* Заказ с новым — заметная строка: красный фон и точка у номера */
+tr.row-hot > td { background: var(--red-soft) !important; }
+tr.row-hot td:first-child b::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); margin-right: 6px; vertical-align: middle; animation: hot-pulse 1.4s ease-in-out infinite; }
+@keyframes hot-pulse { 50% { opacity: .35; } }
+[data-theme="dark"] tr.row-hot > td { background: rgba(217, 38, 28, .16) !important; }
