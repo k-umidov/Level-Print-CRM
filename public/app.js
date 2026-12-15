@@ -2378,6 +2378,10 @@
       </div>
       <div class="error" id="prod-error"></div>
     </form>`;
+  // Детали этапа одной строкой: «Баннер · 3,2 м» / «Акрил — Акрил 3 мм» / «Фомекс · 10 мм»
+  const workDetailText = (sec, d) => (sec === 'cut'
+    ? (d.cut_need === 1 && d.cut_material ? `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${d.cut_item}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}` : '')
+    : (d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}` : ''));
   // Строки для дизайнера и производства: «Печать: Баннер, 3,2 м», «Резка: Акрил — …»
   function prodDetailsKv(d) {
     let h = '';
@@ -2409,8 +2413,8 @@
       agreed: [btn('data-st="in_work"', 'act_back'), btn('data-lost', 'act_lost', 'danger')],
       lost: [btn('data-st="in_work"', 'act_reopen')],
     }[lead.status];
-    // После отправки дизайнеру детали заказа не меняются
-    const dis = work && !lead.design_status ? '' : 'disabled';
+    // Детали для дизайна необязательны и меняются, пока заказ не закрыт (дизайнер сразу видит изменения)
+    const dis = work ? '' : 'disabled';
     // Детали печати и резки можно менять, пока заказ не закрыт (и после отправки дизайнеру)
     const pdis = work ? '' : 'disabled';
     // КП готовится до оплаты: с этапа «В работе»
@@ -2522,7 +2526,6 @@
         <form class="card" id="work-form" novalidate>
           <h2 class="details-title">${t('details')}</h2>
           ${!can ? `<p class="muted small">${t('managerOnly')}</p>` : ''}
-          ${lead.design_status ? `<div class="lock-note">🔒 ${t('leadLockedDesign')}</div>` : ''}
           <div class="form-grid">
             <div class="wide"><label for="w-details">${t('detailsAgreed')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
             <div class="size-box"><span class="label">${t('sizesMain')}</span>
@@ -2550,16 +2553,16 @@
               </div>
               <div class="size-total"><span>${t('sizesTotal')}</span><b id="w-area-total">—</b></div>
             </div>
-            <div><label for="w-days">${t('prodDays')} *</label><select id="w-days" name="prod_days" ${dis}>
+            <div><label for="w-days">${t('prodDays')}</label><select id="w-days" name="prod_days" ${dis}>
               <option value="" ${lead.prod_days ? '' : 'selected'}>${t('prodDaysChoose')}</option>
               ${Array.from({ length: 30 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(lead.prod_days) === n ? 'selected' : ''}>${t('prodDaysN', { n })}</option>`).join('')}
             </select></div>
-            <div class="wide"><span class="label">${t('installNeeded')} *</span>
+            <div class="wide"><span class="label">${t('installNeeded')}</span>
               <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('installNeeded'))}">
                 <label class="${lead.install === 1 ? 'on' : ''}"><input type="radio" name="install" value="1" ${lead.install === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
                 <label class="${lead.install === 0 ? 'on' : ''}"><input type="radio" name="install" value="0" ${lead.install === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
               </div></div>
-            <div class="wide install-loc" ${lead.install === 1 ? '' : 'hidden'}><label for="w-loc">${t('installLocation')} *</label><input id="w-loc" name="install_location" value="${esc(lead.install_location || '')}" placeholder="${esc(t('installLocationPh'))}" maxlength="300" ${dis}></div>
+            <div class="wide install-loc" ${lead.install === 1 ? '' : 'hidden'}><label for="w-loc">${t('installLocation')}</label><input id="w-loc" name="install_location" value="${esc(lead.install_location || '')}" placeholder="${esc(t('installLocationPh'))}" maxlength="300" ${dis}></div>
             <div class="wide"><span class="label">${t('designNeed')}</span>
               <div class="segment yes-no" role="radiogroup" data-yn="design_need">
                 <label class="${lead.design_need === 1 ? 'on' : ''}"><input type="radio" name="design_need" value="1" ${lead.design_need === 1 ? 'checked' : ''} ${dis}${lead.design_status ? ' disabled' : ''}> ${t('yes')}</label>
@@ -2571,9 +2574,9 @@
                 <label class="${lead.design_sample === 0 ? 'on' : ''}"><input type="radio" name="design_sample" value="0" ${lead.design_sample === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
               </div></div>
             <div class="wide design-samples" ${lead.design_need != null && lead.design_sample === 1 ? '' : 'hidden'}>
-              <div class="photos-head"><span class="muted small">${t('designSampleHint')}</span>${work && !lead.design_status ? `<label class="upload-btn"><input type="file" id="ds-sample" multiple hidden>${t('designSampleUpload')}</label>` : ''}</div>
+              <div class="photos-head"><span class="muted small">${t('designSampleHint')}</span>${work ? `<label class="upload-btn"><input type="file" id="ds-sample" multiple hidden>${t('designSampleUpload')}</label>` : ''}</div>
               <div class="muted small" id="ds-sample-status"></div>
-              ${designFilesHtml(lead.design_samples || [], designFileUrl, work && !lead.design_status ? 'data-del-sample' : '')}
+              ${designFilesHtml(lead.design_samples || [], designFileUrl, work ? 'data-del-sample' : '')}
             </div>
             ${lead.design_status ? `<div class="wide design-send">
               ${lead.design_status ? `<div class="design-state"><span class="tag ${lead.design_status === 'done' ? 'ok' : lead.design_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('designStatusLabel')}: ${t('dst_' + lead.design_status)}</span> <span class="muted small">${t('designSent', { d: when(lead.design_sent_at) })}${lead.designer_name ? ' · ' + esc(lead.designer_name) : ''}</span></div>
@@ -2698,25 +2701,9 @@
     // strict — для «Готово» и «Сохранить»: срок изготовления и «Нужна установка?» обязательны (отказ их не требует)
     const saveWork = async (silent, strict) => {
       if (!work || !wForm) return true;
-      if (lead.design_status) {
-        if (strict && pForm && !prodCheck()) return false;
-        // Детали для дизайна уже у дизайнера — сохраняются только печать и резка
-        try {
-          await api('PUT', `/api/leads/${id}`, prodData());
-          if (!silent) { toast(t('saved')); route(); }
-          return true;
-        } catch (err) { main.querySelector('#prod-error').textContent = errText(err); return false; }
-      }
-      const data = { ...workData(), ...prodData() };
-      const errEl = main.querySelector('#work-error');
-      if (strict && !data.prod_days) { errEl.textContent = t('err_prod_days_required'); wForm.prod_days.focus(); wForm.prod_days.classList.add('invalid'); return false; }
-      if (strict && data.install == null) { errEl.textContent = t('err_install_required'); wForm.querySelector('.yes-no').classList.add('invalid'); wForm.querySelector('.yes-no input').focus(); return false; }
-      if (data.install === '1' && !String(data.install_location || '').trim()) {
-        main.querySelector('#work-error').textContent = t('err_install_location_required');
-        wForm.install_location.focus();
-        return false;
-      }
+      // Детали для дизайна — необязательные; обязательны только ответы о печати и резке
       if (strict && pForm && !prodCheck()) return false;
+      const data = { ...workData(), ...prodData() };
       try {
         await api('PUT', `/api/leads/${id}`, data);
         if (!silent) { toast(t('saved')); route(); }
@@ -3963,17 +3950,17 @@
     let q = '';
     const draw = () => {
       let rows = list.filter(workFits(filter));
-      rows = searchList(rows, q, (d) => `${leadNo(d.id)} ${d.service} ${d.details} ${d.manager_name}`);
+      rows = searchList(rows, q, (d) => `${leadNo(d.id)} ${d.service} ${workDetailText(sec, d)} ${d.manager_name}`);
       rows = [...rows].sort((a, b) => ((b.prod_status === 'new') - (a.prod_status === 'new')) || String(b.prod_sent_at).localeCompare(String(a.prod_sent_at)));
       listEl.innerHTML = `<div class="table-wrap"><table class="table leads-table m-cards">
-        <thead><tr><th style="width:64px">№</th><th>${t('colReceived')}</th><th>${t('service')}</th><th>${t('prodDays')}</th><th>${t('colStatus')}</th></tr></thead>
+        <thead><tr><th style="width:64px">№</th><th>${t('colReceived')}</th><th>${t('service')}</th><th>${t(sec === 'cut' ? 'cutInfo' : 'printInfo')}</th><th>${t('colStatus')}</th></tr></thead>
         <tbody>${rows.length ? rows.map((d) => {
           const isNew = d.prod_status === 'new';
           return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.prod_sent_at }) : ''} ${d.unseen ? 'row-hot' : ''}" data-work="${d.id}" data-step="${workStepTab(d)}" ${isNew ? `data-age="${esc(d.prod_sent_at)}"` : ''}>
             <td class="m-no"><b>${leadNo(d.id)}</b></td>
             <td class="muted small m-date">${when(d.prod_sent_at)}${isNew ? `<div class="age-text">${ageText(d.prod_sent_at)}</div>` : ''}</td>
-            <td class="m-title">${esc(d.service || '—')}${sizesShort(d) ? `<div class="muted small">${esc(sizesShort(d))}</div>` : ''}</td>
-            <td data-label="${esc(t('prodDays'))}">${d.prod_days ? t('prodDaysN', { n: d.prod_days }) : '—'}</td>
+            <td class="m-title">${esc(d.service || '—')}</td>
+            <td data-label="${esc(t(sec === 'cut' ? 'cutInfo' : 'printInfo'))}">${esc(workDetailText(sec, d) || '—')}</td>
             <td class="m-status">${workTag(d.prod_status)}${d.lead_lost ? `<div class="small muted">${t('designLeadLost')}</div>` : ''}</td>
           </tr>`;
         }).join('') : `<tr><td colspan="5" class="empty">${list.length ? t('noResults') : t('noWorks')}</td></tr>`}</tbody>
@@ -4003,16 +3990,17 @@
         <div class="muted small">${t(next[1] + 'Hint')}</div>
         <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}">✓ ${t('stepDone')}${next[0] === 'done' ? '' : `<span>→ ${t(next[1])}</span>`}</button>
       </div>` : '';
+    // Только детали своего этапа: печатнику — «Детали заказа на печать», фрезеровщику — «Детали заказа на резку»
+    const detailsCard = `<div class="card">
+        <h2>${t(sec === 'cut' ? 'cutTitle' : 'printTitle')}</h2>
+        ${workDetailText(sec, d) ? `<dl class="kv">${prodDetailsKv(d)}</dl>` : `<div class="receipt-empty">${t('workNoDetails')}</div>`}
+      </div>`;
     const info = `
+      ${detailsCard}
       <div class="card">
         <h2>${t('designInfoTitle')}</h2>
         <dl class="kv">
           <dt>${t('service')}</dt><dd><b>${esc(d.service || '—')}</b></dd>
-          <dt>${t('detailsAgreed')}</dt><dd class="pre">${esc(d.details || '—')}</dd>
-          ${sizesKv(d)}
-          <dt>${t('prodDays')}</dt><dd>${d.prod_days ? t('prodDaysN', { n: d.prod_days }) : '—'}</dd>
-          <dt>${t('installNeeded')}</dt><dd>${d.install === 1 ? t('yes') : d.install === 0 ? t('no') : '—'}</dd>
-          ${prodDetailsKv(d)}
           <dt>${t('manager')}</dt><dd>${esc(d.manager_name || '—')}</dd>
           ${d.designer_name ? `<dt>${t('designer')}</dt><dd>${esc(d.designer_name)}</dd>` : ''}
           ${d.worker_name ? `<dt>${t('workDoneBy')}</dt><dd>${esc(d.worker_name)}</dd>` : ''}
@@ -4022,6 +4010,7 @@
       </div>`;
     const file = `
       ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t('workDoneBanner')}</b> <span class="muted small">${when(d.prod_done_at)}</span></div>` : ''}
+      ${detailsCard}
       <div class="card">
         <h2>${t('workFiles')}</h2>
         <p class="muted small">${t('workFilesHint')}</p>
