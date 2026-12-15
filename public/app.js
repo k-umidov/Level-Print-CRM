@@ -2342,6 +2342,18 @@
   // Выпадающий список: материал печати, подложка, материал резки
   const selectHtml = (name, id, list, cur, dis, label, choose) => `<select id="${id}" name="${name}" data-sel="${name}" ${dis}><option value="">${t(choose)}</option>${list.map((k) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${t(label + k)}</option>`).join('')}</select>`;
   const PRINT_BACKS = ['black', 'white'];
+  const PLOT_MATERIALS = ['tumanka', 'mount', 'oracal'];
+  // Плотерная резка по оракалу — оракалы из раздела «Материалы»
+  const ORACAL_RE = /оракал|oracal|orakal/i;
+  function plotItemHtml(lead, mats, dis) {
+    if (lead.plot_material !== 'oracal') return '';
+    const items = [...new Set((mats || []).filter((m) => ORACAL_RE.test(`${m.name} ${m.category || ''}`)).map((m) => m.name))];
+    if (lead.plot_item && !items.includes(lead.plot_item)) items.unshift(lead.plot_item);
+    if (!items.length) return `<label for="p-plotitem">${t('plotItem')} *</label><input id="p-plotitem" name="plot_item" maxlength="200" value="${esc(lead.plot_item || '')}" ${dis}><div class="muted small">${t('cutItemNone')}</div>`;
+    return `<label for="p-plotitem">${t('plotItem')} *</label><select id="p-plotitem" name="plot_item" ${dis}><option value="">${t('plotItemChoose')}</option>
+      ${items.map((n) => `<option value="${esc(n)}" ${lead.plot_item === n ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
+  }
+  const metersText = (v) => t('widthM', { n: String(v).replace('.', ',') });
   // Акрил и ABS — названия из раздела «Материалы» (по названию или категории)
   const CUT_MATCH = { acrylic: /акрил|akril|acryl|оргстекл|plexi/i, abs: /\babs\b|абс/i };
   const cutItemsOf = (mats, kind) => [...new Set((mats || []).filter((m) => CUT_MATCH[kind] && CUT_MATCH[kind].test(`${m.name} ${m.category || ''}`)).map((m) => m.name))];
@@ -2379,6 +2391,16 @@
           <div class="cut-item">${cutItemHtml(lead, null, dis)}</div>
         </div>
       </div>
+      <div class="card">
+        <h2>${t('plotTitle')}</h2>
+        <span class="label">${t('plotNeed')} *</span>${ynHtml('plot_need', lead.plot_need, dis)}
+        <div class="plot-more" ${lead.plot_need === 1 ? '' : 'hidden'}>
+          <label for="p-plotmat">${t('plotMaterial')} *</label>${selectHtml('plot_material', 'p-plotmat', PLOT_MATERIALS, lead.plot_material, dis, 'plmat_', 'cutMaterialChoose')}
+          <div class="plot-item">${plotItemHtml(lead, null, dis)}</div>
+          <label for="p-plotm">${t('plotMeters')} *</label>
+          <input id="p-plotm" name="plot_meters" type="number" inputmode="decimal" min="0.01" step="0.01" value="${lead.plot_meters ?? ''}" ${dis}>
+        </div>
+      </div>
       <div class="error" id="prod-error"></div>
     </form>`;
   // Детали этапа одной строкой: «Баннер · 3,2 м» / «Акрил — Акрил 3 мм» / «Фомекс · 10 мм»
@@ -2390,6 +2412,7 @@
     let h = '';
     if (d.print_need === 1 && d.print_material) h += `<dt>${t('printInfo')}</dt><dd>${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}</dd>`;
     if (d.cut_need === 1 && d.cut_material) h += `<dt>${t('cutInfo')}</dt><dd>${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${esc(d.cut_item)}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}</dd>`;
+    if (d.plot_need === 1 && d.plot_material) h += `<dt>${t('plotInfo')}</dt><dd>${t('plmat_' + d.plot_material)}${d.plot_item ? ` — ${esc(d.plot_item)}` : ''}${d.plot_meters ? ` · ${metersText(d.plot_meters)}` : ''}</dd>`;
     return h;
   }
   async function viewLead(id, tab = 'main') {
@@ -2647,9 +2670,12 @@
       if (!pForm) return {};
       const d = Object.fromEntries(new FormData(pForm));
       const out = { print_need: d.print_need ?? null, print_material: d.print_material || '', print_width: d.print_width || '', print_back: d.print_back || '',
-        cut_need: d.cut_need ?? null, cut_material: d.cut_material || '', cut_item: d.cut_item || '', cut_thickness: d.cut_thickness || '' };
+        cut_need: d.cut_need ?? null, cut_material: d.cut_material || '', cut_item: d.cut_item || '', cut_thickness: d.cut_thickness || '',
+        plot_need: d.plot_need ?? null, plot_material: d.plot_material || '', plot_item: d.plot_item || '', plot_meters: d.plot_meters || '' };
       if (out.print_need !== '1') { out.print_material = ''; out.print_width = ''; out.print_back = ''; }
       if (out.cut_need !== '1') { out.cut_material = ''; out.cut_item = ''; out.cut_thickness = ''; }
+      if (out.plot_need !== '1') { out.plot_material = ''; out.plot_item = ''; out.plot_meters = ''; }
+      if (out.plot_material !== 'oracal') out.plot_item = '';
       return out;
     };
     // Обязательные ответы: нужна ли печать / резка и, при «Да», материал, ширина, материал резки, толщина
@@ -2665,10 +2691,15 @@
       if (d.cut_need === '1' && !d.cut_material) return bad('err_cut_material_required', pForm.querySelector('#p-cutmat'));
       if (d.cut_need === '1' && ['acrylic', 'abs'].includes(d.cut_material) && !d.cut_item.trim()) return bad('err_cut_item_required', pForm.querySelector('#p-item'));
       if (d.cut_need === '1' && d.cut_material === 'foamex' && !d.cut_thickness) return bad('err_cut_thickness_required', pForm.querySelector('#p-thick'));
+      if (d.plot_need == null) return bad('err_plot_need_required', pForm.querySelector('[data-pyn="plot_need"]'));
+      if (d.plot_need === '1' && !d.plot_material) return bad('err_plot_material_required', pForm.querySelector('#p-plotmat'));
+      if (d.plot_need === '1' && d.plot_material === 'oracal' && !d.plot_item.trim()) return bad('err_plot_item_required', pForm.querySelector('#p-plotitem'));
+      if (d.plot_need === '1' && !(Number(String(d.plot_meters).replace(',', '.')) > 0)) return bad('err_plot_meters_required', pForm.querySelector('#p-plotm'));
       return true;
     };
     if (pForm) {
       pForm.querySelector('.cut-item').innerHTML = cutItemHtml(lead, mats, pdis);
+      pForm.querySelector('.plot-item').innerHTML = plotItemHtml(lead, mats, pdis);
       pForm.addEventListener('change', (ev) => {
         ev.target.closest('.invalid')?.classList.remove('invalid');
         main.querySelector('#prod-error').textContent = '';
@@ -2679,6 +2710,7 @@
           g.classList.remove('invalid');
           if (g.dataset.pyn === 'print_need') pForm.querySelector('.print-more').hidden = v !== '1';
           else if (g.dataset.pyn === 'cut_need') pForm.querySelector('.cut-more').hidden = v !== '1';
+          else if (g.dataset.pyn === 'plot_need') pForm.querySelector('.plot-more').hidden = v !== '1';
           return;
         }
         if (ev.target.dataset.sel === 'print_material') {
@@ -2686,6 +2718,8 @@
           pForm.querySelector('#p-width-label').textContent = `${t('printWidth', { m: v ? t('pmat_' + v) : '' })} *`;
         } else if (ev.target.dataset.sel === 'cut_material') {
           pForm.querySelector('.cut-item').innerHTML = cutItemHtml({ cut_material: v, cut_item: '', cut_thickness: null }, mats, pdis);
+        } else if (ev.target.dataset.sel === 'plot_material') {
+          pForm.querySelector('.plot-item').innerHTML = plotItemHtml({ plot_material: v, plot_item: '' }, mats, pdis);
         }
       });
     }

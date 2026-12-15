@@ -249,7 +249,9 @@ for (const [col, def] of [['size_w', 'REAL'], ['size_h', 'REAL'], ['design_targe
 // Готовый дизайн без услуги дизайнера: копия картинки в изображениях КП (lead_photos)
 // Детали заказа на печать и на резку: нужна ли услуга (1/0/NULL), материал, ширина рулона (м) / материал резки и толщина фомекса (мм)
 for (const [col, def] of [['print_need', 'INTEGER'], ['print_material', "TEXT NOT NULL DEFAULT ''"], ['print_width', 'REAL'], ['print_back', "TEXT NOT NULL DEFAULT ''"],
-  ['cut_need', 'INTEGER'], ['cut_material', "TEXT NOT NULL DEFAULT ''"], ['cut_item', "TEXT NOT NULL DEFAULT ''"], ['cut_thickness', 'INTEGER']]) {
+  ['cut_need', 'INTEGER'], ['cut_material', "TEXT NOT NULL DEFAULT ''"], ['cut_item', "TEXT NOT NULL DEFAULT ''"], ['cut_thickness', 'INTEGER'],
+  // Плотерная резка: нужна ли (1/0/NULL), материал (туманка / монтажка / оракал), оракал из «Материалов», метры резки
+  ['plot_need', 'INTEGER'], ['plot_material', "TEXT NOT NULL DEFAULT ''"], ['plot_item', "TEXT NOT NULL DEFAULT ''"], ['plot_meters', 'REAL']]) {
   if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
 }
 // Дополнительный размер к основному (в сантиметрах): нужен ли (1/0/NULL), ширина и высота
@@ -1265,6 +1267,19 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     if (next.cut_need !== 1) { next.cut_material = ''; next.cut_item = ''; next.cut_thickness = null; }
     if (next.cut_material !== 'acrylic' && next.cut_material !== 'abs') next.cut_item = '';
     if (next.cut_material !== 'foamex') next.cut_thickness = null;
+    // Плотерная резка
+    if (has('plot_need')) next.plot_need = yn(b.plot_need);
+    if (has('plot_material')) {
+      if (b.plot_material && !PLOT_MATERIALS.includes(b.plot_material)) throw new HttpError(400, 'bad_request');
+      next.plot_material = b.plot_material || '';
+    }
+    if (has('plot_item')) next.plot_item = str(b.plot_item, 200);
+    if (has('plot_meters')) {
+      if (b.plot_meters === '' || b.plot_meters === null) next.plot_meters = null;
+      else { const v = Math.round(num(b.plot_meters) * 100) / 100; if (!(v > 0 && v <= 100000)) throw new HttpError(400, 'bad_number'); next.plot_meters = v; }
+    }
+    if (next.plot_need !== 1) { next.plot_material = ''; next.plot_item = ''; next.plot_meters = null; }
+    if (next.plot_material !== 'oracal') next.plot_item = '';
     // Ширина × высота — текст размеров с площадью (его видят дизайнер, шаблон и проект)
     if (['size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h'].some(has) && next.size_w && next.size_h) next.sizes = sizesText(next);
     if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
@@ -1294,17 +1309,18 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   if (!next.service) throw new HttpError(400, 'required');
   db.prepare(`UPDATE leads SET client_name = ?, company = ?, client_type = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
     budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, prod_days = ?, install = ?, install_location = ?, design_need = ?, design_sample = ?, size_w = ?, size_h = ?, size_extra = ?, size2_w = ?, size2_h = ?,
-    print_need = ?, print_material = ?, print_width = ?, print_back = ?, cut_need = ?, cut_material = ?, cut_item = ?, cut_thickness = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
+    print_need = ?, print_material = ?, print_width = ?, print_back = ?, cut_need = ?, cut_material = ?, cut_item = ?, cut_thickness = ?, plot_need = ?, plot_material = ?, plot_item = ?, plot_meters = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
     next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.prod_days ?? null, next.install ?? null, next.install_location || '', next.design_need ?? null, next.design_sample ?? null, next.size_w ?? null, next.size_h ?? null, next.size_extra ?? null, next.size2_w ?? null, next.size2_h ?? null,
-    next.print_need ?? null, next.print_material || '', next.print_width ?? null, next.print_back || '', next.cut_need ?? null, next.cut_material || '', next.cut_item || '', next.cut_thickness ?? null, p.id);
+    next.print_need ?? null, next.print_material || '', next.print_width ?? null, next.print_back || '', next.cut_need ?? null, next.cut_material || '', next.cut_item || '', next.cut_thickness ?? null,
+    next.plot_need ?? null, next.plot_material || '', next.plot_item || '', next.plot_meters ?? null, p.id);
   syncSampleToOffer(p.id);
   if (next.manager_id !== cur.manager_id) {
     const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
     leadEvent(p.id, u.id, 'assigned', m ? m.name : '');
   } else if (['client_name', 'company', 'client_type', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at', 'prod_days', 'install', 'install_location', 'design_need', 'design_sample', 'size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h',
-    'print_need', 'print_material', 'print_width', 'print_back', 'cut_need', 'cut_material', 'cut_item', 'cut_thickness'].some((k) => (next[k] ?? null) !== (cur[k] ?? null))) {
+    ...PROD_KEYS].some((k) => (next[k] ?? null) !== (cur[k] ?? null))) {
     // Заказ у дизайнера и поменялись детали для дизайна — у дизайнера загорается значок
-    const designChanged = cur.design_status && ['details', 'sizes', 'size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h', 'prod_days', 'install', 'install_location', 'design_sample']
+    const designChanged = cur.design_status && ['details', 'sizes', 'size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h', 'prod_days', 'install', 'install_location', 'design_sample', ...PROD_KEYS]
       .some((k) => (next[k] ?? null) !== (cur[k] ?? null));
     leadEvent(p.id, u.id, designChanged ? 'details_edited' : 'edited');
   }
@@ -1366,7 +1382,7 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   for (let i = 2; db.prepare('SELECT 1 FROM projects WHERE number = ?').get(number); i++) number = `${base}-${i}`;
   const name = str(b.name) || [lead.service, lead.company || lead.client_name].filter(Boolean).join(' — ') || `Проект ${base}`;
   const notes = [lead.details, lead.sizes && `Размеры: ${lead.sizes}`, lead.prod_days && `Срок изготовления: ${lead.prod_days} дн.`,
-    lead.install === 1 ? 'Установка: да' : lead.install === 0 ? 'Установка: нет' : '', printText(lead), cutText(lead)].filter(Boolean).join('\n');
+    lead.install === 1 ? 'Установка: да' : lead.install === 0 ? 'Установка: нет' : '', printText(lead), cutText(lead), plotText(lead)].filter(Boolean).join('\n');
   const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, vat_on, client_name, client_phone, notes, lead_id, location)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(number, name, u.id, lead.margin ?? getSettings().margin, lead.vat_on, client, lead.phone, notes.slice(0, 5000), lead.id, lead.install === 1 ? lead.install_location : '');
   const projectId = Number(lastInsertRowid);
@@ -1670,10 +1686,16 @@ const CUT_MATERIALS = ['acrylic', 'abs', 'foamex'];
 const CUT_MAT_RU = { acrylic: 'Акрил', abs: 'ABS', foamex: 'Фомекс' };
 const PRINT_BACKS = ['black', 'white'];
 const PRINT_BACK_RU = { black: 'чёрная подложка', white: 'белая подложка' };
+const PLOT_MATERIALS = ['tumanka', 'mount', 'oracal'];
+const PLOT_MAT_RU = { tumanka: 'Туманка', mount: 'Монтажка', oracal: 'Оракал' };
+// Детали печати, резки и плотерной резки — при изменении у дизайнера загорается значок
+const PROD_KEYS = ['print_need', 'print_material', 'print_width', 'print_back', 'cut_need', 'cut_material', 'cut_item', 'cut_thickness',
+  'plot_need', 'plot_material', 'plot_item', 'plot_meters'];
 const PRINT_WIDTHS = Array.from({ length: 22 }, (_, i) => Math.round((1.1 + i * 0.1) * 10) / 10);   // 1,1 … 3,2 м
 // Текст для заметок проекта: «Печать: Баннер, ширина 3,2 м», «Резка: Акрил — …»
 const printText = (l) => (l.print_need === 1 && l.print_material ? `Печать: ${PRINT_MAT_RU[l.print_material] || l.print_material}${l.print_width ? `, ширина ${String(l.print_width).replace('.', ',')} м` : ''}${l.print_back ? `, ${PRINT_BACK_RU[l.print_back]}` : ''}` : '');
 const cutText = (l) => (l.cut_need === 1 && l.cut_material ? `Резка: ${CUT_MAT_RU[l.cut_material] || l.cut_material}${l.cut_item ? ` — ${l.cut_item}` : ''}${l.cut_thickness ? `, ${l.cut_thickness} мм` : ''}` : '');
+const plotText = (l) => (l.plot_need === 1 && l.plot_material ? `Плотерная резка: ${PLOT_MAT_RU[l.plot_material] || l.plot_material}${l.plot_item ? ` — ${l.plot_item}` : ''}${l.plot_meters ? `, ${String(l.plot_meters).replace('.', ',')} м` : ''}` : '');
 // «2,2 × 2,8 м = 6,16 м²»; с дополнительным размером (см): «… + доп. 50 × 30 см = 0,15 м²; всего 6,31 м²»
 function sizesText(l) {
   const main = l.size_w * l.size_h;
@@ -1769,13 +1791,14 @@ function designFilesOf(leadId) {
 }
 const canDesign = (u) => canSection(u, 'design');
 const DESIGN_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.design_sample, l.design_status, l.design_sent_at,
-    l.design_done_at, l.status, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.design_target, l.design_comment, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
+    l.design_done_at, l.status, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.design_target, l.design_comment, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_design') AS note_in_at,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_prod') AS note_out_at
   FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id`;
 // Детали печати и резки (без данных клиента) — дизайнеру и производству
 const prodDetails = (l) => ({ print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back,
-  cut_need: l.cut_need, cut_material: l.cut_material, cut_item: l.cut_item, cut_thickness: l.cut_thickness });
+  cut_need: l.cut_need, cut_material: l.cut_material, cut_item: l.cut_item, cut_thickness: l.cut_thickness,
+  plot_need: l.plot_need, plot_material: l.plot_material, plot_item: l.plot_item, plot_meters: l.plot_meters });
 // Данные для дизайнера: без имени, телефона, компании и адреса клиента
 const designView = (l) => ({
   id: l.id, service: l.service, details: l.details, sizes: l.sizes, prod_days: l.prod_days, install: l.install, design_sample: l.design_sample,
