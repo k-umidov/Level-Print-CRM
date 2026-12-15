@@ -1518,3 +1518,21 @@ tr.row-hot td:first-child b::before { content: ''; display: inline-block; width:
   [data-theme="dark"] table.m-cards tr.row-hot { background: rgba(217, 38, 28, .16) !important; }
   [data-theme="dark"] table.m-cards tr.row-hot > td { background: transparent !important; }
 }
+
+/* Детали заказа на печать и на резку — под карточкой клиента */
+.lead-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.prod-form { display: flex; flex-direction: column; gap: 16px; }
+.prod-form .card { margin-bottom: 0; }
+.prod-form .label { display: block; margin: 4px 0 8px; }
+.prod-form .print-more, .prod-form .cut-more { margin-top: 14px; }
+.prod-form .print-width, .prod-form .cut-item { margin-top: 12px; }
+.prod-form .cut-item:empty { display: none; }
+.mat-chips { display: flex; flex-wrap: wrap; gap: 8px; border-radius: 12px; }
+.mat-chips label { display: inline-flex; align-items: center; gap: 6px; padding: 10px 14px; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; position: relative; background: var(--white); color: var(--text); font-weight: 500; user-select: none; }
+.mat-chips label:hover { border-color: var(--border-hover); }
+.mat-chips label input { position: absolute; opacity: 0; pointer-events: none; }
+.mat-chips label.on { background: var(--seg-on); color: #fff; border-color: var(--seg-on); }
+[data-theme="dark"] .mat-chips label:not(.on) { background: transparent; }
+.mat-chips label:has(input:disabled) { cursor: default; opacity: .7; }
+.mat-chips.invalid, .prod-form .segment.invalid { outline: 2px solid var(--red); outline-offset: 3px; }
+#prod-error:empty { display: none; }
