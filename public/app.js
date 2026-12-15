@@ -2339,7 +2339,9 @@
       <label class="${v === 1 ? 'on' : ''}"><input type="radio" name="${name}" value="1" ${v === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
       <label class="${v === 0 ? 'on' : ''}"><input type="radio" name="${name}" value="0" ${v === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
     </div>`;
-  const chipsHtml = (name, list, cur, dis, label) => `<div class="mat-chips" role="radiogroup" data-chips="${name}">${list.map((k) => `<label class="${cur === k ? 'on' : ''}"><input type="radio" name="${name}" value="${k}" ${cur === k ? 'checked' : ''} ${dis}> ${t(label + k)}</label>`).join('')}</div>`;
+  // Выпадающий список: материал печати, подложка, материал резки
+  const selectHtml = (name, id, list, cur, dis, label, choose) => `<select id="${id}" name="${name}" data-sel="${name}" ${dis}><option value="">${t(choose)}</option>${list.map((k) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${t(label + k)}</option>`).join('')}</select>`;
+  const PRINT_BACKS = ['black', 'white'];
   // Акрил и ABS — названия из раздела «Материалы» (по названию или категории)
   const CUT_MATCH = { acrylic: /акрил|akril|acryl|оргстекл|plexi/i, abs: /\babs\b|абс/i };
   const cutItemsOf = (mats, kind) => [...new Set((mats || []).filter((m) => CUT_MATCH[kind] && CUT_MATCH[kind].test(`${m.name} ${m.category || ''}`)).map((m) => m.name))];
@@ -2360,11 +2362,12 @@
         <h2>${t('printTitle')}</h2>
         <span class="label">${t('printNeed')} *</span>${ynHtml('print_need', lead.print_need, dis)}
         <div class="print-more" ${lead.print_need === 1 ? '' : 'hidden'}>
-          <span class="label">${t('printMaterial')} *</span>${chipsHtml('print_material', PRINT_MATERIALS, lead.print_material, dis, 'pmat_')}
+          <label for="p-mat">${t('printMaterial')} *</label>${selectHtml('print_material', 'p-mat', PRINT_MATERIALS, lead.print_material, dis, 'pmat_', 'printMaterialChoose')}
           <div class="print-width" ${lead.print_material ? '' : 'hidden'}>
             <label for="p-width" id="p-width-label">${t('printWidth', { m: lead.print_material ? t('pmat_' + lead.print_material) : '' })} *</label>
             <select id="p-width" name="print_width" ${dis}><option value="">${t('printWidthChoose')}</option>
               ${PRINT_WIDTHS.map((w) => `<option value="${w}" ${Number(lead.print_width) === w ? 'selected' : ''}>${widthText(w)}</option>`).join('')}</select>
+            <label for="p-back">${t('printBack')} *</label>${selectHtml('print_back', 'p-back', PRINT_BACKS, lead.print_back, dis, 'pback_', 'printBackChoose')}
           </div>
         </div>
       </div>
@@ -2372,7 +2375,7 @@
         <h2>${t('cutTitle')}</h2>
         <span class="label">${t('cutNeed')} *</span>${ynHtml('cut_need', lead.cut_need, dis)}
         <div class="cut-more" ${lead.cut_need === 1 ? '' : 'hidden'}>
-          <span class="label">${t('cutMaterial')} *</span>${chipsHtml('cut_material', CUT_MATERIALS, lead.cut_material, dis, 'cmat_')}
+          <label for="p-cutmat">${t('cutMaterial')} *</label>${selectHtml('cut_material', 'p-cutmat', CUT_MATERIALS, lead.cut_material, dis, 'cmat_', 'cutMaterialChoose')}
           <div class="cut-item">${cutItemHtml(lead, null, dis)}</div>
         </div>
       </div>
@@ -2381,11 +2384,11 @@
   // Детали этапа одной строкой: «Баннер · 3,2 м» / «Акрил — Акрил 3 мм» / «Фомекс · 10 мм»
   const workDetailText = (sec, d) => (sec === 'cut'
     ? (d.cut_need === 1 && d.cut_material ? `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${d.cut_item}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}` : '')
-    : (d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}` : ''));
+    : (d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}` : ''));
   // Строки для дизайнера и производства: «Печать: Баннер, 3,2 м», «Резка: Акрил — …»
   function prodDetailsKv(d) {
     let h = '';
-    if (d.print_need === 1 && d.print_material) h += `<dt>${t('printInfo')}</dt><dd>${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}</dd>`;
+    if (d.print_need === 1 && d.print_material) h += `<dt>${t('printInfo')}</dt><dd>${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}</dd>`;
     if (d.cut_need === 1 && d.cut_material) h += `<dt>${t('cutInfo')}</dt><dd>${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${esc(d.cut_item)}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}</dd>`;
     return h;
   }
@@ -2643,9 +2646,9 @@
     const prodData = () => {
       if (!pForm) return {};
       const d = Object.fromEntries(new FormData(pForm));
-      const out = { print_need: d.print_need ?? null, print_material: d.print_material || '', print_width: d.print_width || '',
+      const out = { print_need: d.print_need ?? null, print_material: d.print_material || '', print_width: d.print_width || '', print_back: d.print_back || '',
         cut_need: d.cut_need ?? null, cut_material: d.cut_material || '', cut_item: d.cut_item || '', cut_thickness: d.cut_thickness || '' };
-      if (out.print_need !== '1') { out.print_material = ''; out.print_width = ''; }
+      if (out.print_need !== '1') { out.print_material = ''; out.print_width = ''; out.print_back = ''; }
       if (out.cut_need !== '1') { out.cut_material = ''; out.cut_item = ''; out.cut_thickness = ''; }
       return out;
     };
@@ -2655,10 +2658,11 @@
       const bad = (key, el) => { errEl.textContent = t(key); el?.classList.add('invalid'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return false; };
       errEl.textContent = '';
       if (d.print_need == null) return bad('err_print_need_required', pForm.querySelector('[data-pyn="print_need"]'));
-      if (d.print_need === '1' && !d.print_material) return bad('err_print_material_required', pForm.querySelector('[data-chips="print_material"]'));
+      if (d.print_need === '1' && !d.print_material) return bad('err_print_material_required', pForm.querySelector('#p-mat'));
       if (d.print_need === '1' && !d.print_width) return bad('err_print_width_required', pForm.querySelector('#p-width'));
+      if (d.print_need === '1' && !d.print_back) return bad('err_print_back_required', pForm.querySelector('#p-back'));
       if (d.cut_need == null) return bad('err_cut_need_required', pForm.querySelector('[data-pyn="cut_need"]'));
-      if (d.cut_need === '1' && !d.cut_material) return bad('err_cut_material_required', pForm.querySelector('[data-chips="cut_material"]'));
+      if (d.cut_need === '1' && !d.cut_material) return bad('err_cut_material_required', pForm.querySelector('#p-cutmat'));
       if (d.cut_need === '1' && ['acrylic', 'abs'].includes(d.cut_material) && !d.cut_item.trim()) return bad('err_cut_item_required', pForm.querySelector('#p-item'));
       if (d.cut_need === '1' && d.cut_material === 'foamex' && !d.cut_thickness) return bad('err_cut_thickness_required', pForm.querySelector('#p-thick'));
       return true;
@@ -2667,17 +2671,20 @@
       pForm.querySelector('.cut-item').innerHTML = cutItemHtml(lead, mats, pdis);
       pForm.addEventListener('change', (ev) => {
         ev.target.closest('.invalid')?.classList.remove('invalid');
-        const g = ev.target.closest('[data-pyn], [data-chips]');
-        if (!g) return;
-        g.querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
-        g.classList.remove('invalid');
+        main.querySelector('#prod-error').textContent = '';
+        const g = ev.target.closest('[data-pyn]');
         const v = ev.target.value;
-        if (g.dataset.pyn === 'print_need') pForm.querySelector('.print-more').hidden = v !== '1';
-        else if (g.dataset.pyn === 'cut_need') pForm.querySelector('.cut-more').hidden = v !== '1';
-        else if (g.dataset.chips === 'print_material') {
-          pForm.querySelector('.print-width').hidden = false;
-          pForm.querySelector('#p-width-label').textContent = `${t('printWidth', { m: t('pmat_' + v) })} *`;
-        } else if (g.dataset.chips === 'cut_material') {
+        if (g) {
+          g.querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+          g.classList.remove('invalid');
+          if (g.dataset.pyn === 'print_need') pForm.querySelector('.print-more').hidden = v !== '1';
+          else if (g.dataset.pyn === 'cut_need') pForm.querySelector('.cut-more').hidden = v !== '1';
+          return;
+        }
+        if (ev.target.dataset.sel === 'print_material') {
+          pForm.querySelector('.print-width').hidden = !v;
+          pForm.querySelector('#p-width-label').textContent = `${t('printWidth', { m: v ? t('pmat_' + v) : '' })} *`;
+        } else if (ev.target.dataset.sel === 'cut_material') {
           pForm.querySelector('.cut-item').innerHTML = cutItemHtml({ cut_material: v, cut_item: '', cut_thickness: null }, mats, pdis);
         }
       });
