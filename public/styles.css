@@ -1509,3 +1509,12 @@ tr.row-hot > td { background: var(--red-soft) !important; }
 tr.row-hot td:first-child b::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); margin-right: 6px; vertical-align: middle; animation: hot-pulse 1.4s ease-in-out infinite; }
 @keyframes hot-pulse { 50% { opacity: .35; } }
 [data-theme="dark"] tr.row-hot > td { background: rgba(217, 38, 28, .16) !important; }
+
+/* Телефон: строка с новым — карточка целиком красноватая, без полос между ячейками */
+@media (max-width: 800px) {
+  table.m-cards tr.row-hot { background: var(--red-soft) !important; box-shadow: inset 4px 0 0 var(--red); }
+  table.m-cards tr.row-hot > td { background: transparent !important; }
+  table.m-cards tr.row-hot td:first-child { box-shadow: none; }
+  [data-theme="dark"] table.m-cards tr.row-hot { background: rgba(217, 38, 28, .16) !important; }
+  [data-theme="dark"] table.m-cards tr.row-hot > td { background: transparent !important; }
+}

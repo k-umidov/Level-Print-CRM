@@ -1820,7 +1820,8 @@ route('POST', '/api/leads/:id/design-confirm', async (req, p) => {
   if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
   const lead = getLead(p.id);
   if (lead.status === 'lost') throw new HttpError(409, 'lead_closed');
-  if (lead.design_status !== 'kp') throw new HttpError(409, 'bad_stage');
+  // Отправить дизайнеру утверждённые изображения можно на любом этапе дизайна (заказ уже у дизайнера)
+  if (!lead.design_status) throw new HttpError(409, 'design_not_sent');
   const b = await readBody(req);
   const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 20)
     .filter((x) => db.prepare('SELECT 1 FROM lead_photos WHERE id = ? AND lead_id = ?').get(x, lead.id));

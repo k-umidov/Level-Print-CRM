@@ -2554,7 +2554,7 @@
         markSent: () => api('POST', `/api/leads/${id}/offer-sent`),
         closed: lead.status === 'lost',
         canUpload: lead.design_need === 0,
-        designConfirm: lead.design_status === 'kp' && lead.status !== 'lost' ? { at: lead.design_confirmed_at, send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
+        designConfirm: lead.design_status && lead.status !== 'lost' ? { at: lead.design_confirmed_at, send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
         sentHtml: offerSent ? `<span class="tag ok offer-sent-tag">✓ ${t('offerSentAt', { d: when(lead.offer_sent_at) })}</span>` : '',
       });
       if (lead.status === 'in_work' && !offerSent) {
@@ -3726,7 +3726,13 @@
         <p class="kp-confirmed-label"><b>${t('designConfirmedTitle')}</b>${d.design_confirmed_at ? ` <span class="muted small">${when(d.design_confirmed_at)}</span>` : ''}</p>
         ${d.confirmed.length ? designFilesHtml(d.confirmed, leadPhotoUrl) : `<div class="receipt-empty">${t('designConfirmedNone')}</div>`}
       </div>`;
+    // Подтверждённые клиентом изображения — и на вкладке финального дизайна (менеджер может прислать их позже)
+    const confirmedCard = d.confirmed.length ? `<div class="card">
+        <h2>${t('designConfirmedTitle')}</h2>${d.design_confirmed_at ? `<p class="muted small">${when(d.design_confirmed_at)}</p>` : ''}
+        ${designFilesHtml(d.confirmed, leadPhotoUrl)}
+      </div>` : '';
     const fin = `
+      ${confirmedCard}
       ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_target ? 'designSentTo_' + d.design_target : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span></div>` : ''}
       <div class="card">
         <div class="photos-head"><h2>${t('designFinalTitle')}</h2>
@@ -3764,7 +3770,7 @@
       <nav class="tabs tabs-big" role="tablist">
         ${tabs.filter(([, on]) => on).map(([k]) => `<a role="tab" href="#/design-order/${d.id}/${k}" class="${k === tab ? 'on' : ''}" aria-selected="${k === tab}">${t('dtab_' + k)}${k === 'kp' && d.design_kp.length ? ` <span class="count">${d.design_kp.length}</span>` : ''}${k === 'final' && d.design_finals.length ? ` <span class="count">${d.design_finals.length}</span>` : ''}</a>`).join('')}
       </nav>
-      ${tab === 'info' ? info : tab === 'kp' ? kp : fin}
+      ${tab === 'info' ? (st === 'new' ? confirmedCard : '') + info : tab === 'kp' ? kp : fin}
       ${nextHtml}`);
     const reload = (to) => { const h = `#/design-order/${d.id}/${to || tab}`; if (location.hash === h) route(); else location.hash = h; };
     main.addEventListener('click', async (e) => {
