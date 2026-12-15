@@ -2519,6 +2519,7 @@
               ${lead.design_status ? `<div class="design-state"><span class="tag ${lead.design_status === 'done' ? 'ok' : lead.design_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('designStatusLabel')}: ${t('dst_' + lead.design_status)}</span> <span class="muted small">${t('designSent', { d: when(lead.design_sent_at) })}${lead.designer_name ? ' · ' + esc(lead.designer_name) : ''}</span></div>
                 ${lead.design_target ? `<div class="small" style="margin-top:6px">${t('designTarget')}: <b>${t('target_' + lead.design_target)}</b></div>` : ''}
                 ${lead.prod_status ? `<div class="design-state" style="margin-top:8px"><span class="tag ${lead.prod_status === 'done' ? 'ok' : lead.prod_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('target_' + lead.design_target)}: ${t('pst_' + lead.prod_status)}</span>${lead.worker_name ? ` <span class="muted small">${esc(lead.worker_name)}</span>` : ''}</div>` : ''}
+                ${(lead.prod_extra || []).map((x) => `<div class="design-state" style="margin-top:6px"><span class="tag ${x.status === 'done' ? 'ok' : x.status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('target_' + (x.kind === 'cutter' ? 'cutter' : 'printer'))}: ${t('pst_' + x.status)}</span></div>`).join('')}
                 ${(lead.prod_results || []).length ? `<div class="muted small" style="margin-top:10px">${t('resultTitle')}</div>${designFilesHtml(lead.prod_results, designFileUrl)}` : ''}
                 ${lead.design_comment ? `<div class="note"><div class="muted small">${t('designComment')}</div>${esc(lead.design_comment)}</div>` : ''}
                 ${(lead.design_kp || []).length || (lead.design_finals || []).length ? `<div class="muted small" style="margin-top:10px">${t('designFromDesigner')}</div>${designFilesHtml(lead.design_kp || [], leadPhotoUrl)}${designFilesHtml(lead.design_finals || [], designFileUrl)}` : ''}
@@ -3668,6 +3669,12 @@
     }
     return h;
   }
+  // Размеры одной строкой без площади (для списка производства): «3 × 6 м + 15 × 5 см»
+  function sizesShort(d) {
+    if (!(d.size_w > 0 && d.size_h > 0)) return d.sizes || '';
+    const n = (v) => String(v).replace('.', ',');
+    return `${n(d.size_w)} × ${n(d.size_h)} м` + (d.size_extra === 1 && d.size2_w > 0 && d.size2_h > 0 ? ` + ${n(d.size2_w)} × ${n(d.size2_h)} см` : '');
+  }
   async function viewDesignOrder(id, tab) {
     const d = await api('GET', `/api/design/${id}`);
     const st = d.design_status;
@@ -3845,7 +3852,7 @@
           return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.prod_sent_at }) : ''} ${d.unseen ? 'row-hot' : ''}" data-work="${d.id}" data-step="${workStepTab(d)}" ${isNew ? `data-age="${esc(d.prod_sent_at)}"` : ''}>
             <td class="m-no"><b>${leadNo(d.id)}</b></td>
             <td class="muted small m-date">${when(d.prod_sent_at)}${isNew ? `<div class="age-text">${ageText(d.prod_sent_at)}</div>` : ''}</td>
-            <td class="m-title">${esc(d.service || '—')}${d.sizes ? `<div class="muted small">${esc(d.sizes)}</div>` : ''}</td>
+            <td class="m-title">${esc(d.service || '—')}${sizesShort(d) ? `<div class="muted small">${esc(sizesShort(d))}</div>` : ''}</td>
             <td data-label="${esc(t('prodDays'))}">${d.prod_days ? t('prodDaysN', { n: d.prod_days }) : '—'}</td>
             <td class="m-status">${workTag(d.prod_status)}${d.lead_lost ? `<div class="small muted">${t('designLeadLost')}</div>` : ''}</td>
           </tr>`;
@@ -3862,7 +3869,7 @@
   }
 
   async function viewWorkOrder(sec, id, tab) {
-    const d = await api('GET', `/api/work/${id}`);
+    const d = await api('GET', `/api/work/${id}?kind=${WORK_KIND[sec]}`);
     // Заказ на резку не открывается в разделе печати и наоборот
     if (!(d.kinds || [d.design_target]).includes(WORK_KIND[sec])) { location.hash = `#/${d.design_target === 'cutter' ? 'cut' : 'print'}-order/${d.id}`; return; }
     const st = d.prod_status;
@@ -3921,7 +3928,7 @@
       if (sb) {
         sb.disabled = true;
         try {
-          await api('POST', `/api/work/${d.id}/stage`, { stage: sb.dataset.stage });
+          await api('POST', `/api/work/${d.id}/stage?kind=${WORK_KIND[sec]}`, { stage: sb.dataset.stage });
           refreshBadge();
           if (sb.dataset.stage === 'done') toast(t('workDoneBanner'));
           reload('file');

@@ -267,6 +267,19 @@ db.exec(`
 `);
 // Файлы дополнительной информации — lead_design_files kind 'extra' со ссылкой на запись
 if (!hasColumn('lead_design_files', 'note_id')) db.exec('ALTER TABLE lead_design_files ADD COLUMN note_id INTEGER');
+// Своё состояние производства у дополнительного получателя (печатник / фрезеровщик, которому дизайнер прислал доп. файл,
+// а финальный файл ушёл другому): «Готово» одного не завершает заказ у другого. Основной получатель — leads.prod_status.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS lead_prod (
+    lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT '',
+    sent_at TEXT NOT NULL DEFAULT '',
+    done_at TEXT NOT NULL DEFAULT '',
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    PRIMARY KEY (lead_id, kind)
+  );
+`);
 // Красные значки «новое»: что сотрудник уже видел по каждому заказу в каждом разделе (leads / design / print / cut)
 db.exec(`
   CREATE TABLE IF NOT EXISTS lead_seen (
@@ -307,6 +320,10 @@ db.exec(`
 for (const [col, def] of [['prod_status', "TEXT NOT NULL DEFAULT ''"], ['prod_sent_at', "TEXT NOT NULL DEFAULT ''"], ['prod_done_at', "TEXT NOT NULL DEFAULT ''"], ['prod_user_id', 'INTEGER']]) {
   if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
 }
+// Доп. файлы, отправленные до появления lead_prod: получатель видит заказ как новый
+db.exec(`INSERT OR IGNORE INTO lead_prod (lead_id, kind, status, sent_at)
+  SELECT n.lead_id, n.target, 'new', MAX(n.created_at) FROM lead_notes n JOIN leads l ON l.id = n.lead_id
+  WHERE n.kind = 'to_prod' AND n.target <> COALESCE(l.design_target, '') AND l.prod_status <> '' GROUP BY n.lead_id, n.target`);
 if (!hasColumn('users', 'seen_cut_id')) db.exec('ALTER TABLE users ADD COLUMN seen_cut_id INTEGER NOT NULL DEFAULT 0');
 if (!hasColumn('users', 'seen_work_id')) db.exec('ALTER TABLE users ADD COLUMN seen_work_id INTEGER NOT NULL DEFAULT 0');
 if (!hasColumn('users', 'seen_design_id')) db.exec('ALTER TABLE users ADD COLUMN seen_design_id INTEGER NOT NULL DEFAULT 0');
@@ -1171,6 +1188,8 @@ route('GET', '/api/leads/:id', (req, p) => {
   lead.project_done = db.prepare('SELECT stage FROM projects WHERE lead_id = ?').get(lead.id)?.stage === 'done';
   Object.assign(lead, designFilesOf(lead.id));
   lead.notes = notesOf(lead.id, ['to_design', 'to_prod']);
+  // Дополнительные получатели производства (доп. файл от дизайнера) — у каждого своё состояние
+  lead.prod_extra = db.prepare("SELECT kind, status FROM lead_prod WHERE lead_id = ? AND status <> '' AND kind <> ?").all(lead.id, lead.design_target || '');
   lead.worker_name = lead.prod_user_id ? (db.prepare('SELECT name FROM users WHERE id = ?').get(lead.prod_user_id)?.name || '') : '';
   lead.designer_name = lead.designer_id ? (db.prepare('SELECT name FROM users WHERE id = ?').get(lead.designer_id)?.name || '') : '';
   lead.events = db.prepare(`SELECT e.*, u.name AS user_name FROM lead_events e LEFT JOIN users u ON u.id = e.user_id
@@ -1871,6 +1890,12 @@ function workKindOf(req, u) {
 const WORK_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.design_target, l.design_comment, l.prod_status, l.prod_sent_at,
     l.prod_done_at, l.status, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name, w.name AS worker_name
   FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id LEFT JOIN users w ON w.id = l.prod_user_id`;
+// Состояние производства для получателя kind: основной — из заказа, дополнительный — из lead_prod
+function prodFor(l, kind) {
+  if (!kind || kind === l.design_target) return { prod_status: l.prod_status, prod_sent_at: l.prod_sent_at, prod_done_at: l.prod_done_at };
+  const r = db.prepare('SELECT status, sent_at, done_at FROM lead_prod WHERE lead_id = ? AND kind = ?').get(l.id, kind);
+  return { prod_status: r ? r.status : '', prod_sent_at: r ? r.sent_at : '', prod_done_at: r ? r.done_at : '' };
+}
 const workView = (l) => ({
   id: l.id, service: l.service, details: l.details, sizes: l.sizes, prod_days: l.prod_days, install: l.install,
   size_w: l.size_w, size_h: l.size_h, size_extra: l.size_extra, size2_w: l.size2_w, size2_h: l.size2_h,
@@ -1881,26 +1906,35 @@ function workLead(req, id) {
   const u = requireUser(req);
   const lead = db.prepare(`${WORK_SQL} WHERE l.id = ? AND l.prod_status <> ''`).get(id);
   if (!lead || !canWorkOn(u, lead)) throw new HttpError(workKinds(u).length ? 404 : 403, workKinds(u).length ? 'not_found' : 'forbidden');
-  return { u, lead };
+  // Какой раздел открыт (?kind=printer|cutter); без него — первый свой получатель заказа
+  const mine = leadWorkKinds(lead).filter((k) => workKinds(u).includes(k));
+  const asked = new URL(req.url, 'http://x').searchParams.get('kind');
+  const kind = mine.includes(asked) ? asked : (mine.includes(lead.design_target) ? lead.design_target : mine[0]);
+  return { u, lead, kind, prod: prodFor(lead, kind) };
 }
 route('GET', '/api/work', (req) => {
   const u = requireUser(req);
   const kind = workKindOf(req, u);
   const hot = unseenLeads(u, kind === 'printer' ? 'print' : 'cut');
-  return db.prepare(`${WORK_SQL} WHERE l.prod_status <> '' AND ${WORK_OF_KIND} ORDER BY l.id DESC`).all(kind, kind).map((l) => ({ ...workView(l), unseen: hot.has(l.id) }));
+  return db.prepare(`${WORK_SQL} WHERE l.prod_status <> '' AND ${WORK_OF_KIND} ORDER BY l.id DESC`).all(kind, kind)
+    .map((l) => ({ ...workView(l), ...prodFor(l, kind), unseen: hot.has(l.id) })).filter((l) => l.prod_status);
 });
 route('GET', '/api/work/:id', (req, p) => {
-  const { u, lead } = workLead(req, p.id);
+  const { u, lead, kind, prod } = workLead(req, p.id);
   for (const k of workKinds(u)) if (leadWorkKinds(lead).includes(k)) markSeenLeads(u, k === 'printer' ? 'print' : 'cut', [lead.id]);
   const f = designFilesOf(lead.id);
   // Картинки для КП печатнику и фрезеровщику не показываются — только финальный файл
-  return { ...workView(lead), kinds: leadWorkKinds(lead), design_finals: f.design_finals, prod_results: f.prod_results, notes: notesOf(lead.id, ['to_prod'], isFull(u) ? null : workKinds(u)) };
+  return { ...workView(lead), ...prod, kind, kinds: leadWorkKinds(lead), design_finals: f.design_finals, prod_results: f.prod_results, notes: notesOf(lead.id, ['to_prod'], isFull(u) ? null : workKinds(u)) };
 });
 route('POST', '/api/work/:id/stage', async (req, p) => {
-  const { u, lead } = workLead(req, p.id);
+  const { u, lead, kind, prod } = workLead(req, p.id);
   const { stage } = await readBody(req);
-  if (!(PROD_FLOW[lead.prod_status] || []).includes(stage)) throw new HttpError(409, 'bad_stage');
-  db.prepare(`UPDATE leads SET prod_status = ?, prod_user_id = COALESCE(prod_user_id, ?), prod_done_at = ${stage === 'done' ? "datetime('now')" : "''"} WHERE id = ?`).run(stage, u.id, lead.id);
+  if (!(PROD_FLOW[prod.prod_status] || []).includes(stage)) throw new HttpError(409, 'bad_stage');
+  if (kind === lead.design_target) {
+    db.prepare(`UPDATE leads SET prod_status = ?, prod_user_id = COALESCE(prod_user_id, ?), prod_done_at = ${stage === 'done' ? "datetime('now')" : "''"} WHERE id = ?`).run(stage, u.id, lead.id);
+  } else {
+    db.prepare(`UPDATE lead_prod SET status = ?, user_id = COALESCE(user_id, ?), done_at = ${stage === 'done' ? "datetime('now')" : "''"} WHERE lead_id = ? AND kind = ?`).run(stage, u.id, lead.id, kind);
+  }
   leadEvent(lead.id, u.id, 'prod', stage);
   return { ok: true };
 });
@@ -2027,8 +2061,13 @@ route('POST', '/api/design/:id/notes', async (req, p) => {
   const text = str(b.text, 3000);
   if (!text && !(Number(b.files) > 0)) throw new HttpError(400, 'note_empty');
   const id = addNote(lead.id, 'to_prod', b.target, text, u);
-  // Производство снова получает заказ как новый, если уже закончило
-  db.prepare("UPDATE leads SET prod_status = 'new', prod_sent_at = datetime('now'), prod_done_at = '' WHERE id = ? AND prod_status IN ('', 'done')").run(lead.id);
+  // Получатель снова получает заказ как новый, если уже закончил; у другого получателя состояние не меняется
+  if (b.target === lead.design_target) {
+    db.prepare("UPDATE leads SET prod_status = 'new', prod_sent_at = datetime('now'), prod_done_at = '' WHERE id = ? AND prod_status IN ('', 'done')").run(lead.id);
+  } else {
+    db.prepare(`INSERT INTO lead_prod (lead_id, kind, status, sent_at) VALUES (?, ?, 'new', datetime('now'))
+      ON CONFLICT(lead_id, kind) DO UPDATE SET status = 'new', sent_at = excluded.sent_at, done_at = '' WHERE status IN ('', 'done')`).run(lead.id, b.target);
+  }
   leadEvent(lead.id, u.id, 'note_prod', b.target);
   return { id };
 });
