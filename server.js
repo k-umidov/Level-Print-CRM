@@ -251,7 +251,7 @@ for (const [col, def] of [['size_w', 'REAL'], ['size_h', 'REAL'], ['design_targe
 for (const [col, def] of [['print_need', 'INTEGER'], ['print_material', "TEXT NOT NULL DEFAULT ''"], ['print_width', 'REAL'], ['print_back', "TEXT NOT NULL DEFAULT ''"],
   ['cut_need', 'INTEGER'], ['cut_material', "TEXT NOT NULL DEFAULT ''"], ['cut_item', "TEXT NOT NULL DEFAULT ''"], ['cut_thickness', 'INTEGER'],
   // Плотерная резка: нужна ли (1/0/NULL), материал (туманка / монтажка / оракал), оракал из «Материалов», метры резки
-  ['plot_need', 'INTEGER'], ['plot_material', "TEXT NOT NULL DEFAULT ''"], ['plot_item', "TEXT NOT NULL DEFAULT ''"], ['plot_meters', 'REAL']]) {
+  ['plot_need', 'INTEGER'], ['plot_material', "TEXT NOT NULL DEFAULT ''"], ['plot_item', "TEXT NOT NULL DEFAULT ''"], ['plot_meters', 'REAL'], ['plot_width', 'REAL']]) {
   if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
 }
 // Дополнительный размер к основному (в сантиметрах): нужен ли (1/0/NULL), ширина и высота
@@ -1019,13 +1019,13 @@ route('GET', '/api/leads', (req) => {
   const u = requireSection(req, 'leads');
   const settings = getSettings();
   const list = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all();
-  const hot = unseenLeads(u, 'leads');
+  const hot = unseenLeads(u, 'leads'), hotTab = unseenLeads(u, 'leads', true);
   if (!canProcessLeads(u)) {
     // Оператор видит только общие данные заявки: без суммы, деталей, КП и оплаты
     return list.map((l) => ({ id: l.id, created_at: l.created_at, client_name: l.client_name, company: l.company, client_type: l.client_type, phone: l.phone, service: l.service,
-      source: l.source, status: l.status, manager_id: l.manager_id, manager_name: l.manager_name, created_by: l.created_by, limited: true, unseen: hot.has(l.id), ...workStageOf(l) }));
+      source: l.source, status: l.status, manager_id: l.manager_id, manager_name: l.manager_name, created_by: l.created_by, limited: true, unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id), ...workStageOf(l) }));
   }
-  return list.map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: l.status === 'won' && paidInFull(l.id), kp_images: kpImages(l.offer), unseen: hot.has(l.id), ...withInstallPhotos(l) }));
+  return list.map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: l.status === 'won' && paidInFull(l.id), kp_images: kpImages(l.offer), unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id), ...withInstallPhotos(l) }));
 });
 // На каком этапе заказ после отправки в работу: дизайн → печать / резка → монтаж → завершён (проект готов)
 function workStageOf(l) {
@@ -1065,7 +1065,7 @@ route('GET', '/api/leads/counts', (req) => {
   const design = canSection(u, 'design') ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE design_status = 'new' AND id > ?").get(seen.seen_design_id).c : 0;
   const prodNew = (kind, seenId) => (workKinds(u).includes(kind)
     ? db.prepare(`SELECT COUNT(*) AS c FROM leads l WHERE l.prod_status = 'new' AND ${WORK_OF_KIND} AND l.id > ?`).get(kind, kind, seenId).c : 0);
-  return { new: unseenLeads(u, 'leads').size, projects, done, design: unseenLeads(u, 'design').size, print: unseenLeads(u, 'print').size, cut: unseenLeads(u, 'cut').size };
+  return { new: unseenLeads(u, 'leads', true).size, projects, done, design: unseenLeads(u, 'design', true).size, print: unseenLeads(u, 'print', true).size, cut: unseenLeads(u, 'cut', true).size };
 });
 // ---------- Новое для сотрудника (красные значки) ----------
 // Какие события важны в разделе: менеджеру — всё по его заказам, дизайнеру — отправка, дополнения, подтверждение КП и оплата,
@@ -1093,15 +1093,18 @@ function actScope(u, section) {
   return kind && workKinds(u).includes(kind) ? [`l.prod_status <> '' AND ${WORK_OF_KIND}`, [kind, kind]] : null;
 }
 // Заказы, где после последнего просмотра сотрудником были события от других
-function unseenLeads(u, section) {
+// listToo = false — для цифры у заказа (гаснет, когда открыли сам заказ);
+// listToo = true — для значков меню и вкладок (гаснут и когда открыли вкладку со списком)
+function unseenLeads(u, section, listToo = false) {
   const sc = actScope(u, section);
-  if (!sc) return new Set();
+  if (!sc) return new Map();
   const since = (db.prepare('SELECT seen_since FROM users WHERE id = ?').get(u.id) || {}).seen_since || '';
-  const rows = db.prepare(`SELECT e.lead_id FROM lead_events e JOIN leads l ON l.id = e.lead_id
-    LEFT JOIN lead_seen s ON s.user_id = ? AND s.section = ? AND s.lead_id = e.lead_id
+  const seen = `COALESCE((SELECT MAX(s.seen_at) FROM lead_seen s WHERE s.user_id = ? AND s.lead_id = e.lead_id AND s.section IN (?, ?)), '')`;
+  const rows = db.prepare(`SELECT e.lead_id, SUM(e.created_at > ${seen}) AS n FROM lead_events e JOIN leads l ON l.id = e.lead_id
     WHERE (e.user_id IS NULL OR e.user_id <> ? OR ${ORIGIN_SQL} <> ?) AND ${ACT_SQL[section]} AND e.created_at > ? AND ${sc[0]}
-    GROUP BY e.lead_id HAVING MAX(e.created_at) > COALESCE(MAX(s.seen_at), '')`).all(u.id, section, u.id, ['print', 'cut'].includes(section) ? 'work' : section, since, ...sc[1]);
-  return new Set(rows.map((r) => r.lead_id));
+    GROUP BY e.lead_id HAVING n > 0`).all(u.id, section, listToo ? section + ':list' : section, u.id, ['print', 'cut'].includes(section) ? 'work' : section, since, ...sc[1]);
+  // заказ → сколько новых событий (красная цифра у заказа)
+  return new Map(rows.map((r) => [r.lead_id, Number(r.n)]));
 }
 function markSeenLeads(u, section, ids) {
   const st = db.prepare("INSERT INTO lead_seen (user_id, section, lead_id, seen_at) VALUES (?, ?, ?, datetime('now')) ON CONFLICT(user_id, section, lead_id) DO UPDATE SET seen_at = excluded.seen_at");
@@ -1114,7 +1117,10 @@ route('POST', '/api/seen-leads', async (req) => {
   const b = await readBody(req);
   if (!Object.hasOwn(ACT_SQL, b.section) || !actScope(u, b.section)) throw new HttpError(403, 'forbidden');
   const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 1000);
-  markSeenLeads(u, b.section, ids);
+  markSeenLeads(u, b.section + ':list', ids);
+  // Заказы, которые сотрудник из списка открыть не может, — просмотрены целиком
+  const rows = (Array.isArray(b.rows) ? b.rows : []).map(Number).filter((x) => ids.includes(x));
+  if (rows.length) markSeenLeads(u, b.section, rows);
   return { ok: true };
 });
 route('POST', '/api/seen', async (req) => {
@@ -1246,7 +1252,12 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     }
     if (has('print_width')) {
       if (b.print_width === '' || b.print_width === null) next.print_width = null;
-      else { const v = Math.round(num(b.print_width) * 10) / 10; if (!PRINT_WIDTHS.includes(v)) throw new HttpError(400, 'bad_number'); next.print_width = v; }
+      else next.print_width = Math.round(num(b.print_width) * 100) / 100;
+    }
+    // Оракал — только 1,07 / 1,27 / 1,52 м, остальные материалы — 1,1 … 3,2 м
+    if (next.print_width != null && next.print_material && !(next.print_material === 'oracal' ? ROLL_WIDTHS : PRINT_WIDTHS).includes(next.print_width)) {
+      if (has('print_width')) throw new HttpError(400, 'bad_number');
+      next.print_width = null;
     }
     // Задняя часть материала: чёрная или белая подложка
     if (has('print_back')) {
@@ -1278,8 +1289,13 @@ route('PUT', '/api/leads/:id', async (req, p) => {
       if (b.plot_meters === '' || b.plot_meters === null) next.plot_meters = null;
       else { const v = Math.round(num(b.plot_meters) * 100) / 100; if (!(v > 0 && v <= 100000)) throw new HttpError(400, 'bad_number'); next.plot_meters = v; }
     }
+    if (has('plot_width')) {
+      if (b.plot_width === '' || b.plot_width === null) next.plot_width = null;
+      else { const v = Math.round(num(b.plot_width) * 100) / 100; if (!ROLL_WIDTHS.includes(v)) throw new HttpError(400, 'bad_number'); next.plot_width = v; }
+    }
     if (next.plot_need !== 1) { next.plot_material = ''; next.plot_item = ''; next.plot_meters = null; }
     if (next.plot_material !== 'oracal') next.plot_item = '';
+    if (next.plot_material !== 'tumanka') next.plot_width = null;
     // Ширина × высота — текст размеров с площадью (его видят дизайнер, шаблон и проект)
     if (['size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h'].some(has) && next.size_w && next.size_h) next.sizes = sizesText(next);
     if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
@@ -1309,10 +1325,10 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   if (!next.service) throw new HttpError(400, 'required');
   db.prepare(`UPDATE leads SET client_name = ?, company = ?, client_type = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
     budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, prod_days = ?, install = ?, install_location = ?, design_need = ?, design_sample = ?, size_w = ?, size_h = ?, size_extra = ?, size2_w = ?, size2_h = ?,
-    print_need = ?, print_material = ?, print_width = ?, print_back = ?, cut_need = ?, cut_material = ?, cut_item = ?, cut_thickness = ?, plot_need = ?, plot_material = ?, plot_item = ?, plot_meters = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
+    print_need = ?, print_material = ?, print_width = ?, print_back = ?, cut_need = ?, cut_material = ?, cut_item = ?, cut_thickness = ?, plot_need = ?, plot_material = ?, plot_item = ?, plot_meters = ?, plot_width = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
     next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.prod_days ?? null, next.install ?? null, next.install_location || '', next.design_need ?? null, next.design_sample ?? null, next.size_w ?? null, next.size_h ?? null, next.size_extra ?? null, next.size2_w ?? null, next.size2_h ?? null,
     next.print_need ?? null, next.print_material || '', next.print_width ?? null, next.print_back || '', next.cut_need ?? null, next.cut_material || '', next.cut_item || '', next.cut_thickness ?? null,
-    next.plot_need ?? null, next.plot_material || '', next.plot_item || '', next.plot_meters ?? null, p.id);
+    next.plot_need ?? null, next.plot_material || '', next.plot_item || '', next.plot_meters ?? null, next.plot_width ?? null, p.id);
   syncSampleToOffer(p.id);
   if (next.manager_id !== cur.manager_id) {
     const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
@@ -1690,12 +1706,14 @@ const PLOT_MATERIALS = ['tumanka', 'mount', 'oracal'];
 const PLOT_MAT_RU = { tumanka: 'Туманка', mount: 'Монтажка', oracal: 'Оракал' };
 // Детали печати, резки и плотерной резки — при изменении у дизайнера загорается значок
 const PROD_KEYS = ['print_need', 'print_material', 'print_width', 'print_back', 'cut_need', 'cut_material', 'cut_item', 'cut_thickness',
-  'plot_need', 'plot_material', 'plot_item', 'plot_meters'];
+  'plot_need', 'plot_material', 'plot_item', 'plot_meters', 'plot_width'];
 const PRINT_WIDTHS = Array.from({ length: 22 }, (_, i) => Math.round((1.1 + i * 0.1) * 10) / 10);   // 1,1 … 3,2 м
+// Рулоны оракала и туманки — 1,07 / 1,27 / 1,52 м
+const ROLL_WIDTHS = [1.07, 1.27, 1.52];
 // Текст для заметок проекта: «Печать: Баннер, ширина 3,2 м», «Резка: Акрил — …»
 const printText = (l) => (l.print_need === 1 && l.print_material ? `Печать: ${PRINT_MAT_RU[l.print_material] || l.print_material}${l.print_width ? `, ширина ${String(l.print_width).replace('.', ',')} м` : ''}${l.print_back ? `, ${PRINT_BACK_RU[l.print_back]}` : ''}` : '');
 const cutText = (l) => (l.cut_need === 1 && l.cut_material ? `Резка: ${CUT_MAT_RU[l.cut_material] || l.cut_material}${l.cut_item ? ` — ${l.cut_item}` : ''}${l.cut_thickness ? `, ${l.cut_thickness} мм` : ''}` : '');
-const plotText = (l) => (l.plot_need === 1 && l.plot_material ? `Плотерная резка: ${PLOT_MAT_RU[l.plot_material] || l.plot_material}${l.plot_item ? ` — ${l.plot_item}` : ''}${l.plot_meters ? `, ${String(l.plot_meters).replace('.', ',')} м` : ''}` : '');
+const plotText = (l) => (l.plot_need === 1 && l.plot_material ? `Плотерная резка: ${PLOT_MAT_RU[l.plot_material] || l.plot_material}${l.plot_item ? ` — ${l.plot_item}` : ''}${l.plot_width ? `, ширина ${String(l.plot_width).replace('.', ',')} м` : ''}${l.plot_meters ? `, ${String(l.plot_meters).replace('.', ',')} м` : ''}` : '');
 // «2,2 × 2,8 м = 6,16 м²»; с дополнительным размером (см): «… + доп. 50 × 30 см = 0,15 м²; всего 6,31 м²»
 function sizesText(l) {
   const main = l.size_w * l.size_h;
@@ -1791,19 +1809,21 @@ function designFilesOf(leadId) {
 }
 const canDesign = (u) => canSection(u, 'design');
 const DESIGN_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.design_sample, l.design_status, l.design_sent_at,
-    l.design_done_at, l.status, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.design_target, l.design_comment, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
+    l.design_done_at, l.status, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.plot_width, l.design_target, l.design_comment, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_design') AS note_in_at,
+    (SELECT COUNT(*) FROM lead_photos ph WHERE ph.lead_id = l.id AND ph.purpose = 'design_kp' AND ph.kp_sent = 1) AS kp_sent_n, l.design_confirmed_at AS confirmed_at,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_prod') AS note_out_at
   FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id`;
 // Детали печати и резки (без данных клиента) — дизайнеру и производству
 const prodDetails = (l) => ({ print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back,
   cut_need: l.cut_need, cut_material: l.cut_material, cut_item: l.cut_item, cut_thickness: l.cut_thickness,
-  plot_need: l.plot_need, plot_material: l.plot_material, plot_item: l.plot_item, plot_meters: l.plot_meters });
+  plot_need: l.plot_need, plot_material: l.plot_material, plot_item: l.plot_item, plot_meters: l.plot_meters, plot_width: l.plot_width });
 // Данные для дизайнера: без имени, телефона, компании и адреса клиента
 const designView = (l) => ({
   id: l.id, service: l.service, details: l.details, sizes: l.sizes, prod_days: l.prod_days, install: l.install, design_sample: l.design_sample,
   design_status: l.design_status, design_sent_at: l.design_sent_at, design_done_at: l.design_done_at, lead_lost: l.status === 'lost', size_w: l.size_w, size_h: l.size_h, size_extra: l.size_extra, size2_w: l.size2_w, size2_h: l.size2_h, design_target: l.design_target, design_comment: l.design_comment,
   ...prodDetails(l), manager_name: fullName(l.manager_first, l.manager_last) || l.manager_name || '', designer_name: l.designer_name || '',
+  kp_sent: Number(l.kp_sent_n) > 0, kp_confirmed: !!l.confirmed_at,
   new_info: !!l.note_in_at && (l.design_status === 'done' || l.design_status === 'final') && l.note_in_at > (l.design_status === 'done' ? l.design_done_at : '') && l.note_in_at > (l.note_out_at || ''),
 });
 // Сколько процентов заказа оплачено (без чека — 0) и когда менеджер подтвердил дизайн клиента
@@ -1828,8 +1848,8 @@ function designLead(req, id) {
 }
 route('GET', '/api/design', (req) => {
   const u = requireSection(req, 'design');
-  const hot = unseenLeads(u, 'design');
-  return db.prepare(`${DESIGN_SQL} WHERE l.design_status <> '' ORDER BY l.id DESC`).all().map((l) => ({ ...designView(l), unseen: hot.has(l.id) }));
+  const hot = unseenLeads(u, 'design'), hotTab = unseenLeads(u, 'design', true);
+  return db.prepare(`${DESIGN_SQL} WHERE l.design_status <> '' ORDER BY l.id DESC`).all().map((l) => ({ ...designView(l), unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id) }));
 });
 route('GET', '/api/design/:id', (req, p) => {
   const { u, lead } = designLead(req, p.id);
@@ -1994,9 +2014,9 @@ function workLead(req, id) {
 route('GET', '/api/work', (req) => {
   const u = requireUser(req);
   const kind = workKindOf(req, u);
-  const hot = unseenLeads(u, kind === 'printer' ? 'print' : 'cut');
+  const hot = unseenLeads(u, kind === 'printer' ? 'print' : 'cut'), hotTab = unseenLeads(u, kind === 'printer' ? 'print' : 'cut', true);
   return db.prepare(`${WORK_SQL} WHERE l.prod_status <> '' AND ${WORK_OF_KIND} ORDER BY l.id DESC`).all(kind, kind)
-    .map((l) => ({ ...workView(l), ...workDetails(l, kind), ...prodFor(l, kind), unseen: hot.has(l.id) })).filter((l) => l.prod_status);
+    .map((l) => ({ ...workView(l), ...workDetails(l, kind), ...prodFor(l, kind), unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id) })).filter((l) => l.prod_status);
 });
 route('GET', '/api/work/:id', (req, p) => {
   const { u, lead, kind, prod } = workLead(req, p.id);

@@ -1663,7 +1663,7 @@
         ${section(t('ofSecImages'), `<div class="of-photos" id="of-slots"></div>
           ${cfg.designConfirm ? `<div class="of-confirm"><p class="muted small">${cfg.designConfirm.at ? t('ofConfirmedAt', { d: when(cfg.designConfirm.at) }) : t('ofConfirmHint')}</p>
             <button type="button" class="primary" id="of-confirm">${t('ofConfirmSend')}</button></div>` : ''}
-          ${isAdmin() || cfg.canUpload ? `<label class="upload-btn" style="margin-top:10px"><input type="file" id="of-up" accept="image/*" multiple hidden>${t('ofUploadPhotos')}</label>` : ''}`, t(isAdmin() ? 'ofImagesHint' : cfg.canUpload ? 'ofImagesHintOwn' : 'ofImagesHintSales'))}
+          ${cfg.canUpload !== false && (isAdmin() || cfg.canUpload) ? `<label class="upload-btn" style="margin-top:10px"><input type="file" id="of-up" accept="image/*" multiple hidden>${t('ofUploadPhotos')}</label>` : ''}`, t(cfg.canUpload === false ? 'ofImagesHintSales' : isAdmin() ? 'ofImagesHint' : cfg.canUpload ? 'ofImagesHintOwn' : 'ofImagesHintSales'))}
         ${section(t('ofSecPrice'), `
           <div class="of-col-toggles"><span class="muted">${t('ofShowCols')}</span>
             ${[['showUnit', 'unit'], ['showQty', 'colQty'], ['showPrice', 'ofUnitPrice']].map(([k, label]) => `<label class="check"><input type="checkbox" data-col="${k}" ${o[k] ? 'checked' : ''}> ${t(label)}</label>`).join('')}</div>
@@ -1929,7 +1929,7 @@
     return `<p class="muted small stage-list-hint">${t('installListHint')}</p><div class="install-list">${list.map((l) => {
       const ph = l.install_photos || [];
       return `<div class="install-row" data-install="${Number(l.id)}">
-        <div class="install-no"><b>№${leadNo(l.id)}</b>${l.work_sub === 'payment' ? ` ${stageTag('payment')}` : ''}</div>
+        <div class="install-no"><b>№${leadNo(l.id)}</b>${hotBadge(l.unseen)}${l.work_sub === 'payment' ? ` ${stageTag('payment')}` : ''}</div>
         <div class="install-photos">${ph.length ? ph.map((pid) => `<figure><a href="/api/photos/${Number(pid)}" target="_blank" rel="noopener"><img src="/api/photos/${Number(pid)}" alt="${esc(t('installPhotos'))}" loading="lazy"></a>${can ? `<button type="button" class="icon ph-del" data-install-del="${Number(pid)}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}</figure>`).join('') : `<span class="muted small">${t('installNone')}</span>`}</div>
         ${can ? `<div class="install-actions"><span class="muted small install-status"></span>
           <label class="upload-btn"><input type="file" accept="image/*" multiple hidden data-install-upload>${t('installUpload')}</label>
@@ -1976,11 +1976,14 @@
     });
   }
   // Красный счётчик «новое» на вкладке и отметка «просмотрено» при открытии вкладки
+  const hotBadge = (n) => (n ? ` <span class="count hot row-badge" title="${esc(t('newActivity'))}">${n > 99 ? '99+' : n}</span>` : '');
   const hotCount = (n) => (n ? ` <span class="count hot" title="${esc(t('newActivity'))}">${n}</span>` : '');
-  async function markLeadsSeen(section, list) {
-    const ids = list.filter((x) => x.unseen).map((x) => x.id);
+  // canOpen(x) = false — заказ из списка не открыть (этапы у менеджера, call-центр): его цифра гаснет вместе с вкладкой
+  async function markLeadsSeen(section, list, canOpen = () => true) {
+    const ids = list.filter((x) => x.unseen_tab || (x.unseen && !canOpen(x))).map((x) => x.id);
     if (!ids.length) return;
-    try { await api('POST', '/api/seen-leads', { section, ids }); } catch {}
+    const rows = list.filter((x) => x.unseen && !canOpen(x)).map((x) => x.id);
+    try { await api('POST', '/api/seen-leads', { section, ids, rows }); } catch {}
     refreshBadge();
   }
   // Этап заказа в списках «Дизайн», «Печать», «Резка», «Монтаж», «Завершённые»
@@ -1999,7 +2002,7 @@
       <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th>${opt.kp ? `<th class="kp-col">${t('kpImgCol')}</th>` : ''}<th>${t(opt.stage ? 'colStage' : 'colStatus')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
       <tbody>${list.length ? list.map((l) => `
         <tr class="${rowOpen(l) ? 'click' : ''} ${ageClass(l)} ${l.unseen ? 'row-hot' : ''}" ${rowOpen(l) ? `data-lead="${l.id}" data-step="${leadStepTab(l)}"${l.work_stage === 'done' && l.project_id ? ` data-href="#/project/${Number(l.project_id)}"` : ''}` : ''} ${l.status === 'new' && l.created_at ? `data-age="${esc(l.created_at)}"` : ''}>
-          <td class="m-no"><b>${leadNo(l.id)}</b></td>
+          <td class="m-no"><b>${leadNo(l.id)}</b>${hotBadge(l.unseen)}</td>
           <td class="muted small m-date">${when(l.created_at)}${l.status === 'new' && l.created_at ? `<div class="age-text">${ageText(l.created_at)}</div>` : ''}</td>
           <td class="m-title">${esc(leadClient(l) || '—')}</td>
           <td class="nowrap" data-label="${esc(t('clientPhone'))}"><a href="tel:${esc(telHref(l.phone))}">${esc(l.phone)}</a></td>
@@ -2166,7 +2169,7 @@
         <div class="actions">${has('callcenter') ? `<a class="btn-link primary" href="#/callcenter">+ ${t('newLeadTitle')}</a>` : ''}</div>
       </div>
       <nav class="tabs" role="tablist">
-        ${LEAD_FILTERS.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}${f === LEAD_STAGE_FILTERS[0] ? ' tab-sep' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(base.filter(fits(f)).filter((l) => l.unseen).length) : ''}</a>`; }).join('')}
+        ${LEAD_FILTERS.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}${f === LEAD_STAGE_FILTERS[0] ? ' tab-sep' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(base.filter(fits(f)).filter((l) => l.unseen_tab).length) : ''}</a>`; }).join('')}
       </nav>
       <div class="card">
         <div class="toolbar">
@@ -2205,7 +2208,7 @@
     draw();
     bindLeadRows(listEl);
     bindInstall(listEl);
-    if (filter !== 'all') markLeadsSeen('leads', base.filter(fits(filter)));
+    if (filter !== 'all') markLeadsSeen('leads', base.filter(fits(filter)), (l) => canProcessLeads() && (!LEAD_STAGE_FILTERS.includes(filter) || isAdmin()) && l.work_stage !== 'done');
     main.querySelector('#search').addEventListener('input', (e) => { leadsView.q = e.target.value; draw(); });
     main.querySelector('#mine')?.addEventListener('change', (e) => { leadsView.mine = e.target.checked; viewLeads(filter); });
     // Период меняет и счётчики на вкладках — перерисовываем страницу
@@ -2335,6 +2338,9 @@
   const PRINT_MATERIALS = ['oracal', 'banner', 'vinyl', 'tumanka', 'mesh'];
   const CUT_MATERIALS = ['acrylic', 'abs', 'foamex'];
   const PRINT_WIDTHS = Array.from({ length: 22 }, (_, i) => Math.round((1.1 + i * 0.1) * 10) / 10);   // 1,1 … 3,2 м
+  const ROLL_WIDTHS = [1.07, 1.27, 1.52];   // оракал и туманка
+  const widthOptions = (list, cur) => `<option value="">${t('printWidthChoose')}</option>${list.map((w) => `<option value="${w}" ${Number(cur) === w ? 'selected' : ''}>${widthText(w)}</option>`).join('')}`;
+  const printWidthsOf = (mat) => (mat === 'oracal' ? ROLL_WIDTHS : PRINT_WIDTHS);
   const ynHtml = (name, v, dis) => `<div class="segment yes-no" role="radiogroup" data-pyn="${name}">
       <label class="${v === 1 ? 'on' : ''}"><input type="radio" name="${name}" value="1" ${v === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
       <label class="${v === 0 ? 'on' : ''}"><input type="radio" name="${name}" value="0" ${v === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
@@ -2346,6 +2352,8 @@
   // Плотерная резка по оракалу — оракалы из раздела «Материалы»
   const ORACAL_RE = /оракал|oracal|orakal/i;
   function plotItemHtml(lead, mats, dis) {
+    if (lead.plot_material === 'tumanka') return `<label for="p-plotw">${t('printWidth', { m: t('plmat_tumanka') })} *</label>
+      <select id="p-plotw" name="plot_width" ${dis}>${widthOptions(ROLL_WIDTHS, lead.plot_width)}</select>`;
     if (lead.plot_material !== 'oracal') return '';
     const items = [...new Set((mats || []).filter((m) => ORACAL_RE.test(`${m.name} ${m.category || ''}`)).map((m) => m.name))];
     if (lead.plot_item && !items.includes(lead.plot_item)) items.unshift(lead.plot_item);
@@ -2377,8 +2385,7 @@
           <label for="p-mat">${t('printMaterial')} *</label>${selectHtml('print_material', 'p-mat', PRINT_MATERIALS, lead.print_material, dis, 'pmat_', 'printMaterialChoose')}
           <div class="print-width" ${lead.print_material ? '' : 'hidden'}>
             <label for="p-width" id="p-width-label">${t('printWidth', { m: lead.print_material ? t('pmat_' + lead.print_material) : '' })} *</label>
-            <select id="p-width" name="print_width" ${dis}><option value="">${t('printWidthChoose')}</option>
-              ${PRINT_WIDTHS.map((w) => `<option value="${w}" ${Number(lead.print_width) === w ? 'selected' : ''}>${widthText(w)}</option>`).join('')}</select>
+            <select id="p-width" name="print_width" ${dis}>${widthOptions(printWidthsOf(lead.print_material), lead.print_width)}</select>
             <label for="p-back">${t('printBack')} *</label>${selectHtml('print_back', 'p-back', PRINT_BACKS, lead.print_back, dis, 'pback_', 'printBackChoose')}
           </div>
         </div>
@@ -2412,7 +2419,7 @@
     let h = '';
     if (d.print_need === 1 && d.print_material) h += `<dt>${t('printInfo')}</dt><dd>${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}</dd>`;
     if (d.cut_need === 1 && d.cut_material) h += `<dt>${t('cutInfo')}</dt><dd>${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${esc(d.cut_item)}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}</dd>`;
-    if (d.plot_need === 1 && d.plot_material) h += `<dt>${t('plotInfo')}</dt><dd>${t('plmat_' + d.plot_material)}${d.plot_item ? ` — ${esc(d.plot_item)}` : ''}${d.plot_meters ? ` · ${metersText(d.plot_meters)}` : ''}</dd>`;
+    if (d.plot_need === 1 && d.plot_material) h += `<dt>${t('plotInfo')}</dt><dd>${t('plmat_' + d.plot_material)}${d.plot_item ? ` — ${esc(d.plot_item)}` : ''}${d.plot_width ? ` · ${widthText(d.plot_width)}` : ''}${d.plot_meters ? ` · ${metersText(d.plot_meters)}` : ''}</dd>`;
     return h;
   }
   async function viewLead(id, tab = 'main') {
@@ -2642,7 +2649,7 @@
         reload: () => api('GET', `/api/leads/${id}`),
         markSent: () => api('POST', `/api/leads/${id}/offer-sent`),
         closed: lead.status === 'lost',
-        canUpload: lead.design_need === 0,
+        canUpload: lead.design_need === 1 ? false : lead.design_need === 0 ? true : null,
         designConfirm: lead.design_status && lead.status !== 'lost' ? { at: lead.design_confirmed_at, send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
         sentHtml: offerSent ? `<span class="tag ok offer-sent-tag">✓ ${t('offerSentAt', { d: when(lead.offer_sent_at) })}</span>` : '',
       });
@@ -2671,11 +2678,12 @@
       const d = Object.fromEntries(new FormData(pForm));
       const out = { print_need: d.print_need ?? null, print_material: d.print_material || '', print_width: d.print_width || '', print_back: d.print_back || '',
         cut_need: d.cut_need ?? null, cut_material: d.cut_material || '', cut_item: d.cut_item || '', cut_thickness: d.cut_thickness || '',
-        plot_need: d.plot_need ?? null, plot_material: d.plot_material || '', plot_item: d.plot_item || '', plot_meters: d.plot_meters || '' };
+        plot_need: d.plot_need ?? null, plot_material: d.plot_material || '', plot_item: d.plot_item || '', plot_meters: d.plot_meters || '', plot_width: d.plot_width || '' };
       if (out.print_need !== '1') { out.print_material = ''; out.print_width = ''; out.print_back = ''; }
       if (out.cut_need !== '1') { out.cut_material = ''; out.cut_item = ''; out.cut_thickness = ''; }
-      if (out.plot_need !== '1') { out.plot_material = ''; out.plot_item = ''; out.plot_meters = ''; }
+      if (out.plot_need !== '1') { out.plot_material = ''; out.plot_item = ''; out.plot_meters = ''; out.plot_width = ''; }
       if (out.plot_material !== 'oracal') out.plot_item = '';
+      if (out.plot_material !== 'tumanka') out.plot_width = '';
       return out;
     };
     // Обязательные ответы: нужна ли печать / резка и, при «Да», материал, ширина, материал резки, толщина
@@ -2694,6 +2702,7 @@
       if (d.plot_need == null) return bad('err_plot_need_required', pForm.querySelector('[data-pyn="plot_need"]'));
       if (d.plot_need === '1' && !d.plot_material) return bad('err_plot_material_required', pForm.querySelector('#p-plotmat'));
       if (d.plot_need === '1' && d.plot_material === 'oracal' && !d.plot_item.trim()) return bad('err_plot_item_required', pForm.querySelector('#p-plotitem'));
+      if (d.plot_need === '1' && d.plot_material === 'tumanka' && !d.plot_width) return bad('err_print_width_required', pForm.querySelector('#p-plotw'));
       if (d.plot_need === '1' && !(Number(String(d.plot_meters).replace(',', '.')) > 0)) return bad('err_plot_meters_required', pForm.querySelector('#p-plotm'));
       return true;
     };
@@ -2716,10 +2725,12 @@
         if (ev.target.dataset.sel === 'print_material') {
           pForm.querySelector('.print-width').hidden = !v;
           pForm.querySelector('#p-width-label').textContent = `${t('printWidth', { m: v ? t('pmat_' + v) : '' })} *`;
+          const ws = pForm.querySelector('#p-width'), keep = printWidthsOf(v).includes(Number(ws.value)) ? ws.value : '';
+          ws.innerHTML = widthOptions(printWidthsOf(v), keep);
         } else if (ev.target.dataset.sel === 'cut_material') {
           pForm.querySelector('.cut-item').innerHTML = cutItemHtml({ cut_material: v, cut_item: '', cut_thickness: null }, mats, pdis);
         } else if (ev.target.dataset.sel === 'plot_material') {
-          pForm.querySelector('.plot-item').innerHTML = plotItemHtml({ plot_material: v, plot_item: '' }, mats, pdis);
+          pForm.querySelector('.plot-item').innerHTML = plotItemHtml({ plot_material: v, plot_item: '', plot_width: null }, mats, pdis);
         }
       });
     }
@@ -3764,7 +3775,7 @@
     const main = shell('design', `
       <div class="page-head"><div><h1>${t('designListTitle')}</h1></div></div>
       <nav class="tabs" role="tablist">
-        ${DESIGN_FILTERS.map((f) => { const n = list.filter(designFits(f)).length; return `<a role="tab" href="#/design/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('dflt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(list.filter(designFits(f)).filter((x) => x.unseen).length) : ''}</a>`; }).join('')}
+        ${DESIGN_FILTERS.map((f) => { const n = list.filter(designFits(f)).length; return `<a role="tab" href="#/design/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('dflt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(list.filter(designFits(f)).filter((x) => x.unseen_tab).length) : ''}</a>`; }).join('')}
       </nav>
       <div class="card">
         <div class="toolbar"><input id="search" type="search" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"></div>
@@ -3779,17 +3790,20 @@
       // Новые — сверху, дальше по времени поступления
       rows = [...rows].sort((a, b) => ((b.design_status === 'new') - (a.design_status === 'new')) || String(b.design_sent_at).localeCompare(String(a.design_sent_at)));
       listEl.innerHTML = `<div class="table-wrap"><table class="table leads-table m-cards">
-        <thead><tr><th style="width:64px">№</th><th>${t('colReceived')}</th><th>${t('service')}</th><th>${t('manager')}</th><th>${t('colStatus')}</th></tr></thead>
+        <thead><tr><th style="width:64px">№</th><th>${t('colReceived')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="kp-col">${t('designColKpSent')}</th><th class="kp-col">${t('designColConfirmed')}</th><th>${t('colStatus')}</th></tr></thead>
         <tbody>${rows.length ? rows.map((d) => {
           const isNew = d.design_status === 'new';
+          const yn = (v) => (v ? `<span class="tag ok">${t('yes')}</span>` : `<span class="tag lead-lost">${t('no')}</span>`);
           return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.design_sent_at }) : ''} ${d.unseen ? 'row-hot' : ''}" data-design="${d.id}" data-step="${designStepTab(d)}" ${isNew ? `data-age="${esc(d.design_sent_at)}"` : ''}>
-            <td class="m-no"><b>${leadNo(d.id)}</b></td>
+            <td class="m-no"><b>${leadNo(d.id)}</b>${hotBadge(d.unseen)}</td>
             <td class="muted small m-date">${when(d.design_sent_at)}${isNew ? `<div class="age-text">${ageText(d.design_sent_at)}</div>` : ''}</td>
             <td class="m-title">${esc(d.service || '—')}${d.details ? `<div class="muted small clamp2">${esc(d.details)}</div>` : ''}</td>
             <td data-label="${esc(t('manager'))}">${esc(d.manager_name || '—')}</td>
+            <td class="kp-col" data-label="${esc(t('designColKpSent'))}">${yn(d.kp_sent)}</td>
+            <td class="kp-col" data-label="${esc(t('designColConfirmed'))}">${yn(d.kp_confirmed)}</td>
             <td class="m-status">${designTag(d.design_status)}${d.new_info ? ` <span class="tag lead-new">${t('designNewInfo')}</span>` : ''}${d.lead_lost ? `<div class="small muted">${t('designLeadLost')}</div>` : ''}</td>
           </tr>`;
-        }).join('') : `<tr><td colspan="5" class="empty">${list.length ? t('noResults') : t('noDesigns')}</td></tr>`}</tbody>
+        }).join('') : `<tr><td colspan="7" class="empty">${list.length ? t('noResults') : t('noDesigns')}</td></tr>`}</tbody>
       </table></div>`;
     };
     draw();
@@ -3980,7 +3994,7 @@
     const main = shell(sec, `
       <div class="page-head"><div><h1>${workTitle(sec)}</h1></div></div>
       <nav class="tabs" role="tablist">
-        ${WORK_FILTERS.map((f) => { const n = list.filter(workFits(f)).length; return `<a role="tab" href="#/${sec}/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('dflt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(list.filter(workFits(f)).filter((x) => x.unseen).length) : ''}</a>`; }).join('')}
+        ${WORK_FILTERS.map((f) => { const n = list.filter(workFits(f)).length; return `<a role="tab" href="#/${sec}/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('dflt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(list.filter(workFits(f)).filter((x) => x.unseen_tab).length) : ''}</a>`; }).join('')}
       </nav>
       <div class="card">
         <div class="toolbar"><input id="search" type="search" placeholder="${esc(t('search'))}" aria-label="${esc(t('search'))}"></div>
@@ -3998,7 +4012,7 @@
         <tbody>${rows.length ? rows.map((d) => {
           const isNew = d.prod_status === 'new';
           return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.prod_sent_at }) : ''} ${d.unseen ? 'row-hot' : ''}" data-work="${d.id}" data-step="${workStepTab(d)}" ${isNew ? `data-age="${esc(d.prod_sent_at)}"` : ''}>
-            <td class="m-no"><b>${leadNo(d.id)}</b></td>
+            <td class="m-no"><b>${leadNo(d.id)}</b>${hotBadge(d.unseen)}</td>
             <td class="muted small m-date">${when(d.prod_sent_at)}${isNew ? `<div class="age-text">${ageText(d.prod_sent_at)}</div>` : ''}</td>
             <td class="m-title">${esc(d.service || '—')}</td>
             <td data-label="${esc(t(sec === 'cut' ? 'cutInfo' : 'printInfo'))}">${esc(workDetailText(sec, d) || '—')}</td>
