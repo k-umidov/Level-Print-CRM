@@ -1662,7 +1662,7 @@
             <textarea id="of-what" rows="5" maxlength="2000" placeholder="${esc(t('ofWhatPh'))}">${esc(o.what)}</textarea></div></div>`)}
         ${section(t('ofSecImages'), `<div class="of-photos" id="of-slots"></div>
           ${cfg.designConfirm ? `<div class="of-confirm"><p class="muted small">${cfg.designConfirm.at ? t('ofConfirmedAt', { d: when(cfg.designConfirm.at) }) : t('ofConfirmHint')}</p>
-            <button type="button" class="primary" id="of-confirm">${t('ofConfirmSend')}</button></div>` : ''}
+            <button type="button" class="primary" id="of-confirm" disabled>${t('ofConfirmSend')}</button></div>` : ''}
           ${cfg.canUpload !== false && (isAdmin() || cfg.canUpload) ? `<label class="upload-btn" style="margin-top:10px"><input type="file" id="of-up" accept="image/*" multiple hidden>${t('ofUploadPhotos')}</label>` : ''}`, t(cfg.canUpload === false ? 'ofImagesHintSales' : isAdmin() ? 'ofImagesHint' : cfg.canUpload ? 'ofImagesHintOwn' : 'ofImagesHintSales'))}
         ${section(t('ofSecPrice'), `
           <div class="of-col-toggles"><span class="muted">${t('ofShowCols')}</span>
@@ -1766,27 +1766,57 @@
       }));
 
       // Изображения
+      // Менеджер отмечает галочкой изображения, которые выбрал клиент; неотмеченные при отправке дизайнеру убираются из КП
+      const picking = !!cfg.designConfirm;
+      const picked = new Set(picking ? (cfg.designConfirm.ids || []).map(Number) : []);
+      const pidOf = (im) => Number(photoNo(im.photo_id));
+      const drawPick = () => {
+        const b = area.querySelector('#of-confirm');
+        if (!b) return;
+        const n = o.images.filter((im) => picked.has(pidOf(im))).length;
+        b.disabled = !n;
+        b.textContent = t('ofConfirmSend') + (n ? ` (${n})` : '');
+      };
       const drawSlots = () => {
         o.images = o.images.filter((im) => im.photo_id);
         area.querySelector('#of-slots').innerHTML = o.images.length ? o.images.map((im, i) => `
-          <figure class="of-photo" data-i="${i}">
+          <figure class="of-photo ${picking ? 'pickable' : ''} ${picking && picked.has(pidOf(im)) ? 'picked' : ''}" data-i="${i}">
             <img src="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" alt="">
+            ${picking ? `<button type="button" class="ph-pick" data-pick role="checkbox" aria-checked="${picked.has(pidOf(im))}" title="${esc(t('ofPick'))}" aria-label="${esc(t('ofPick'))}">✓</button>` : ''}
             <a class="ph-dl" href="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" download title="${esc(t('designDownload'))}" aria-label="${esc(t('designDownload'))}">⬇</a>
             <button type="button" class="icon ph-del" data-drop title="${t('ofRemovePhoto')}" aria-label="${t('ofRemovePhoto')}">✕</button>
           </figure>`).join('') : `<div class="receipt-empty">${t('ofNoImages')}</div>`;
+        drawPick();
       };
       drawSlots();
       const slots = area.querySelector('#of-slots');
       const dropPhoto = (id) => { if (id) cfg.deletePhoto(id).catch(() => {}); };
       area.querySelector('#of-confirm')?.addEventListener('click', async (e) => {
         const b = e.currentTarget;
-        const ids = o.images.map((im) => Number(photoNo(im.photo_id))).filter((x) => x > 0);
-        if (!ids.length) { toast(t('err_design_confirm_empty'), true); return; }
+        const keep = o.images.filter((im) => picked.has(pidOf(im)));
+        if (!keep.length) { toast(t('err_design_confirm_empty'), true); return; }
+        const drop = o.images.filter((im) => !picked.has(pidOf(im)));
+        if (drop.length && !(await confirmBox(t('ofPickConfirm', { n: drop.length }), t('ofConfirmSend'), false))) return;
         b.disabled = true;
-        try { await save(); await cfg.designConfirm.send(ids); toast(t('ofConfirmed')); route(); } catch (err) { b.disabled = false; fail(err); }
+        try {
+          // Невыбранные — из КП (файлы дизайнера остаются у дизайнера)
+          o.images = keep; drop.forEach((im) => dropPhoto(im.photo_id)); drawSlots();
+          await save(); await cfg.designConfirm.send(keep.map(pidOf)); toast(t('ofConfirmed')); route();
+        } catch (err) { b.disabled = false; fail(err); }
       });
       slots.addEventListener('click', (e) => {
-        const fig = e.target.closest('.of-photo'); if (!fig || !e.target.closest('[data-drop]')) return;
+        const fig = e.target.closest('.of-photo');
+        // Галочка: клик по кнопке или по самой картинке
+        if (fig && picking && !e.target.closest('[data-drop], .ph-dl')) {
+          const id = pidOf(o.images[Number(fig.dataset.i)]);
+          if (picked.has(id)) picked.delete(id); else picked.add(id);
+          const on = picked.has(id);
+          fig.classList.toggle('picked', on);
+          fig.querySelector('[data-pick]')?.setAttribute('aria-checked', on);
+          drawPick();
+          return;
+        }
+        if (!fig || !e.target.closest('[data-drop]')) return;
         const i = Number(fig.dataset.i);
         dropPhoto(o.images[i].photo_id); o.images.splice(i, 1); drawSlots(); save();
       });
@@ -2340,7 +2370,7 @@
   const PRINT_WIDTHS = Array.from({ length: 22 }, (_, i) => Math.round((1.1 + i * 0.1) * 10) / 10);   // 1,1 … 3,2 м
   const ROLL_WIDTHS = [1.07, 1.27, 1.52];   // оракал и туманка
   const widthOptions = (list, cur) => `<option value="">${t('printWidthChoose')}</option>${list.map((w) => `<option value="${w}" ${Number(cur) === w ? 'selected' : ''}>${widthText(w)}</option>`).join('')}`;
-  const printWidthsOf = (mat) => (mat === 'oracal' ? ROLL_WIDTHS : PRINT_WIDTHS);
+  const printWidthsOf = (mat) => (['oracal', 'tumanka', 'mesh'].includes(mat) ? ROLL_WIDTHS : PRINT_WIDTHS);
   const ynHtml = (name, v, dis) => `<div class="segment yes-no" role="radiogroup" data-pyn="${name}">
       <label class="${v === 1 ? 'on' : ''}"><input type="radio" name="${name}" value="1" ${v === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
       <label class="${v === 0 ? 'on' : ''}"><input type="radio" name="${name}" value="0" ${v === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
@@ -2386,8 +2416,13 @@
           <div class="print-width" ${lead.print_material ? '' : 'hidden'}>
             <label for="p-width" id="p-width-label">${t('printWidth', { m: lead.print_material ? t('pmat_' + lead.print_material) : '' })} *</label>
             <select id="p-width" name="print_width" ${dis}>${widthOptions(printWidthsOf(lead.print_material), lead.print_width)}</select>
-            <label for="p-back">${t('printBack')} *</label>${selectHtml('print_back', 'p-back', PRINT_BACKS, lead.print_back, dis, 'pback_', 'printBackChoose')}
+            <div class="print-back" ${lead.print_material === 'tumanka' ? 'hidden' : ''}>
+              <label for="p-back">${t('printBack')} *</label>${selectHtml('print_back', 'p-back', PRINT_BACKS, lead.print_back, dis, 'pback_', 'printBackChoose')}
+            </div>
           </div>
+          <label for="p-print_comment">${t('prodComment')}</label>
+          <textarea id="p-print_comment" name="print_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.print_comment || '')}</textarea>
+          ${lead.design_status && !dis ? `<div class="form-actions extra-send"><button type="button" data-extra-send>${t('sendExtraDesign')}</button></div>` : ''}
         </div>
       </div>
       <div class="card">
@@ -2396,6 +2431,9 @@
         <div class="cut-more" ${lead.cut_need === 1 ? '' : 'hidden'}>
           <label for="p-cutmat">${t('cutMaterial')} *</label>${selectHtml('cut_material', 'p-cutmat', CUT_MATERIALS, lead.cut_material, dis, 'cmat_', 'cutMaterialChoose')}
           <div class="cut-item">${cutItemHtml(lead, null, dis)}</div>
+          <label for="p-cut_comment">${t('prodComment')}</label>
+          <textarea id="p-cut_comment" name="cut_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.cut_comment || '')}</textarea>
+          ${lead.design_status && !dis ? `<div class="form-actions extra-send"><button type="button" data-extra-send>${t('sendExtraDesign')}</button></div>` : ''}
         </div>
       </div>
       <div class="card">
@@ -2406,6 +2444,9 @@
           <div class="plot-item">${plotItemHtml(lead, null, dis)}</div>
           <label for="p-plotm">${t('plotMeters')} *</label>
           <input id="p-plotm" name="plot_meters" type="number" inputmode="decimal" min="0.01" step="0.01" value="${lead.plot_meters ?? ''}" ${dis}>
+          <label for="p-plot_comment">${t('prodComment')}</label>
+          <textarea id="p-plot_comment" name="plot_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.plot_comment || '')}</textarea>
+          ${lead.design_status && !dis ? `<div class="form-actions extra-send"><button type="button" data-extra-send>${t('sendExtraDesign')}</button></div>` : ''}
         </div>
       </div>
       <div class="error" id="prod-error"></div>
@@ -2415,11 +2456,24 @@
     ? (d.cut_need === 1 && d.cut_material ? `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${d.cut_item}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}` : '')
     : (d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}` : ''));
   // Строки для дизайнера и производства: «Печать: Баннер, 3,2 м», «Резка: Акрил — …»
-  function prodDetailsKv(d) {
+  // heads — заголовки «Детали заказа на печать / резку / плотерную резку» (у дизайнера все три в одном списке)
+  function prodDetailsKv(d, heads = true) {
+    const row = (k, v) => (v ? `<dt>${t(k)}</dt><dd>${v}</dd>` : '');
+    const head = (k) => (heads ? `<dt class="kv-sec">${t(k)}</dt>` : '');
+    const note = (v) => (v ? `<dt>${t('prodComment')}</dt><dd class="pre">${esc(v)}</dd>` : '');
     let h = '';
-    if (d.print_need === 1 && d.print_material) h += `<dt>${t('printInfo')}</dt><dd>${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}</dd>`;
-    if (d.cut_need === 1 && d.cut_material) h += `<dt>${t('cutInfo')}</dt><dd>${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${esc(d.cut_item)}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}</dd>`;
-    if (d.plot_need === 1 && d.plot_material) h += `<dt>${t('plotInfo')}</dt><dd>${t('plmat_' + d.plot_material)}${d.plot_item ? ` — ${esc(d.plot_item)}` : ''}${d.plot_width ? ` · ${widthText(d.plot_width)}` : ''}${d.plot_meters ? ` · ${metersText(d.plot_meters)}` : ''}</dd>`;
+    if (d.print_need === 1 && d.print_material) {
+      h += head('printTitle') + row('pdMat', t('pmat_' + d.print_material)) + row('pdWidth', d.print_width ? widthText(d.print_width) : '')
+        + row('pdBack', d.print_back ? t('pback_' + d.print_back) : '') + note(d.print_comment);
+    }
+    if (d.cut_need === 1 && d.cut_material) {
+      h += head('cutTitle') + row('cdMat', t('cmat_' + d.cut_material)) + row('cdItem', d.cut_item ? esc(d.cut_item) : '')
+        + row('cdThick', d.cut_thickness ? t('mmN', { n: d.cut_thickness }) : '') + note(d.cut_comment);
+    }
+    if (d.plot_need === 1 && d.plot_material) {
+      h += head('plotTitle') + row('plMatRow', t('plmat_' + d.plot_material)) + row('plItemRow', d.plot_item ? esc(d.plot_item) : '')
+        + row('pdWidth', d.plot_width ? widthText(d.plot_width) : '') + row('plMetersRow', d.plot_meters ? metersText(d.plot_meters) : '') + note(d.plot_comment);
+    }
     return h;
   }
   async function viewLead(id, tab = 'main') {
@@ -2650,7 +2704,7 @@
         markSent: () => api('POST', `/api/leads/${id}/offer-sent`),
         closed: lead.status === 'lost',
         canUpload: lead.design_need === 1 ? false : lead.design_need === 0 ? true : null,
-        designConfirm: lead.design_status && lead.status !== 'lost' ? { at: lead.design_confirmed_at, send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
+        designConfirm: lead.design_status && lead.status !== 'lost' ? { at: lead.design_confirmed_at, ids: (() => { try { const v = JSON.parse(lead.design_confirmed || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })(), send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
         sentHtml: offerSent ? `<span class="tag ok offer-sent-tag">✓ ${t('offerSentAt', { d: when(lead.offer_sent_at) })}</span>` : '',
       });
       if (lead.status === 'in_work' && !offerSent) {
@@ -2678,7 +2732,9 @@
       const d = Object.fromEntries(new FormData(pForm));
       const out = { print_need: d.print_need ?? null, print_material: d.print_material || '', print_width: d.print_width || '', print_back: d.print_back || '',
         cut_need: d.cut_need ?? null, cut_material: d.cut_material || '', cut_item: d.cut_item || '', cut_thickness: d.cut_thickness || '',
-        plot_need: d.plot_need ?? null, plot_material: d.plot_material || '', plot_item: d.plot_item || '', plot_meters: d.plot_meters || '', plot_width: d.plot_width || '' };
+        plot_need: d.plot_need ?? null, plot_material: d.plot_material || '', plot_item: d.plot_item || '', plot_meters: d.plot_meters || '', plot_width: d.plot_width || '',
+        print_comment: d.print_comment || '', cut_comment: d.cut_comment || '', plot_comment: d.plot_comment || '' };
+      if (out.print_material === 'tumanka') out.print_back = '';
       if (out.print_need !== '1') { out.print_material = ''; out.print_width = ''; out.print_back = ''; }
       if (out.cut_need !== '1') { out.cut_material = ''; out.cut_item = ''; out.cut_thickness = ''; }
       if (out.plot_need !== '1') { out.plot_material = ''; out.plot_item = ''; out.plot_meters = ''; out.plot_width = ''; }
@@ -2694,7 +2750,7 @@
       if (d.print_need == null) return bad('err_print_need_required', pForm.querySelector('[data-pyn="print_need"]'));
       if (d.print_need === '1' && !d.print_material) return bad('err_print_material_required', pForm.querySelector('#p-mat'));
       if (d.print_need === '1' && !d.print_width) return bad('err_print_width_required', pForm.querySelector('#p-width'));
-      if (d.print_need === '1' && !d.print_back) return bad('err_print_back_required', pForm.querySelector('#p-back'));
+      if (d.print_need === '1' && d.print_material !== 'tumanka' && !d.print_back) return bad('err_print_back_required', pForm.querySelector('#p-back'));
       if (d.cut_need == null) return bad('err_cut_need_required', pForm.querySelector('[data-pyn="cut_need"]'));
       if (d.cut_need === '1' && !d.cut_material) return bad('err_cut_material_required', pForm.querySelector('#p-cutmat'));
       if (d.cut_need === '1' && ['acrylic', 'abs'].includes(d.cut_material) && !d.cut_item.trim()) return bad('err_cut_item_required', pForm.querySelector('#p-item'));
@@ -2709,6 +2765,14 @@
     if (pForm) {
       pForm.querySelector('.cut-item').innerHTML = cutItemHtml(lead, mats, pdis);
       pForm.querySelector('.plot-item').innerHTML = plotItemHtml(lead, mats, pdis);
+      pForm.addEventListener('click', async (ev) => {
+        const btn = ev.target.closest('[data-extra-send]');
+        if (!btn) return;
+        btn.disabled = true;
+        const ok = await saveWork(true, true);
+        btn.disabled = false;
+        if (ok) { toast(t('extraSentDesign')); route(); }
+      });
       pForm.addEventListener('change', (ev) => {
         ev.target.closest('.invalid')?.classList.remove('invalid');
         main.querySelector('#prod-error').textContent = '';
@@ -2727,6 +2791,7 @@
           pForm.querySelector('#p-width-label').textContent = `${t('printWidth', { m: v ? t('pmat_' + v) : '' })} *`;
           const ws = pForm.querySelector('#p-width'), keep = printWidthsOf(v).includes(Number(ws.value)) ? ws.value : '';
           ws.innerHTML = widthOptions(printWidthsOf(v), keep);
+          pForm.querySelector('.print-back').hidden = v === 'tumanka';
         } else if (ev.target.dataset.sel === 'cut_material') {
           pForm.querySelector('.cut-item').innerHTML = cutItemHtml({ cut_material: v, cut_item: '', cut_thickness: null }, mats, pdis);
         } else if (ev.target.dataset.sel === 'plot_material') {
@@ -3855,9 +3920,9 @@
           ${sizesKv(d)}
           <dt>${t('prodDays')}</dt><dd>${d.prod_days ? t('prodDaysN', { n: d.prod_days }) : '—'}</dd>
           <dt>${t('installNeeded')}</dt><dd>${d.install === 1 ? t('yes') : d.install === 0 ? t('no') : '—'}</dd>
-          ${prodDetailsKv(d)}
           <dt>${t('manager')}</dt><dd>${esc(d.manager_name || '—')}</dd>
           ${d.designer_name ? `<dt>${t('designer')}</dt><dd>${esc(d.designer_name)}</dd>` : ''}
+          ${prodDetailsKv(d)}
         </dl>
       </div>
       <div class="card">
@@ -4048,7 +4113,7 @@
     // Только детали своего этапа: печатнику — «Детали заказа на печать», фрезеровщику — «Детали заказа на резку»
     const detailsCard = `<div class="card">
         <h2>${t(sec === 'cut' ? 'cutTitle' : 'printTitle')}</h2>
-        ${workDetailText(sec, d) ? `<dl class="kv">${prodDetailsKv(d)}</dl>` : `<div class="receipt-empty">${t('workNoDetails')}</div>`}
+        ${workDetailText(sec, d) ? `<dl class="kv">${prodDetailsKv(d, false)}</dl>` : `<div class="receipt-empty">${t('workNoDetails')}</div>`}
       </div>`;
     const info = `
       ${detailsCard}

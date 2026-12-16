@@ -251,7 +251,9 @@ for (const [col, def] of [['size_w', 'REAL'], ['size_h', 'REAL'], ['design_targe
 for (const [col, def] of [['print_need', 'INTEGER'], ['print_material', "TEXT NOT NULL DEFAULT ''"], ['print_width', 'REAL'], ['print_back', "TEXT NOT NULL DEFAULT ''"],
   ['cut_need', 'INTEGER'], ['cut_material', "TEXT NOT NULL DEFAULT ''"], ['cut_item', "TEXT NOT NULL DEFAULT ''"], ['cut_thickness', 'INTEGER'],
   // Плотерная резка: нужна ли (1/0/NULL), материал (туманка / монтажка / оракал), оракал из «Материалов», метры резки
-  ['plot_need', 'INTEGER'], ['plot_material', "TEXT NOT NULL DEFAULT ''"], ['plot_item', "TEXT NOT NULL DEFAULT ''"], ['plot_meters', 'REAL'], ['plot_width', 'REAL']]) {
+  ['plot_need', 'INTEGER'], ['plot_material', "TEXT NOT NULL DEFAULT ''"], ['plot_item', "TEXT NOT NULL DEFAULT ''"], ['plot_meters', 'REAL'], ['plot_width', 'REAL'],
+  // Необязательные комментарии к деталям печати, резки и плотерной резки
+  ['print_comment', "TEXT NOT NULL DEFAULT ''"], ['cut_comment', "TEXT NOT NULL DEFAULT ''"], ['plot_comment', "TEXT NOT NULL DEFAULT ''"]]) {
   if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
 }
 // Дополнительный размер к основному (в сантиметрах): нужен ли (1/0/NULL), ширина и высота
@@ -1255,7 +1257,7 @@ route('PUT', '/api/leads/:id', async (req, p) => {
       else next.print_width = Math.round(num(b.print_width) * 100) / 100;
     }
     // Оракал — только 1,07 / 1,27 / 1,52 м, остальные материалы — 1,1 … 3,2 м
-    if (next.print_width != null && next.print_material && !(next.print_material === 'oracal' ? ROLL_WIDTHS : PRINT_WIDTHS).includes(next.print_width)) {
+    if (next.print_width != null && next.print_material && !(ROLL_MATERIALS.includes(next.print_material) ? ROLL_WIDTHS : PRINT_WIDTHS).includes(next.print_width)) {
       if (has('print_width')) throw new HttpError(400, 'bad_number');
       next.print_width = null;
     }
@@ -1264,7 +1266,10 @@ route('PUT', '/api/leads/:id', async (req, p) => {
       if (b.print_back && !PRINT_BACKS.includes(b.print_back)) throw new HttpError(400, 'bad_request');
       next.print_back = b.print_back || '';
     }
-    if (next.print_need !== 1) { next.print_material = ''; next.print_width = null; next.print_back = ''; }
+    if (has('print_comment')) next.print_comment = str(b.print_comment, 2000);
+    if (next.print_need !== 1) { next.print_material = ''; next.print_width = null; next.print_back = ''; next.print_comment = ''; }
+    // У туманки задней части (подложки) нет
+    if (next.print_material === 'tumanka') next.print_back = '';
     if (has('cut_need')) next.cut_need = yn(b.cut_need);
     if (has('cut_material')) {
       if (b.cut_material && !CUT_MATERIALS.includes(b.cut_material)) throw new HttpError(400, 'bad_request');
@@ -1275,7 +1280,8 @@ route('PUT', '/api/leads/:id', async (req, p) => {
       if (b.cut_thickness === '' || b.cut_thickness === null) next.cut_thickness = null;
       else { const v = Number(b.cut_thickness); if (!Number.isInteger(v) || v < 1 || v > 20) throw new HttpError(400, 'bad_number'); next.cut_thickness = v; }
     }
-    if (next.cut_need !== 1) { next.cut_material = ''; next.cut_item = ''; next.cut_thickness = null; }
+    if (has('cut_comment')) next.cut_comment = str(b.cut_comment, 2000);
+    if (next.cut_need !== 1) { next.cut_material = ''; next.cut_item = ''; next.cut_thickness = null; next.cut_comment = ''; }
     if (next.cut_material !== 'acrylic' && next.cut_material !== 'abs') next.cut_item = '';
     if (next.cut_material !== 'foamex') next.cut_thickness = null;
     // Плотерная резка
@@ -1293,7 +1299,8 @@ route('PUT', '/api/leads/:id', async (req, p) => {
       if (b.plot_width === '' || b.plot_width === null) next.plot_width = null;
       else { const v = Math.round(num(b.plot_width) * 100) / 100; if (!ROLL_WIDTHS.includes(v)) throw new HttpError(400, 'bad_number'); next.plot_width = v; }
     }
-    if (next.plot_need !== 1) { next.plot_material = ''; next.plot_item = ''; next.plot_meters = null; }
+    if (has('plot_comment')) next.plot_comment = str(b.plot_comment, 2000);
+    if (next.plot_need !== 1) { next.plot_material = ''; next.plot_item = ''; next.plot_meters = null; next.plot_comment = ''; }
     if (next.plot_material !== 'oracal') next.plot_item = '';
     if (next.plot_material !== 'tumanka') next.plot_width = null;
     // Ширина × высота — текст размеров с площадью (его видят дизайнер, шаблон и проект)
@@ -1325,10 +1332,10 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   if (!next.service) throw new HttpError(400, 'required');
   db.prepare(`UPDATE leads SET client_name = ?, company = ?, client_type = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
     budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, prod_days = ?, install = ?, install_location = ?, design_need = ?, design_sample = ?, size_w = ?, size_h = ?, size_extra = ?, size2_w = ?, size2_h = ?,
-    print_need = ?, print_material = ?, print_width = ?, print_back = ?, cut_need = ?, cut_material = ?, cut_item = ?, cut_thickness = ?, plot_need = ?, plot_material = ?, plot_item = ?, plot_meters = ?, plot_width = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
+    print_need = ?, print_material = ?, print_width = ?, print_back = ?, cut_need = ?, cut_material = ?, cut_item = ?, cut_thickness = ?, plot_need = ?, plot_material = ?, plot_item = ?, plot_meters = ?, plot_width = ?, print_comment = ?, cut_comment = ?, plot_comment = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
     next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.prod_days ?? null, next.install ?? null, next.install_location || '', next.design_need ?? null, next.design_sample ?? null, next.size_w ?? null, next.size_h ?? null, next.size_extra ?? null, next.size2_w ?? null, next.size2_h ?? null,
     next.print_need ?? null, next.print_material || '', next.print_width ?? null, next.print_back || '', next.cut_need ?? null, next.cut_material || '', next.cut_item || '', next.cut_thickness ?? null,
-    next.plot_need ?? null, next.plot_material || '', next.plot_item || '', next.plot_meters ?? null, next.plot_width ?? null, p.id);
+    next.plot_need ?? null, next.plot_material || '', next.plot_item || '', next.plot_meters ?? null, next.plot_width ?? null, next.print_comment || '', next.cut_comment || '', next.plot_comment || '', p.id);
   syncSampleToOffer(p.id);
   if (next.manager_id !== cur.manager_id) {
     const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
@@ -1706,10 +1713,11 @@ const PLOT_MATERIALS = ['tumanka', 'mount', 'oracal'];
 const PLOT_MAT_RU = { tumanka: 'Туманка', mount: 'Монтажка', oracal: 'Оракал' };
 // Детали печати, резки и плотерной резки — при изменении у дизайнера загорается значок
 const PROD_KEYS = ['print_need', 'print_material', 'print_width', 'print_back', 'cut_need', 'cut_material', 'cut_item', 'cut_thickness',
-  'plot_need', 'plot_material', 'plot_item', 'plot_meters', 'plot_width'];
+  'plot_need', 'plot_material', 'plot_item', 'plot_meters', 'plot_width', 'print_comment', 'cut_comment', 'plot_comment'];
 const PRINT_WIDTHS = Array.from({ length: 22 }, (_, i) => Math.round((1.1 + i * 0.1) * 10) / 10);   // 1,1 … 3,2 м
 // Рулоны оракала и туманки — 1,07 / 1,27 / 1,52 м
 const ROLL_WIDTHS = [1.07, 1.27, 1.52];
+const ROLL_MATERIALS = ['oracal', 'tumanka', 'mesh'];   // в печати — рулоны 1,07 / 1,27 / 1,52 м
 // Текст для заметок проекта: «Печать: Баннер, ширина 3,2 м», «Резка: Акрил — …»
 const printText = (l) => (l.print_need === 1 && l.print_material ? `Печать: ${PRINT_MAT_RU[l.print_material] || l.print_material}${l.print_width ? `, ширина ${String(l.print_width).replace('.', ',')} м` : ''}${l.print_back ? `, ${PRINT_BACK_RU[l.print_back]}` : ''}` : '');
 const cutText = (l) => (l.cut_need === 1 && l.cut_material ? `Резка: ${CUT_MAT_RU[l.cut_material] || l.cut_material}${l.cut_item ? ` — ${l.cut_item}` : ''}${l.cut_thickness ? `, ${l.cut_thickness} мм` : ''}` : '');
@@ -1809,7 +1817,7 @@ function designFilesOf(leadId) {
 }
 const canDesign = (u) => canSection(u, 'design');
 const DESIGN_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.design_sample, l.design_status, l.design_sent_at,
-    l.design_done_at, l.status, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.plot_width, l.design_target, l.design_comment, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
+    l.design_done_at, l.status, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.plot_width, l.print_comment, l.cut_comment, l.plot_comment, l.design_target, l.design_comment, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_design') AS note_in_at,
     (SELECT COUNT(*) FROM lead_photos ph WHERE ph.lead_id = l.id AND ph.purpose = 'design_kp' AND ph.kp_sent = 1) AS kp_sent_n, l.design_confirmed_at AS confirmed_at,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_prod') AS note_out_at
@@ -1817,7 +1825,8 @@ const DESIGN_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.i
 // Детали печати и резки (без данных клиента) — дизайнеру и производству
 const prodDetails = (l) => ({ print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back,
   cut_need: l.cut_need, cut_material: l.cut_material, cut_item: l.cut_item, cut_thickness: l.cut_thickness,
-  plot_need: l.plot_need, plot_material: l.plot_material, plot_item: l.plot_item, plot_meters: l.plot_meters, plot_width: l.plot_width });
+  plot_need: l.plot_need, plot_material: l.plot_material, plot_item: l.plot_item, plot_meters: l.plot_meters, plot_width: l.plot_width,
+  print_comment: l.print_comment || '', cut_comment: l.cut_comment || '', plot_comment: l.plot_comment || '' });
 // Данные для дизайнера: без имени, телефона, компании и адреса клиента
 const designView = (l) => ({
   id: l.id, service: l.service, details: l.details, sizes: l.sizes, prod_days: l.prod_days, install: l.install, design_sample: l.design_sample,
@@ -1982,7 +1991,7 @@ function workKindOf(req, u) {
   if (!['printer', 'cutter'].includes(kind) || !workKinds(u).includes(kind)) throw new HttpError(403, 'forbidden');
   return kind;
 }
-const WORK_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.design_target, l.design_comment, l.prod_status, l.prod_sent_at,
+const WORK_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.print_comment, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.cut_comment, l.design_target, l.design_comment, l.prod_status, l.prod_sent_at,
     l.prod_done_at, l.status, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name, w.name AS worker_name
   FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id LEFT JOIN users w ON w.id = l.prod_user_id`;
 // Состояние производства для получателя kind: основной — из заказа, дополнительный — из lead_prod
@@ -1994,8 +2003,8 @@ function prodFor(l, kind) {
 // Производству — без информации заказа на дизайн (что договорились, размеры, срок, установка):
 // печатнику — только «Детали заказа на печать», фрезеровщику / лазерщику — только «Детали заказа на резку»
 const workDetails = (l, kind) => (kind === 'cutter'
-  ? { cut_need: l.cut_need, cut_material: l.cut_material, cut_item: l.cut_item, cut_thickness: l.cut_thickness }
-  : { print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back });
+  ? { cut_need: l.cut_need, cut_material: l.cut_material, cut_item: l.cut_item, cut_thickness: l.cut_thickness, cut_comment: l.cut_comment || '' }
+  : { print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back, print_comment: l.print_comment || '' });
 const workView = (l) => ({
   id: l.id, service: l.service,
   design_target: l.design_target, design_comment: l.design_comment, prod_status: l.prod_status, prod_sent_at: l.prod_sent_at, prod_done_at: l.prod_done_at,

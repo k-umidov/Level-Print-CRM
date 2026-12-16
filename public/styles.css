@@ -1544,3 +1544,18 @@ tr.row-hot td:first-child b::before { content: none; animation: none; }
 .row-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 6px;
   border-radius: 10px; background: var(--red); color: #fff; font-size: 12px; font-weight: 700; line-height: 1; vertical-align: middle; }
 td.m-no { white-space: nowrap; }
+
+/* Детали печати / резки / плотерной резки отдельными строками: заголовок блока на всю ширину */
+.kv dt.kv-sec { grid-column: 1 / -1; color: var(--text); font-weight: 700; font-size: 14px; margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line); }
+.kv dt.kv-sec:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+.prod-form textarea { width: 100%; }
+.prod-form .extra-send { margin-top: 10px; }
+
+/* Редактор КП: выбор изображений клиента зелёной галочкой */
+.of-photo.pickable { cursor: pointer; border-radius: 10px; outline: 3px solid transparent; outline-offset: 2px; transition: outline-color .15s; }
+.of-photo.picked { outline-color: #1f9d55; }
+.of-photo .ph-pick { position: absolute; left: 6px; bottom: 6px; width: 32px; height: 32px; padding: 0; border-radius: 50%;
+  border: 2px solid #fff; background: rgba(0,0,0,.45); color: transparent; font-size: 18px; font-weight: 700; line-height: 1;
+  display: flex; align-items: center; justify-content: center; box-shadow: 0 1px 4px rgba(0,0,0,.3); cursor: pointer; }
+.of-photo.picked .ph-pick { background: #1f9d55; border-color: #1f9d55; color: #fff; }
+.of-photo .ph-pick:hover { transform: scale(1.06); }
