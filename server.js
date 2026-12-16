@@ -1283,7 +1283,14 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     if (has('cut_comment')) next.cut_comment = str(b.cut_comment, 2000);
     if (next.cut_need !== 1) { next.cut_material = ''; next.cut_item = ''; next.cut_thickness = null; next.cut_comment = ''; }
     if (next.cut_material !== 'acrylic' && next.cut_material !== 'abs') next.cut_item = '';
-    if (next.cut_material !== 'foamex') next.cut_thickness = null;
+    // Акрил — только цвет из списка (старое название материала остаётся, пока его не поменяли)
+    if (has('cut_item') && next.cut_material === 'acrylic' && next.cut_item && !ACRYL_COLORS.includes(next.cut_item)) throw new HttpError(400, 'bad_request');
+    // Толщина: фомекс 1–20 мм, акрил 2 или 3 мм
+    if (next.cut_material !== 'foamex' && next.cut_material !== 'acrylic') next.cut_thickness = null;
+    if (next.cut_material === 'acrylic' && next.cut_thickness != null && !ACRYL_THICK.includes(next.cut_thickness)) {
+      if (has('cut_thickness')) throw new HttpError(400, 'bad_number');
+      next.cut_thickness = null;
+    }
     // Плотерная резка
     if (has('plot_need')) next.plot_need = yn(b.plot_need);
     if (has('plot_material')) {
@@ -1297,12 +1304,14 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     }
     if (has('plot_width')) {
       if (b.plot_width === '' || b.plot_width === null) next.plot_width = null;
-      else { const v = Math.round(num(b.plot_width) * 100) / 100; if (!ROLL_WIDTHS.includes(v)) throw new HttpError(400, 'bad_number'); next.plot_width = v; }
+      else { const v = Math.round(num(b.plot_width) * 100) / 100; if (!PLOT_WIDTHS.includes(v)) throw new HttpError(400, 'bad_number'); next.plot_width = v; }
     }
     if (has('plot_comment')) next.plot_comment = str(b.plot_comment, 2000);
     if (next.plot_need !== 1) { next.plot_material = ''; next.plot_item = ''; next.plot_meters = null; next.plot_comment = ''; }
     if (next.plot_material !== 'oracal') next.plot_item = '';
-    if (next.plot_material !== 'tumanka') next.plot_width = null;
+    if (!next.plot_material) next.plot_width = null;
+    // Оракал в плотерной резке — цвет из того же списка, что у акрила
+    if (has('plot_item') && next.plot_item && !ACRYL_COLORS.includes(next.plot_item)) throw new HttpError(400, 'bad_request');
     // Ширина × высота — текст размеров с площадью (его видят дизайнер, шаблон и проект)
     if (['size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h'].some(has) && next.size_w && next.size_h) next.sizes = sizesText(next);
     if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
@@ -1707,8 +1716,14 @@ const PRINT_MATERIALS = ['oracal', 'banner', 'vinyl', 'tumanka', 'mesh'];
 const PRINT_MAT_RU = { oracal: 'Оракал', banner: 'Баннер', vinyl: 'Винил', tumanka: 'Туманка', mesh: 'Сеточный оракал' };
 const CUT_MATERIALS = ['acrylic', 'abs', 'foamex'];
 const CUT_MAT_RU = { acrylic: 'Акрил', abs: 'ABS', foamex: 'Фомекс' };
-const PRINT_BACKS = ['black', 'white'];
-const PRINT_BACK_RU = { black: 'чёрная подложка', white: 'белая подложка' };
+const PRINT_BACKS = ['white', 'black'];
+const PRINT_BACK_RU = { black: 'задняя часть чёрная', white: 'задняя часть белая' };
+// Цвет акрила (резка): ключ хранится в leads.cut_item
+const ACRYL_COLORS = ['clear', 'white', 'black', 'red', 'blue', 'lightblue', 'green', 'yellow', 'orange', 'pink', 'purple', 'brown', 'gray', 'milky'];
+const ACRYL_COLOR_RU = { clear: 'прозрачный', white: 'белый', black: 'чёрный', red: 'красный', blue: 'синий', lightblue: 'голубой', green: 'зелёный',
+  yellow: 'жёлтый', orange: 'оранжевый', pink: 'розовый', purple: 'фиолетовый', brown: 'коричневый', gray: 'серый', milky: 'молочный' };
+const PLOT_WIDTHS = [1.07, 1.27];   // плотерная резка — ширина рулона у всех материалов
+const ACRYL_THICK = [2, 3];   // толщина акрила, мм   // туманка — без 1,52
 const PLOT_MATERIALS = ['tumanka', 'mount', 'oracal'];
 const PLOT_MAT_RU = { tumanka: 'Туманка', mount: 'Монтажка', oracal: 'Оракал' };
 // Детали печати, резки и плотерной резки — при изменении у дизайнера загорается значок
@@ -1720,8 +1735,8 @@ const ROLL_WIDTHS = [1.07, 1.27, 1.52];
 const ROLL_MATERIALS = ['oracal', 'tumanka', 'mesh'];   // в печати — рулоны 1,07 / 1,27 / 1,52 м
 // Текст для заметок проекта: «Печать: Баннер, ширина 3,2 м», «Резка: Акрил — …»
 const printText = (l) => (l.print_need === 1 && l.print_material ? `Печать: ${PRINT_MAT_RU[l.print_material] || l.print_material}${l.print_width ? `, ширина ${String(l.print_width).replace('.', ',')} м` : ''}${l.print_back ? `, ${PRINT_BACK_RU[l.print_back]}` : ''}` : '');
-const cutText = (l) => (l.cut_need === 1 && l.cut_material ? `Резка: ${CUT_MAT_RU[l.cut_material] || l.cut_material}${l.cut_item ? ` — ${l.cut_item}` : ''}${l.cut_thickness ? `, ${l.cut_thickness} мм` : ''}` : '');
-const plotText = (l) => (l.plot_need === 1 && l.plot_material ? `Плотерная резка: ${PLOT_MAT_RU[l.plot_material] || l.plot_material}${l.plot_item ? ` — ${l.plot_item}` : ''}${l.plot_width ? `, ширина ${String(l.plot_width).replace('.', ',')} м` : ''}${l.plot_meters ? `, ${String(l.plot_meters).replace('.', ',')} м` : ''}` : '');
+const cutText = (l) => (l.cut_need === 1 && l.cut_material ? `Резка: ${CUT_MAT_RU[l.cut_material] || l.cut_material}${l.cut_item ? ` — ${l.cut_material === 'acrylic' && ACRYL_COLOR_RU[l.cut_item] ? `цвет ${ACRYL_COLOR_RU[l.cut_item]}` : l.cut_item}` : ''}${l.cut_thickness ? `, ${l.cut_thickness} мм` : ''}` : '');
+const plotText = (l) => (l.plot_need === 1 && l.plot_material ? `Плотерная резка: ${PLOT_MAT_RU[l.plot_material] || l.plot_material}${l.plot_item ? ` — ${ACRYL_COLOR_RU[l.plot_item] ? `цвет ${ACRYL_COLOR_RU[l.plot_item]}` : l.plot_item}` : ''}${l.plot_width ? `, ширина ${String(l.plot_width).replace('.', ',')} м` : ''}${l.plot_meters ? `, ${String(l.plot_meters).replace('.', ',')} м` : ''}` : '');
 // «2,2 × 2,8 м = 6,16 м²»; с дополнительным размером (см): «… + доп. 50 × 30 см = 0,15 м²; всего 6,31 м²»
 function sizesText(l) {
   const main = l.size_w * l.size_h;

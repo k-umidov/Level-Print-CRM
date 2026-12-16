@@ -2370,21 +2370,29 @@
   const PRINT_WIDTHS = Array.from({ length: 22 }, (_, i) => Math.round((1.1 + i * 0.1) * 10) / 10);   // 1,1 … 3,2 м
   const ROLL_WIDTHS = [1.07, 1.27, 1.52];   // оракал и туманка
   const widthOptions = (list, cur) => `<option value="">${t('printWidthChoose')}</option>${list.map((w) => `<option value="${w}" ${Number(cur) === w ? 'selected' : ''}>${widthText(w)}</option>`).join('')}`;
+  const PLOT_WIDTHS = [1.07, 1.27];   // плотерная резка — у всех материалов
   const printWidthsOf = (mat) => (['oracal', 'tumanka', 'mesh'].includes(mat) ? ROLL_WIDTHS : PRINT_WIDTHS);
+  // Цвет акрила (резка) — ключ в cut_item; у старых заказов там название материала
+  const ACRYL_COLORS = ['clear', 'white', 'black', 'red', 'blue', 'lightblue', 'green', 'yellow', 'orange', 'pink', 'purple', 'brown', 'gray', 'milky'];
+  const colorText = (v) => (ACRYL_COLORS.includes(v) ? t('acol_' + v) : v);
+  const cutItemText = (d) => (d.cut_material === 'acrylic' && ACRYL_COLORS.includes(d.cut_item) ? t('acol_' + d.cut_item) : d.cut_item);
   const ynHtml = (name, v, dis) => `<div class="segment yes-no" role="radiogroup" data-pyn="${name}">
       <label class="${v === 1 ? 'on' : ''}"><input type="radio" name="${name}" value="1" ${v === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
       <label class="${v === 0 ? 'on' : ''}"><input type="radio" name="${name}" value="0" ${v === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
     </div>`;
   // Выпадающий список: материал печати, подложка, материал резки
   const selectHtml = (name, id, list, cur, dis, label, choose) => `<select id="${id}" name="${name}" data-sel="${name}" ${dis}><option value="">${t(choose)}</option>${list.map((k) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${t(label + k)}</option>`).join('')}</select>`;
-  const PRINT_BACKS = ['black', 'white'];
+  const PRINT_BACKS = ['white', 'black'];
   const PLOT_MATERIALS = ['tumanka', 'mount', 'oracal'];
   // Плотерная резка по оракалу — оракалы из раздела «Материалы»
   const ORACAL_RE = /оракал|oracal|orakal/i;
   function plotItemHtml(lead, mats, dis) {
-    if (lead.plot_material === 'tumanka') return `<label for="p-plotw">${t('printWidth', { m: t('plmat_tumanka') })} *</label>
-      <select id="p-plotw" name="plot_width" ${dis}>${widthOptions(ROLL_WIDTHS, lead.plot_width)}</select>`;
-    if (lead.plot_material !== 'oracal') return '';
+    if (!lead.plot_material) return '';
+    const width = `<label for="p-plotw">${t('printWidth', { m: t('plmat_' + lead.plot_material) })} *</label>
+      <select id="p-plotw" name="plot_width" ${dis}>${widthOptions(PLOT_WIDTHS, lead.plot_width)}</select>`;
+    if (lead.plot_material !== 'oracal') return width;
+    return `<label for="p-plotitem">${t('oracalColor')} *</label><select id="p-plotitem" name="plot_item" ${dis}><option value="">${t('acrylColorChoose')}</option>
+        ${ACRYL_COLORS.map((c) => `<option value="${c}" ${lead.plot_item === c ? 'selected' : ''}>${t('acol_' + c)}</option>`).join('')}</select>${width}`;
     const items = [...new Set((mats || []).filter((m) => ORACAL_RE.test(`${m.name} ${m.category || ''}`)).map((m) => m.name))];
     if (lead.plot_item && !items.includes(lead.plot_item)) items.unshift(lead.plot_item);
     if (!items.length) return `<label for="p-plotitem">${t('plotItem')} *</label><input id="p-plotitem" name="plot_item" maxlength="200" value="${esc(lead.plot_item || '')}" ${dis}><div class="muted small">${t('cutItemNone')}</div>`;
@@ -2400,6 +2408,12 @@
     if (kind === 'foamex') return `<label for="p-thick">${t('cutThickness')} *</label><select id="p-thick" name="cut_thickness" ${dis}>
         <option value="">${t('cutThicknessChoose')}</option>${Array.from({ length: 20 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(lead.cut_thickness) === n ? 'selected' : ''}>${t('mmN', { n })}</option>`).join('')}</select>`;
     if (kind !== 'acrylic' && kind !== 'abs') return '';
+    if (kind === 'acrylic') {
+      return `<label for="p-item">${t('acrylColor')} *</label><select id="p-item" name="cut_item" ${dis}><option value="">${t('acrylColorChoose')}</option>
+        ${ACRYL_COLORS.map((c) => `<option value="${c}" ${lead.cut_item === c ? 'selected' : ''}>${t('acol_' + c)}</option>`).join('')}</select>
+        <label for="p-thick">${t('acrylThick')} *</label><select id="p-thick" name="cut_thickness" ${dis}><option value="">${t('cutThicknessChoose')}</option>
+        ${[2, 3].map((n) => `<option value="${n}" ${Number(lead.cut_thickness) === n ? 'selected' : ''}>${t('mmN', { n })}</option>`).join('')}</select>`;
+    }
     const items = cutItemsOf(mats, kind);
     if (lead.cut_item && !items.includes(lead.cut_item)) items.unshift(lead.cut_item);
     if (!items.length) return `<label for="p-item">${t('cutItem_' + kind)} *</label><input id="p-item" name="cut_item" maxlength="200" value="${esc(lead.cut_item || '')}" ${dis}><div class="muted small">${t('cutItemNone')}</div>`;
@@ -2409,8 +2423,7 @@
   const widthText = (v) => t('widthM', { n: String(v).replace('.', ',') });
   const prodFormHtml = (lead, dis) => `<form id="prod-form" class="prod-form" novalidate>
       <div class="card">
-        <h2>${t('printTitle')}</h2>
-        <span class="label">${t('printNeed')} *</span>${ynHtml('print_need', lead.print_need, dis)}
+        <h2 class="prod-q">${t('printNeed')} *</h2>${ynHtml('print_need', lead.print_need, dis)}
         <div class="print-more" ${lead.print_need === 1 ? '' : 'hidden'}>
           <label for="p-mat">${t('printMaterial')} *</label>${selectHtml('print_material', 'p-mat', PRINT_MATERIALS, lead.print_material, dis, 'pmat_', 'printMaterialChoose')}
           <div class="print-width" ${lead.print_material ? '' : 'hidden'}>
@@ -2426,8 +2439,7 @@
         </div>
       </div>
       <div class="card">
-        <h2>${t('cutTitle')}</h2>
-        <span class="label">${t('cutNeed')} *</span>${ynHtml('cut_need', lead.cut_need, dis)}
+        <h2 class="prod-q">${t('cutNeed')} *</h2>${ynHtml('cut_need', lead.cut_need, dis)}
         <div class="cut-more" ${lead.cut_need === 1 ? '' : 'hidden'}>
           <label for="p-cutmat">${t('cutMaterial')} *</label>${selectHtml('cut_material', 'p-cutmat', CUT_MATERIALS, lead.cut_material, dis, 'cmat_', 'cutMaterialChoose')}
           <div class="cut-item">${cutItemHtml(lead, null, dis)}</div>
@@ -2437,13 +2449,10 @@
         </div>
       </div>
       <div class="card">
-        <h2>${t('plotTitle')}</h2>
-        <span class="label">${t('plotNeed')} *</span>${ynHtml('plot_need', lead.plot_need, dis)}
+        <h2 class="prod-q">${t('plotNeed')} *</h2>${ynHtml('plot_need', lead.plot_need, dis)}
         <div class="plot-more" ${lead.plot_need === 1 ? '' : 'hidden'}>
           <label for="p-plotmat">${t('plotMaterial')} *</label>${selectHtml('plot_material', 'p-plotmat', PLOT_MATERIALS, lead.plot_material, dis, 'plmat_', 'cutMaterialChoose')}
           <div class="plot-item">${plotItemHtml(lead, null, dis)}</div>
-          <label for="p-plotm">${t('plotMeters')} *</label>
-          <input id="p-plotm" name="plot_meters" type="number" inputmode="decimal" min="0.01" step="0.01" value="${lead.plot_meters ?? ''}" ${dis}>
           <label for="p-plot_comment">${t('prodComment')}</label>
           <textarea id="p-plot_comment" name="plot_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.plot_comment || '')}</textarea>
           ${lead.design_status && !dis ? `<div class="form-actions extra-send"><button type="button" data-extra-send>${t('sendExtraDesign')}</button></div>` : ''}
@@ -2453,7 +2462,7 @@
     </form>`;
   // Детали этапа одной строкой: «Баннер · 3,2 м» / «Акрил — Акрил 3 мм» / «Фомекс · 10 мм»
   const workDetailText = (sec, d) => (sec === 'cut'
-    ? (d.cut_need === 1 && d.cut_material ? `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${d.cut_item}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}` : '')
+    ? (d.cut_need === 1 && d.cut_material ? `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${cutItemText(d)}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}` : '')
     : (d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}` : ''));
   // Строки для дизайнера и производства: «Печать: Баннер, 3,2 м», «Резка: Акрил — …»
   // heads — заголовки «Детали заказа на печать / резку / плотерную резку» (у дизайнера все три в одном списке)
@@ -2467,11 +2476,11 @@
         + row('pdBack', d.print_back ? t('pback_' + d.print_back) : '') + note(d.print_comment);
     }
     if (d.cut_need === 1 && d.cut_material) {
-      h += head('cutTitle') + row('cdMat', t('cmat_' + d.cut_material)) + row('cdItem', d.cut_item ? esc(d.cut_item) : '')
+      h += head('cutTitle') + row('cdMat', t('cmat_' + d.cut_material)) + row(d.cut_material === 'acrylic' ? 'cdColor' : 'cdItem', d.cut_item ? esc(cutItemText(d)) : '')
         + row('cdThick', d.cut_thickness ? t('mmN', { n: d.cut_thickness }) : '') + note(d.cut_comment);
     }
     if (d.plot_need === 1 && d.plot_material) {
-      h += head('plotTitle') + row('plMatRow', t('plmat_' + d.plot_material)) + row('plItemRow', d.plot_item ? esc(d.plot_item) : '')
+      h += head('plotTitle') + row('plMatRow', t('plmat_' + d.plot_material)) + row('oracalColorRow', d.plot_item ? esc(colorText(d.plot_item)) : '')
         + row('pdWidth', d.plot_width ? widthText(d.plot_width) : '') + row('plMetersRow', d.plot_meters ? metersText(d.plot_meters) : '') + note(d.plot_comment);
     }
     return h;
@@ -2732,14 +2741,13 @@
       const d = Object.fromEntries(new FormData(pForm));
       const out = { print_need: d.print_need ?? null, print_material: d.print_material || '', print_width: d.print_width || '', print_back: d.print_back || '',
         cut_need: d.cut_need ?? null, cut_material: d.cut_material || '', cut_item: d.cut_item || '', cut_thickness: d.cut_thickness || '',
-        plot_need: d.plot_need ?? null, plot_material: d.plot_material || '', plot_item: d.plot_item || '', plot_meters: d.plot_meters || '', plot_width: d.plot_width || '',
+        plot_need: d.plot_need ?? null, plot_material: d.plot_material || '', plot_item: d.plot_item || '', plot_width: d.plot_width || '',
         print_comment: d.print_comment || '', cut_comment: d.cut_comment || '', plot_comment: d.plot_comment || '' };
       if (out.print_material === 'tumanka') out.print_back = '';
       if (out.print_need !== '1') { out.print_material = ''; out.print_width = ''; out.print_back = ''; }
       if (out.cut_need !== '1') { out.cut_material = ''; out.cut_item = ''; out.cut_thickness = ''; }
-      if (out.plot_need !== '1') { out.plot_material = ''; out.plot_item = ''; out.plot_meters = ''; out.plot_width = ''; }
+      if (out.plot_need !== '1') { out.plot_material = ''; out.plot_item = ''; out.plot_width = ''; }
       if (out.plot_material !== 'oracal') out.plot_item = '';
-      if (out.plot_material !== 'tumanka') out.plot_width = '';
       return out;
     };
     // Обязательные ответы: нужна ли печать / резка и, при «Да», материал, ширина, материал резки, толщина
@@ -2753,13 +2761,12 @@
       if (d.print_need === '1' && d.print_material !== 'tumanka' && !d.print_back) return bad('err_print_back_required', pForm.querySelector('#p-back'));
       if (d.cut_need == null) return bad('err_cut_need_required', pForm.querySelector('[data-pyn="cut_need"]'));
       if (d.cut_need === '1' && !d.cut_material) return bad('err_cut_material_required', pForm.querySelector('#p-cutmat'));
-      if (d.cut_need === '1' && ['acrylic', 'abs'].includes(d.cut_material) && !d.cut_item.trim()) return bad('err_cut_item_required', pForm.querySelector('#p-item'));
-      if (d.cut_need === '1' && d.cut_material === 'foamex' && !d.cut_thickness) return bad('err_cut_thickness_required', pForm.querySelector('#p-thick'));
+      if (d.cut_need === '1' && ['acrylic', 'abs'].includes(d.cut_material) && !d.cut_item.trim()) return bad(d.cut_material === 'acrylic' ? 'err_acryl_color_required' : 'err_cut_item_required', pForm.querySelector('#p-item'));
+      if (d.cut_need === '1' && ['foamex', 'acrylic'].includes(d.cut_material) && !d.cut_thickness) return bad(d.cut_material === 'acrylic' ? 'err_acryl_thick_required' : 'err_cut_thickness_required', pForm.querySelector('#p-thick'));
       if (d.plot_need == null) return bad('err_plot_need_required', pForm.querySelector('[data-pyn="plot_need"]'));
       if (d.plot_need === '1' && !d.plot_material) return bad('err_plot_material_required', pForm.querySelector('#p-plotmat'));
-      if (d.plot_need === '1' && d.plot_material === 'oracal' && !d.plot_item.trim()) return bad('err_plot_item_required', pForm.querySelector('#p-plotitem'));
-      if (d.plot_need === '1' && d.plot_material === 'tumanka' && !d.plot_width) return bad('err_print_width_required', pForm.querySelector('#p-plotw'));
-      if (d.plot_need === '1' && !(Number(String(d.plot_meters).replace(',', '.')) > 0)) return bad('err_plot_meters_required', pForm.querySelector('#p-plotm'));
+      if (d.plot_need === '1' && d.plot_material === 'oracal' && !d.plot_item.trim()) return bad('err_oracal_color_required', pForm.querySelector('#p-plotitem'));
+      if (d.plot_need === '1' && d.plot_material && !d.plot_width) return bad('err_print_width_required', pForm.querySelector('#p-plotw'));
       return true;
     };
     if (pForm) {
