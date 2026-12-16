@@ -1941,7 +1941,8 @@ route('POST', '/api/leads/:id/design-confirm', async (req, p) => {
   // Отправить дизайнеру утверждённые изображения можно на любом этапе дизайна (заказ уже у дизайнера)
   if (!lead.design_status) throw new HttpError(409, 'design_not_sent');
   const b = await readBody(req);
-  const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 20)
+  // Клиент выбирает один вариант дизайна
+  const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 1)
     .filter((x) => db.prepare('SELECT 1 FROM lead_photos WHERE id = ? AND lead_id = ?').get(x, lead.id));
   if (!ids.length) throw new HttpError(409, 'design_confirm_empty');
   db.prepare("UPDATE leads SET design_confirmed = ?, design_confirmed_at = datetime('now') WHERE id = ?").run(JSON.stringify(ids), lead.id);
@@ -2006,7 +2007,7 @@ function workKindOf(req, u) {
   if (!['printer', 'cutter'].includes(kind) || !workKinds(u).includes(kind)) throw new HttpError(403, 'forbidden');
   return kind;
 }
-const WORK_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.print_comment, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.cut_comment, l.design_target, l.design_comment, l.prod_status, l.prod_sent_at,
+const WORK_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.print_comment, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.cut_comment, l.plot_need, l.plot_material, l.plot_item, l.plot_width, l.plot_meters, l.plot_comment, l.design_target, l.design_comment, l.prod_status, l.prod_sent_at,
     l.prod_done_at, l.status, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name, w.name AS worker_name
   FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id LEFT JOIN users w ON w.id = l.prod_user_id`;
 // Состояние производства для получателя kind: основной — из заказа, дополнительный — из lead_prod
@@ -2016,10 +2017,11 @@ function prodFor(l, kind) {
   return { prod_status: r ? r.status : '', prod_sent_at: r ? r.sent_at : '', prod_done_at: r ? r.done_at : '' };
 }
 // Производству — без информации заказа на дизайн (что договорились, размеры, срок, установка):
-// печатнику — только «Детали заказа на печать», фрезеровщику / лазерщику — только «Детали заказа на резку»
+// печатнику — «Детали заказа на печать» и «на плотерную резку», фрезеровщику / лазерщику — только «Детали заказа на резку»
 const workDetails = (l, kind) => (kind === 'cutter'
   ? { cut_need: l.cut_need, cut_material: l.cut_material, cut_item: l.cut_item, cut_thickness: l.cut_thickness, cut_comment: l.cut_comment || '' }
-  : { print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back, print_comment: l.print_comment || '' });
+  : { print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back, print_comment: l.print_comment || '',
+    plot_need: l.plot_need, plot_material: l.plot_material, plot_item: l.plot_item, plot_width: l.plot_width, plot_meters: l.plot_meters, plot_comment: l.plot_comment || '' });
 const workView = (l) => ({
   id: l.id, service: l.service,
   design_target: l.design_target, design_comment: l.design_comment, prod_status: l.prod_status, prod_sent_at: l.prod_sent_at, prod_done_at: l.prod_done_at,

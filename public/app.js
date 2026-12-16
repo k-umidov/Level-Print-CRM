@@ -1768,21 +1768,22 @@
       // Изображения
       // Менеджер отмечает галочкой изображения, которые выбрал клиент; неотмеченные при отправке дизайнеру убираются из КП
       const picking = !!cfg.designConfirm;
-      const picked = new Set(picking ? (cfg.designConfirm.ids || []).map(Number) : []);
+      // Клиент выбирает только один вариант — отмечена одна картинка
+      const picked = new Set(picking ? (cfg.designConfirm.ids || []).map(Number).slice(0, 1) : []);
       const pidOf = (im) => Number(photoNo(im.photo_id));
       const drawPick = () => {
         const b = area.querySelector('#of-confirm');
         if (!b) return;
         const n = o.images.filter((im) => picked.has(pidOf(im))).length;
         b.disabled = !n;
-        b.textContent = t('ofConfirmSend') + (n ? ` (${n})` : '');
+        b.textContent = t('ofConfirmSend');
       };
       const drawSlots = () => {
         o.images = o.images.filter((im) => im.photo_id);
         area.querySelector('#of-slots').innerHTML = o.images.length ? o.images.map((im, i) => `
           <figure class="of-photo ${picking ? 'pickable' : ''} ${picking && picked.has(pidOf(im)) ? 'picked' : ''}" data-i="${i}">
             <img src="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" alt="">
-            ${picking ? `<button type="button" class="ph-pick" data-pick role="checkbox" aria-checked="${picked.has(pidOf(im))}" title="${esc(t('ofPick'))}" aria-label="${esc(t('ofPick'))}">✓</button>` : ''}
+            ${picking ? `<button type="button" class="ph-pick" data-pick role="radio" aria-checked="${picked.has(pidOf(im))}" title="${esc(t('ofPick'))}" aria-label="${esc(t('ofPick'))}">✓</button>` : ''}
             <a class="ph-dl" href="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" download title="${esc(t('designDownload'))}" aria-label="${esc(t('designDownload'))}">⬇</a>
             <button type="button" class="icon ph-del" data-drop title="${t('ofRemovePhoto')}" aria-label="${t('ofRemovePhoto')}">✕</button>
           </figure>`).join('') : `<div class="receipt-empty">${t('ofNoImages')}</div>`;
@@ -1809,10 +1810,14 @@
         // Галочка: клик по кнопке или по самой картинке
         if (fig && picking && !e.target.closest('[data-drop], .ph-dl')) {
           const id = pidOf(o.images[Number(fig.dataset.i)]);
-          if (picked.has(id)) picked.delete(id); else picked.add(id);
-          const on = picked.has(id);
-          fig.classList.toggle('picked', on);
-          fig.querySelector('[data-pick]')?.setAttribute('aria-checked', on);
+          const on = !picked.has(id);
+          picked.clear();
+          if (on) picked.add(id);
+          slots.querySelectorAll('.of-photo').forEach((f) => {
+            const sel = picked.has(pidOf(o.images[Number(f.dataset.i)]));
+            f.classList.toggle('picked', sel);
+            f.querySelector('[data-pick]')?.setAttribute('aria-checked', sel);
+          });
           drawPick();
           return;
         }
@@ -2463,7 +2468,8 @@
   // Детали этапа одной строкой: «Баннер · 3,2 м» / «Акрил — Акрил 3 мм» / «Фомекс · 10 мм»
   const workDetailText = (sec, d) => (sec === 'cut'
     ? (d.cut_need === 1 && d.cut_material ? `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${cutItemText(d)}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}` : '')
-    : (d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}` : ''));
+    : [d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}` : '',
+      d.plot_need === 1 && d.plot_material ? `${t('plotInfo')}: ${t('plmat_' + d.plot_material)}${d.plot_item ? ` · ${colorText(d.plot_item)}` : ''}${d.plot_width ? ` · ${widthText(d.plot_width)}` : ''}` : ''].filter(Boolean).join(' | '));
   // Строки для дизайнера и производства: «Печать: Баннер, 3,2 м», «Резка: Акрил — …»
   // heads — заголовки «Детали заказа на печать / резку / плотерную резку» (у дизайнера все три в одном списке)
   function prodDetailsKv(d, heads = true) {
@@ -3916,7 +3922,7 @@
     const blockFinal = next && next[0] === 'final' ? (!d.design_confirmed_at ? 'designWaitConfirm' : !(d.paid_pct > 0) ? 'designWaitPay' : '') : '';
     const nextHtml = next ? `<div class="card step-next">
         <div class="muted small" id="step-hint">${t((blockFinal || next[1]) + 'Hint')}</div>
-        <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}" ${blockFinal ? 'disabled' : ''}>${next[0] === 'done' ? '➜ ' : '✓ ' + t('stepDone')}<span id="step-label">${next[0] === 'done' ? '' : '→ '}${t(next[1])}</span></button>
+        <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}" ${blockFinal ? 'disabled' : ''}>${next[0] === 'done' ? '➜ ' : next[0] === 'kp' ? '' : '✓ ' + t('stepDone')}<span id="step-label">${next[0] === 'done' || next[0] === 'kp' ? '' : '→ '}${t(next[1])}</span></button>
       </div>` : '';
     const info = `
       <div class="card">
@@ -4117,10 +4123,11 @@
         <div class="muted small">${t(next[1] + 'Hint')}</div>
         <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}">✓ ${t('stepDone')}${next[0] === 'done' ? '' : `<span>→ ${t(next[1])}</span>`}</button>
       </div>` : '';
-    // Только детали своего этапа: печатнику — «Детали заказа на печать», фрезеровщику — «Детали заказа на резку»
+    // Только детали своего этапа: печатнику — «Детали заказа на печать» и «на плотерную резку», фрезеровщику — «Детали заказа на резку»
+    const withPlot = sec !== 'cut' && d.plot_need === 1 && !!d.plot_material;
     const detailsCard = `<div class="card">
-        <h2>${t(sec === 'cut' ? 'cutTitle' : 'printTitle')}</h2>
-        ${workDetailText(sec, d) ? `<dl class="kv">${prodDetailsKv(d, false)}</dl>` : `<div class="receipt-empty">${t('workNoDetails')}</div>`}
+        ${withPlot ? '' : `<h2>${t(sec === 'cut' ? 'cutTitle' : 'printTitle')}</h2>`}
+        ${workDetailText(sec, d) ? `<dl class="kv">${prodDetailsKv(d, withPlot)}</dl>` : `<div class="receipt-empty">${t('workNoDetails')}</div>`}
       </div>`;
     const info = `
       ${detailsCard}
