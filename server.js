@@ -2097,7 +2097,8 @@ route('POST', '/api/leads/:id/design-send', (req, p) => {
   if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
   const lead = getLead(p.id);
   if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
-  if (lead.design_status) throw new HttpError(409, 'design_already_sent');
+  // Уже у дизайнера — не ошибка: детали сохранены (PUT), дизайнер видит обновлённую информацию и значок details_edited
+  if (lead.design_status) return { ok: true, already: true };
   if (lead.design_need !== 1) throw new HttpError(409, 'design_need_required');
   // Детали для дизайна необязательны: менеджер может дописать их позже, дизайнер сразу увидит изменения
   if (lead.design_sample === 1 && !db.prepare("SELECT 1 FROM lead_design_files WHERE lead_id = ? AND kind = 'sample'").get(lead.id)) throw new HttpError(409, 'design_sample_required');

@@ -2947,7 +2947,7 @@
           if (!(await saveWork(true, true))) { toForm(); return; }
           // Нужна услуга дизайнера — информация сразу уходит дизайнеру
           if (!lead.design_status && workData().design_need === '1') {
-            try { await api('POST', `/api/leads/${id}/design-send`); toast(t('designSentOk')); }
+            try { const r = await api('POST', `/api/leads/${id}/design-send`); toast(t(r && r.already ? 'designUpdatedOk' : 'designSentOk')); lead.design_status = lead.design_status || 'new'; }
             catch (err) { main.querySelector('#work-error').textContent = errText(err); toForm(); return; }
           }
           if (lead.status === 'new') await api('POST', `/api/leads/${id}/status`, { status: 'in_work' });
