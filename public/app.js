@@ -230,6 +230,7 @@
       </div>`;
     bindLang(app, route);
     bindTheme(app);
+    if (lastCounts) { try { paintBadges(JSON.parse(lastCounts)); } catch {} }
     refreshBadge();
     // Открыть/закрыть меню на телефоне
     const burger = document.getElementById('burger');
@@ -1768,7 +1769,8 @@
       // Изображения
       // Менеджер отмечает галочкой изображения, которые выбрал клиент; неотмеченные при отправке дизайнеру убираются из КП
       const picking = !!cfg.designConfirm;
-      const picked = new Set(picking ? (cfg.designConfirm.ids || []).map(Number) : []);
+      const picked = new Set(picking ? (cfg.designConfirm.ids || []).map(Number).slice(0, 1) : []);
+      const varOf = (im) => (cfg.designConfirm && cfg.designConfirm.variants ? cfg.designConfirm.variants[pidOf(im)] : null);
       const pidOf = (im) => Number(photoNo(im.photo_id));
       const drawPick = () => {
         const b = area.querySelector('#of-confirm');
@@ -1782,7 +1784,8 @@
         area.querySelector('#of-slots').innerHTML = o.images.length ? o.images.map((im, i) => `
           <figure class="of-photo ${picking ? 'pickable' : ''} ${picking && picked.has(pidOf(im)) ? 'picked' : ''}" data-i="${i}">
             <img src="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" alt="">
-            ${picking ? `<button type="button" class="ph-pick" data-pick role="checkbox" aria-checked="${picked.has(pidOf(im))}" title="${esc(t('ofPick'))}" aria-label="${esc(t('ofPick'))}">✓</button>` : ''}
+            ${picking && varOf(im) ? `<span class="ph-var">${t('kpVariantN', { n: varOf(im) })}</span>` : ''}
+            ${picking ? `<button type="button" class="ph-pick" data-pick role="radio" aria-checked="${picked.has(pidOf(im))}" title="${esc(t('ofPick'))}" aria-label="${esc(t('ofPick'))}">✓</button>` : ''}
             <a class="ph-dl" href="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" download title="${esc(t('designDownload'))}" aria-label="${esc(t('designDownload'))}">⬇</a>
             <button type="button" class="icon ph-del" data-drop title="${t('ofRemovePhoto')}" aria-label="${t('ofRemovePhoto')}">✕</button>
           </figure>`).join('') : `<div class="receipt-empty">${t('ofNoImages')}</div>`;
@@ -1809,10 +1812,14 @@
         // Галочка: клик по кнопке или по самой картинке
         if (fig && picking && !e.target.closest('[data-drop], .ph-dl')) {
           const id = pidOf(o.images[Number(fig.dataset.i)]);
-          if (picked.has(id)) picked.delete(id); else picked.add(id);
-          const on = picked.has(id);
-          fig.classList.toggle('picked', on);
-          fig.querySelector('[data-pick]')?.setAttribute('aria-checked', on);
+          const was = picked.has(id);
+          picked.clear();
+          if (!was) picked.add(id);
+          slots.querySelectorAll('.of-photo').forEach((f) => {
+            const on = picked.has(pidOf(o.images[Number(f.dataset.i)]));
+            f.classList.toggle('picked', on);
+            f.querySelector('[data-pick]')?.setAttribute('aria-checked', on);
+          });
           drawPick();
           return;
         }
@@ -1901,24 +1908,28 @@
     if (!leadEl && !projEl && !document.getElementById('done-badge') && !document.getElementById('design-badge') && !document.getElementById('print-badge') && !document.getElementById('cut-badge')) return;
     try {
       const c = await api('GET', '/api/leads/counts');
-      const set = (el, n) => { if (!el) return; el.textContent = n > 99 ? '99+' : n; el.hidden = !n; };
       const leads = c.new || 0;
       const key = JSON.stringify(c);
       // Пришло новое, а сотрудник смотрит список — перерисовываем, чтобы загорелась вкладка
       if (lastCounts && key !== lastCounts && /^#\/(leads|design|print|cut)(\/[a-z_]+)?$/.test(location.hash)
         && !document.querySelector('.modal, dialog[open]') && !(document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.value)) { lastCounts = key; route(); return; }
       lastCounts = key;
-      set(leadEl, leads);
-      set(projEl, c.projects || 0);
-      set(document.getElementById('done-badge'), c.done || 0);
-      set(document.getElementById('design-badge'), c.design || 0);
-      set(document.getElementById('print-badge'), c.print || 0);
-      set(document.getElementById('cut-badge'), c.cut || 0);
-      const all = leads + (c.projects || 0) + (c.done || 0) + (c.design || 0) + (c.print || 0) + (c.cut || 0);
-      const dot = document.getElementById('burger-dot');
-      if (dot) dot.hidden = !all;
-      document.title = (all ? `(${all}) ` : '') + 'LevelPrint CRM';
+      paintBadges(c);
     } catch {}
+  }
+  // Значки меню; при переходе между разделами рисуются сразу из последних счётчиков — пункты меню не сдвигаются
+  function paintBadges(c) {
+    const set = (id, n) => { const el = document.getElementById(id); if (!el) return; el.textContent = n > 99 ? '99+' : n; el.hidden = !n; };
+    set('lead-badge', c.new || 0);
+    set('project-badge', c.projects || 0);
+    set('done-badge', c.done || 0);
+    set('design-badge', c.design || 0);
+    set('print-badge', c.print || 0);
+    set('cut-badge', c.cut || 0);
+    const all = (c.new || 0) + (c.projects || 0) + (c.done || 0) + (c.design || 0) + (c.print || 0) + (c.cut || 0);
+    const dot = document.getElementById('burger-dot');
+    if (dot) dot.hidden = !all;
+    document.title = (all ? `(${all}) ` : '') + 'LevelPrint CRM';
   }
   if (!window.__badgeTimer) window.__badgeTimer = setInterval(() => { if (!document.hidden) refreshBadge(); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBadge(); });
@@ -2713,7 +2724,8 @@
         markSent: () => api('POST', `/api/leads/${id}/offer-sent`),
         closed: lead.status === 'lost',
         canUpload: lead.design_need === 1 ? false : lead.design_need === 0 ? true : null,
-        designConfirm: lead.design_status && lead.status !== 'lost' ? { at: lead.design_confirmed_at, ids: (() => { try { const v = JSON.parse(lead.design_confirmed || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })(), send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
+        designConfirm: lead.design_status && lead.status !== 'lost' ? { at: lead.design_confirmed_at, ids: (() => { try { const v = JSON.parse(lead.design_confirmed || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })(),
+          variants: Object.fromEntries((lead.design_kp || []).filter((f) => f.variant).map((f) => [f.id, f.variant])), send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
         sentHtml: offerSent ? `<span class="tag ok offer-sent-tag">✓ ${t('offerSentAt', { d: when(lead.offer_sent_at) })}</span>` : '',
       });
       if (lead.status === 'in_work' && !offerSent) {
@@ -3939,14 +3951,25 @@
       ${d.notes.some((n) => n.kind === 'to_design') ? `<div class="card">${notesHtml(d.notes.filter((n) => n.kind === 'to_design'))}</div>` : ''}`;
     // Дизайн для КП: большой «+» → загрузка, «Отправить изображения для КП» → в КП менеджера; ниже — подтверждённые клиентом
     const kpUnsent = d.design_kp.filter((f) => f.kp_sent === 0).length;
+    // Варианты 1–3 (последняя картинка каждого); старые картинки без варианта — списком выше
+    const kpVar = [1, 2, 3].map((v) => d.design_kp.filter((f) => f.variant === v).pop() || null);
+    const kpOld = d.design_kp.filter((f) => !f.variant);
     const kp = `
       <div class="card">
         <h2>${t('designKpUploadTitle')}</h2>
         <p class="muted small">${t('designKpHint')}</p>
         <div class="muted small" id="kp-status"></div>
-        ${d.design_kp.length ? designFilesHtml(d.design_kp, leadPhotoUrl, canKp ? 'data-del-kp' : '') : ''}
-        ${canKp ? `<label class="kp-plus" title="${esc(t('designKpUpload'))}"><input type="file" id="kp-input" accept="image/jpeg,image/png,image/webp" multiple hidden><span aria-hidden="true">+</span><small>${t('designKpUpload')}</small></label>`
-          : d.design_kp.length ? '' : `<div class="receipt-empty">${t('designKpNone')}</div>`}
+        ${kpOld.length ? designFilesHtml(kpOld, leadPhotoUrl, canKp ? 'data-del-kp' : '') : ''}
+        ${canKp || kpVar.some(Boolean) ? `<div class="kp-variants">${kpVar.map((f, i) => `<div class="kp-variant">
+          ${f ? `<figure class="kp-var-img">
+              <a href="${leadPhotoUrl(f.id)}" target="_blank" rel="noopener"><img src="${leadPhotoUrl(f.id)}" alt="" loading="lazy"></a>
+              ${f.kp_sent === 0 ? `<span class="kp-var-tag">${t('designKpNotSent')}</span>` : ''}
+              ${canKp ? `<button type="button" class="icon receipt-del" data-del-kp="${f.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
+            </figure>`
+            : canKp ? `<label class="kp-plus kp-slot" title="${esc(t('designKpUpload'))}"><input type="file" class="kp-input" data-variant="${i + 1}" accept="image/jpeg,image/png,image/webp" hidden><span aria-hidden="true">+</span></label>`
+            : `<div class="kp-slot kp-slot-empty">—</div>`}
+          <div class="kp-var-name">${t('kpVariantN', { n: i + 1 })}</div></div>`).join('')}</div>`
+          : kpOld.length ? '' : `<div class="receipt-empty">${t('designKpNone')}</div>`}
         ${canKp ? `<div class="form-actions kp-send-row">${kpUnsent ? `<span class="muted small">${t('designKpUnsent', { n: kpUnsent })}</span>` : ''}<button type="button" class="primary" id="kp-send" ${kpUnsent ? '' : 'disabled'}>${t('designKpSend')}</button></div>` : ''}
       </div>
       <div class="card">
@@ -4037,11 +4060,11 @@
       b.disabled = true;
       try { const r = await api('POST', `/api/design/${d.id}/kp-send`, {}); toast(t('designKpSent', { n: r.sent })); route(); } catch (err) { b.disabled = false; fail(err); }
     });
-    main.querySelector('#kp-input')?.addEventListener('change', async (e) => {
-      const files = [...e.target.files]; e.target.value = '';
-      await uploadDesignFiles(`/api/design/${d.id}/kp`, files, main.querySelector('#kp-status'), { shrink: true });
+    main.querySelectorAll('.kp-input').forEach((inp) => inp.addEventListener('change', async (e) => {
+      const files = [...e.target.files].slice(0, 1); e.target.value = '';
+      await uploadDesignFiles(`/api/design/${d.id}/kp?variant=${Number(inp.dataset.variant)}`, files, main.querySelector('#kp-status'), { shrink: true });
       route();
-    });
+    }));
     main.querySelector('#fin-input')?.addEventListener('change', async (e) => {
       const files = [...e.target.files]; e.target.value = '';
       await uploadDesignFiles(`/api/design/${d.id}/final`, files, main.querySelector('#fin-status'));

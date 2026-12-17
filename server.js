@@ -306,6 +306,8 @@ if (!hasColumn('users', 'seen_since')) {
 }
 // Дизайн для КП: картинка отправлена менеджеру (kp_sent; старые уже в КП) и подтверждённые менеджером изображения
 if (!hasColumn('lead_photos', 'kp_sent')) db.exec('ALTER TABLE lead_photos ADD COLUMN kp_sent INTEGER NOT NULL DEFAULT 1');
+// Дизайн для КП — три места загрузки «Вариант 1 / 2 / 3» (у старых картинок NULL)
+if (!hasColumn('lead_photos', 'variant')) db.exec('ALTER TABLE lead_photos ADD COLUMN variant INTEGER');
 for (const col of ['design_confirmed', 'design_confirmed_at']) {
   if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} TEXT NOT NULL DEFAULT ''`);
 }
@@ -1827,7 +1829,7 @@ function designFilesOf(leadId) {
     design_samples: files.filter((x) => x.kind === 'sample'),
     design_finals: files.filter((x) => x.kind === 'final'),
     prod_results: files.filter((x) => x.kind === 'result'),
-    design_kp: db.prepare("SELECT id, mime, original_name, created_at, kp_sent FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' ORDER BY id").all(leadId),
+    design_kp: db.prepare("SELECT id, mime, original_name, created_at, kp_sent, variant FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' ORDER BY id").all(leadId),
   };
 }
 const canDesign = (u) => canSection(u, 'design');
@@ -1905,12 +1907,16 @@ route('POST', '/api/design/:id/kp', async (req, p) => {
   const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   const ext = PHOTO_TYPES[mime];
   if (!ext) throw new HttpError(415, 'bad_image');
+  const vq = new URL(req.url, 'http://x').searchParams.get('variant');
+  const variant = vq == null || vq === '' ? null : Number(vq);
+  if (variant !== null && ![1, 2, 3].includes(variant)) throw new HttpError(400, 'bad_request');
   const data = await readUpload(req, 15 * 1024 * 1024);
   const file = `l${lead.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
   fs.writeFileSync(path.join(UPLOADS, file), data);
   const original = uploadName(req);
-  const id = Number(db.prepare("INSERT INTO lead_photos (lead_id, file, mime, original_name, uploaded_by, purpose, kp_sent) VALUES (?, ?, ?, ?, ?, 'design_kp', 0)")
-    .run(lead.id, file, mime, original, u.id).lastInsertRowid);
+  if (variant !== null) for (const old of db.prepare("SELECT * FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' AND variant = ?").all(lead.id, variant)) dropDesignKp(old);
+  const id = Number(db.prepare("INSERT INTO lead_photos (lead_id, file, mime, original_name, uploaded_by, purpose, kp_sent, variant) VALUES (?, ?, ?, ?, ?, 'design_kp', 0, ?)")
+    .run(lead.id, file, mime, original, u.id, variant).lastInsertRowid);
   return { id };
 });
 // Отправить загруженные изображения менеджеру: они добавляются в КП заказа, подтверждение менеджера сбрасывается
@@ -1925,6 +1931,9 @@ route('POST', '/api/design/:id/kp-send', (req, p) => {
     try { o = cur.offer ? JSON.parse(cur.offer) || {} : {}; } catch {}
     o.images = Array.isArray(o.images) ? o.images : [];
     for (const ph of fresh) if (o.images.length < 20) o.images.push({ photo_id: ph.id, caption: '' });
+    // Варианты дизайна — по порядку: Вариант 1, 2, 3
+    const vars = Object.fromEntries(db.prepare("SELECT id, variant FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' AND variant IS NOT NULL").all(lead.id).map((r) => [r.id, r.variant]));
+    o.images = o.images.map((im, i) => [im, i]).sort((x, y) => ((vars[Number(x[0].photo_id)] || 0) - (vars[Number(y[0].photo_id)] || 0)) || x[1] - y[1]).map(([im]) => im);
     db.prepare('UPDATE leads SET offer = ? WHERE id = ?').run(JSON.stringify(cleanOffer(o)), lead.id);
   }
   db.prepare("UPDATE lead_photos SET kp_sent = 1 WHERE lead_id = ? AND purpose = 'design_kp' AND kp_sent = 0").run(lead.id);
@@ -1944,6 +1953,7 @@ route('POST', '/api/leads/:id/design-confirm', async (req, p) => {
   const ids = [...new Set((Array.isArray(b.ids) ? b.ids : []).map(Number).filter((x) => Number.isInteger(x) && x > 0))].slice(0, 20)
     .filter((x) => db.prepare('SELECT 1 FROM lead_photos WHERE id = ? AND lead_id = ?').get(x, lead.id));
   if (!ids.length) throw new HttpError(409, 'design_confirm_empty');
+  if (ids.length > 1) throw new HttpError(409, 'design_confirm_one');
   db.prepare("UPDATE leads SET design_confirmed = ?, design_confirmed_at = datetime('now') WHERE id = ?").run(JSON.stringify(ids), lead.id);
   leadEvent(lead.id, u.id, 'kp_confirmed', String(ids.length));
   return { ok: true };
@@ -1953,6 +1963,10 @@ route('DELETE', '/api/design/kp/:id', (req, p) => {
   if (!ph) throw new HttpError(404, 'not_found');
   const { lead } = designLead(req, ph.lead_id);
   if (!['kp', 'final'].includes(lead.design_status)) throw new HttpError(409, 'bad_stage');
+  dropDesignKp(ph);
+  return { ok: true };
+});
+function dropDesignKp(ph) {
   const cur = getLead(ph.lead_id);
   if (cur.status !== 'won' && cur.offer) {
     try {
@@ -1965,8 +1979,7 @@ route('DELETE', '/api/design/kp/:id', (req, p) => {
   }
   db.prepare('DELETE FROM lead_photos WHERE id = ?').run(ph.id);
   fs.rm(path.join(UPLOADS, ph.file), { force: true }, () => {});
-  return { ok: true };
-});
+}
 // Финальный дизайн (CorelDRAW .cdr; можно также PDF или картинку)
 route('POST', '/api/design/:id/final', async (req, p) => {
   const { u, lead } = designLead(req, p.id);
