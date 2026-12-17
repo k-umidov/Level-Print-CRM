@@ -3506,36 +3506,42 @@
       const firstR = o.receipts.filter((r) => r.kind !== 'final'), finalR = o.receipts.filter((r) => r.kind === 'final');
       const rlinks = (list, label) => list.map((r, i) => `<a href="/api/receipts/${Number(r.id)}" target="_blank" rel="noopener">${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(' · ');
       const install = o.install === 1 ? t('yes') + (o.install_location ? ' — ' + esc(o.install_location) : '') : o.install === 0 ? t('no') : '';
-      return `<article class="card co-card">
-        <div class="co-top">
+      return `<details class="co-item">
+        <summary class="co-row">
+          <span class="co-thumb">${o.image ? `<img src="/api/lead-photos/${Number(o.image)}" alt="" loading="lazy">` : `<span class="co-noimg">${o.lead_id ? leadNo(o.lead_id) : esc(o.project_number)}</span>`}</span>
+          <span class="co-main">
+            <b class="co-no">${o.lead_id ? t('leadNo', { n: leadNo(o.lead_id) }) : t('project') + ' №' + esc(o.project_number)}</b>
+            <span class="co-service">${esc(o.service || o.project_name || '—')}</span>
+            <span class="muted small co-date">${when(o.at)}${o.manager ? ' · ' + esc(o.manager) : ''}</span>
+          </span>
+          <span class="co-stage">${o.work_stage ? workStageHtml(o) : o.stage ? stageTag(o.stage) : ''}</span>
+          <span class="co-pay"><span class="tag ${o.paid_full ? 'ok' : 'warn-tag'}">${o.paid_full ? t('paidFull') : o.total - o.paid > 0 ? t('clientDebt') + ': ' + money(o.total - o.paid) : t('paidPart', { s: money(o.paid) })}</span></span>
+          <b class="co-sum">${money(o.total)}</b>
+          <span class="co-chev" aria-hidden="true">›</span>
+        </summary>
+        <div class="co-body">
           ${o.image ? `<a class="co-img" href="/api/lead-photos/${Number(o.image)}" target="_blank" rel="noopener"><img src="/api/lead-photos/${Number(o.image)}" alt="" loading="lazy"></a>` : ''}
-          <div class="co-main">
-            <div class="co-head">
-              <b class="co-no">${o.lead_id ? t('leadNo', { n: leadNo(o.lead_id) }) : t('project') + ' №' + esc(o.project_number)}</b>
-              <span class="co-stage">${o.work_stage ? workStageHtml(o) : o.stage ? stageTag(o.stage) : ''}</span>
-              <b class="co-sum">${money(o.total)}</b>
-            </div>
-            <div class="co-service">${esc(o.service || o.project_name || '—')}</div>
-            <div class="muted small">${when(o.at)}${o.manager ? ' · ' + esc(o.manager) : ''}</div>
+          <dl class="kv co-kv">
+            ${row('clientOrderDetails', o.details ? `<span class="pre">${esc(o.details)}</span>` : '')}
+            ${o.size_w > 0 || o.sizes ? sizesKv(o) : ''}
+            ${row('prodDays', o.prod_days ? t('prodDaysN', { n: o.prod_days }) : '')}
+            ${row('installNeeded', install)}
+            ${prodDetailsKv(o)}
+          </dl>
+          <dl class="kv co-kv">
+            <dt class="kv-sec">${t('paymentTitle')}</dt>
+            <dt>${t('colTotal')}</dt><dd><b>${money(o.total)}</b></dd>
+            ${row('clientPayMethod', o.pay_method ? esc(payName(o.pay_method)) + (pct != null ? ` · ${fmt(pct)}%` : '') : '—')}
+            <dt>${t('clientPaid')}</dt><dd><b>${money(o.paid)}</b></dd>
+            ${row('clientReceipts', [rlinks(firstR, t('receiptShort')), rlinks(finalR, t('receiptShort2'))].filter(Boolean).join(' · '))}
+          </dl>
+          <div class="co-links">
+            ${o.offer && o.lead_id ? `<a class="btn-link small" href="#/lead/${Number(o.lead_id)}/offer">${t('openOffer')}</a>` : ''}
+            ${o.lead_id ? `<a class="btn-link small" href="#/template/${Number(o.lead_id)}">${t('navTemplate')}</a>` : ''}
+            ${o.project_id && has('projects') ? `<a class="btn-link small" href="#/project/${Number(o.project_id)}">${t('project')} №${esc(o.project_number)}</a>` : ''}
           </div>
         </div>
-        <dl class="kv co-kv">
-          ${row('clientOrderDetails', o.details ? `<span class="pre">${esc(o.details)}</span>` : '')}
-          ${o.size_w > 0 || o.sizes ? sizesKv(o) : ''}
-          ${row('prodDays', o.prod_days ? t('prodDaysN', { n: o.prod_days }) : '')}
-          ${row('installNeeded', install)}
-          ${prodDetailsKv(o)}
-          <dt class="kv-sec">${t('paymentTitle')}</dt>
-          ${row('clientPayMethod', o.pay_method ? esc(payName(o.pay_method)) + (pct != null ? ` · ${fmt(pct)}%` : '') : '—')}
-          <dt>${t('clientPaid')}</dt><dd><b>${money(o.paid)}</b> <span class="tag ${o.paid_full ? 'ok' : 'warn-tag'}">${o.paid_full ? t('paidFull') : t('clientDebt') + ': ' + money(Math.max(0, o.total - o.paid))}</span></dd>
-          ${row('clientReceipts', [rlinks(firstR, t('receiptShort')), rlinks(finalR, t('receiptShort2'))].filter(Boolean).join(' · '))}
-        </dl>
-        <div class="co-links">
-          ${o.offer && o.lead_id ? `<a class="btn-link small" href="#/lead/${Number(o.lead_id)}/offer">${t('openOffer')}</a>` : ''}
-          ${o.lead_id ? `<a class="btn-link small" href="#/template/${Number(o.lead_id)}">${t('navTemplate')}</a>` : ''}
-          ${o.project_id && has('projects') ? `<a class="btn-link small" href="#/project/${Number(o.project_id)}">${t('project')} №${esc(o.project_number)}</a>` : ''}
-        </div>
-      </article>`;
+      </details>`;
     };
     const main = shell('clients', `
       ${backButton('#/clients')}
@@ -3563,7 +3569,7 @@
         </div>
       </div>
       <h2 class="client-h2">${t('clientOrdersTitle')} (${c.orders})</h2>
-      <div class="client-orders-list">${c.list.map(orderCard).join('')}</div>
+      <div class="card client-orders-list">${c.list.map(orderCard).join('')}</div>
       ${c.other.length ? `<h2 class="client-h2">${t('clientOtherTitle')} (${c.other.length})</h2>
         <div class="card client-other"><div class="table-wrap"><table class="table m-cards">
           <thead><tr><th>№</th><th>${t('service')}</th><th>${t('colStatus')}</th><th class="num">${t('colTotal')}</th><th>${t('colCreated')}</th></tr></thead>
@@ -4302,7 +4308,7 @@
       else if (has('leads')) location.hash = '#/leads';
       else await viewProfile();
     } catch (err) {
-      if (err.code === 'not_found') { toast(t('err_not_found'), true); location.hash = homeHash(); }
+      if (err.code === 'not_found') { toast(t('err_not_found'), true); location.hash = /^client\//.test(h) && has('clients') ? '#/clients' : homeHash(); }
       else if (err.code === 'forbidden') { toast(t('err_forbidden'), true); if (location.hash !== homeHash()) location.hash = homeHash(); }
       else fail(err);
     }
