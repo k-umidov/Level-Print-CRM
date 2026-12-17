@@ -892,6 +892,8 @@ route('GET', '/api/photos/:id', (req, p, res) => {
   if (!canSection(u, 'projects')) {
     const pr = ph && db.prepare('SELECT stage FROM projects WHERE id = ?').get(ph.project_id);
     if (!(canSection(u, 'leads') && canProcessLeads(u) && ph && ph.purpose === 'result' && pr && pr.stage !== 'done')) throw new HttpError(403, 'forbidden');
+    const pl = db.prepare('SELECT manager_id FROM leads WHERE project_id = ?').get(ph.project_id);
+    if (pl && !ownLead(u, pl)) throw new HttpError(403, 'forbidden');
   }
   if (!ph) throw new HttpError(404, 'not_found');
   const full = path.join(UPLOADS, ph.file);
@@ -999,6 +1001,19 @@ const leadEvent = (leadId, userId, kind, text = '') => {
   db.prepare('INSERT INTO lead_events (lead_id, user_id, kind, text) VALUES (?, ?, ?, ?)').run(leadId, userId, kind, String(text).slice(0, 2000));
   db.prepare("UPDATE leads SET updated_at = datetime('now') WHERE id = ?").run(leadId);
 };
+// Менеджер по продажам (не руководство) видит и меняет только свои заказы (и ещё не назначенные — их можно взять себе)
+const salesOnlyOwn = (u) => !!u && !isFull(u) && u.position === 'sales';
+const ownLead = (u, l) => !salesOnlyOwn(u) || l.manager_id == null || Number(l.manager_id) === Number(u.id);
+// К какому заказу относится запрос по адресу (заказ, позиция калькуляции, фото, чек, запись, файл дизайна, шаблон)
+function leadIdOfPath(pathname) {
+  const m = pathname.match(/^\/api\/(leads|templates|lead-items|lead-photos|receipts|lead-notes|design-files)\/(\d+)(?:\/|$)/);
+  if (!m) return null;
+  const id = Number(m[2]);
+  const table = { 'lead-items': 'lead_items', 'lead-photos': 'lead_photos', receipts: 'lead_receipts', 'lead-notes': 'lead_notes', 'design-files': 'lead_design_files' }[m[1]];
+  if (!table) return id;
+  const r = db.prepare(`SELECT lead_id FROM ${table} WHERE id = ?`).get(id);
+  return r ? r.lead_id : null;
+}
 const getLead = (id) => {
   const lead = db.prepare('SELECT * FROM leads WHERE id = ?').get(id);
   if (!lead) throw new HttpError(404, 'not_found');
@@ -1022,7 +1037,7 @@ const LEAD_LIST_SQL = `
 route('GET', '/api/leads', (req) => {
   const u = requireSection(req, 'leads');
   const settings = getSettings();
-  const list = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all();
+  const list = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all().filter((l) => ownLead(u, l));
   const hot = unseenLeads(u, 'leads'), hotTab = unseenLeads(u, 'leads', true);
   if (!canProcessLeads(u)) {
     // Оператор видит только общие данные заявки: без суммы, деталей, КП и оплаты
@@ -1155,7 +1170,7 @@ route('GET', '/api/leads/check-phone', (req) => {
   const u = requireSection(req, 'leads');
   const key = phoneKey(new URL(req.url, 'http://x').searchParams.get('phone'));
   if (key.length < 7) return { leads: [], projects: [] };
-  const leads = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all().filter((l) => phoneKey(l.phone) === key)
+  const leads = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all().filter((l) => phoneKey(l.phone) === key && ownLead(u, l))
     .map((l) => ({ id: l.id, status: l.status, client_name: l.client_name, company: l.company, client_type: l.client_type, service: l.service, manager_name: l.manager_name, created_at: l.created_at }));
   const projects = !canSection(u, 'projects') ? [] : db.prepare('SELECT id, number, name, client_name, client_phone FROM projects ORDER BY id DESC').all()
     .filter((p) => phoneKey(p.client_phone) === key).map(({ client_phone, ...p }) => p);
@@ -2350,7 +2365,7 @@ function offerFirstImage(offer) {
 }
 
 // ---------- Шаблон проекта ----------
-// Менеджер видит шаблоны своих заявок, руководство — все
+// Менеджер видит шаблоны своих заказов, руководство — все
 const templateWhere = (u) => (isFull(u) ? '' : ' AND l.manager_id = ' + Number(u.id));
 route('GET', '/api/templates', (req) => {
   const u = requireSection(req, 'template');
@@ -2622,6 +2637,13 @@ async function handle(req, res) {
   const m = pathname.match(r.re);
   const params = Object.fromEntries(r.keys.map((k, i) => [k, Number(m[i + 1])]));
   try {
+    // Менеджер по продажам не открывает чужие заказы, их файлы, чеки и фото
+    const lu = currentUser(req);
+    if (salesOnlyOwn(lu)) {
+      const lid = leadIdOfPath(pathname);
+      const lead = lid && db.prepare('SELECT manager_id FROM leads WHERE id = ?').get(lid);
+      if (lead && !ownLead(lu, lead)) throw new HttpError(403, 'forbidden');
+    }
     const result = await r.handler(req, params, res);
     if (!res.headersSent && result !== undefined) send(res, 200, result);
   } catch (err) {
