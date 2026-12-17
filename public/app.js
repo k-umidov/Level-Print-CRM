@@ -1799,7 +1799,6 @@
         const keep = o.images.filter((im) => picked.has(pidOf(im)));
         if (!keep.length) { toast(t('err_design_confirm_empty'), true); return; }
         const drop = o.images.filter((im) => !picked.has(pidOf(im)));
-        if (drop.length && !(await confirmBox(t('ofPickConfirm', { n: drop.length }), t('ofConfirmSend'), false))) return;
         b.disabled = true;
         try {
           // Невыбранные — из КП (файлы дизайнера остаются у дизайнера)
@@ -2587,7 +2586,7 @@
       : tab === 'payment' && lead.status === 'agreed' ? 'nextCreateProject' : null;
     const nextHtml = nextKey ? `<div class="card step-next no-print">
         <div class="muted small">${t(nextKey + 'Hint')}</div>
-        <button type="button" class="primary step-next-btn" id="step-next">✓ ${t('stepDone')}${tab === 'main' && !lead.design_status ? `<b class="step-send" ${lead.design_need === 1 ? '' : 'hidden'}>· ${t('designSend')}</b>` : ''}<span>→ ${t(nextKey)}</span></button>
+        <button type="button" class="primary step-next-btn" id="step-next">✓ ${t('stepDone')}${tab === 'main' ? `<b class="step-send">· ${t('designSend')}</b>` : ''}<span>→ ${t(nextKey)}</span></button>
       </div>` : '';
     const main = shell('leads', `
       ${backButton('#/leads')}
@@ -2874,8 +2873,6 @@
         if (yes) wForm.size2_w.focus();
       } else if (g.dataset.yn === 'design_need') {
         // Сначала «Нужна дизайнерская услуга?», после ответа — «Есть пример или готовый дизайн?»
-        const sendLabel = main.querySelector('#step-next .step-send');
-        if (sendLabel) sendLabel.hidden = !yes;
         wForm.querySelector('.design-sample-q').hidden = false;
         wForm.querySelector('.design-samples').hidden = wForm.querySelector('input[name="design_sample"]:checked')?.value !== '1';
       } else wForm.querySelector('.design-samples').hidden = !yes;
@@ -3463,34 +3460,6 @@
         </table></div>
       </div>`);
     const rows = main.querySelector('#rows');
-    // Один заказ клиента: дата, услуга, сумма, оплата (способ, процент, чеки), КП и проект
-    const orderHtml = (o) => {
-      const pct = o.pay_percent == null ? null : Number(o.pay_percent);
-      const firstR = o.receipts.filter((r) => r.kind !== 'final'), finalR = o.receipts.filter((r) => r.kind === 'final');
-      const rlinks = (list, label) => list.map((r, i) => `<a href="/api/receipts/${Number(r.id)}" target="_blank" rel="noopener">${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(' · ');
-      return `<li class="client-order">
-        <div class="co-head">
-          <b>${o.lead_id ? t('leadNo', { n: leadNo(o.lead_id) }) : t('project') + ' №' + esc(o.project_number)}</b>
-          <span class="muted small">${when(o.at)}${o.manager ? ' · ' + esc(o.manager) : ''}</span>
-          <b class="co-sum">${money(o.total)}</b>
-        </div>
-        <div class="co-service">${esc(o.service || o.project_name || '—')}</div>
-        <div class="co-grid">
-          <div><span class="muted small">${t('paymentTitle')}</span>
-            <div>${o.pay_method ? esc(payName(o.pay_method)) : '—'}${pct != null ? ` · ${fmt(pct)}%` : ''}
-              <span class="tag ${o.paid_full ? 'ok' : 'warn-tag'}">${o.paid_full ? t('paidFull') : t('paidPart', { s: money(o.paid) })}</span></div>
-            ${firstR.length || finalR.length ? `<div class="small">${[rlinks(firstR, t('receiptShort')), rlinks(finalR, t('receiptShort2'))].filter(Boolean).join(' · ')}</div>` : ''}
-          </div>
-          <div><span class="muted small">${t('tabOffer')}</span>
-            <div>${o.offer && o.lead_id ? `<a href="#/lead/${Number(o.lead_id)}/offer">${t('openOffer')}</a>${o.offer_sent_at ? ` <span class="muted small">· ${t('offerSentShort', { d: when(o.offer_sent_at) })}</span>` : ''}` : `<span class="muted">${t('noOfferShort')}</span>`}</div>
-          </div>
-          <div><span class="muted small">${t('project')}</span>
-            <div>${o.project_id ? `${has('projects') ? `<a href="#/project/${Number(o.project_id)}">№${esc(o.project_number)}</a>` : `№${esc(o.project_number)}`} ${o.stage ? stageTag(o.stage) : ''}` : '<span class="muted">—</span>'}</div>
-          </div>
-        </div>
-        ${o.lead_id ? `<a class="small" href="#/lead/${Number(o.lead_id)}">${t('openLead')}</a>` : ''}
-      </li>`;
-    };
     const draw = () => {
       let list = clientsView.type ? clients.filter((c) => c.type === clientsView.type) : clients;
       list = searchList(list, clientsView.q, (c) => `${c.name} ${c.company} ${c.phone} ${telHref(c.phone)} ${c.list.map((o) => `${o.project_number} ${o.service} ${leadNo(o.lead_id || 0)}`).join(' ')}`);
@@ -3498,36 +3467,116 @@
       rows.innerHTML = list.length ? list.map((c, i) => {
         const tg = tgUser(c.telegram);
         return `
-        <tr class="click" data-i="${i}">
+        <tr class="click" data-key="${esc(c.key)}">
           <td class="m-title"><b>${esc(title(c))}</b>${c.company && c.name ? `<div class="muted small">${esc(c.name)}</div>` : ''}</td>
           <td class="m-status"><span class="tag ${c.type === 'company' ? 'type-company' : ''}">${t('clientType_' + c.type)}</span></td>
           <td data-label="${esc(t('clientPhone'))}" class="nowrap">${c.phone ? `<a href="tel:${esc(telHref(c.phone))}">${esc(c.phone)}</a>` : '<span class="muted">—</span>'}${/^[A-Za-z0-9_]{3,64}$/.test(tg) ? ` · <a href="https://t.me/${esc(tg)}" target="_blank" rel="noopener">Telegram</a>` : ''}</td>
           <td class="num" data-label="${esc(t('colOrders'))}">${c.orders}</td>
           <td class="num" data-label="${esc(t('colTotal'))}"><b>${money(c.total)}</b></td>
           <td data-label="${esc(t('colLastOrder'))}" class="muted small">${when(c.last_at)}</td>
-        </tr>
-        <tr class="client-detail" data-for="${i}" hidden><td colspan="6">
-          <div class="client-sum">
-            <span>${t('clientOrdersCount', { n: c.orders })}</span>
-            <span>${t('clientTotal')}: <b>${money(c.total)}</b></span>
-            <span>${t('clientPaid')}: <b>${money(c.paid)}</b></span>
-            ${c.first_at ? `<span class="muted small">${t('clientSince', { d: when(c.first_at) })}</span>` : ''}
-          </div>
-          <ul class="client-orders">${c.list.map(orderHtml).join('')}</ul>
-        </td></tr>`;
+        </tr>`;
       }).join('') : `<tr><td colspan="6" class="empty">${clients.length ? t('noResults') : t('noClients')}</td></tr>`;
     };
     draw();
     main.querySelector('#search').addEventListener('input', (e) => { clientsView.q = e.target.value; draw(); });
     main.querySelector('#f-type').addEventListener('change', (e) => { clientsView.type = e.target.value; draw(); });
-    // Нажатие на клиента раскрывает все его заказы
+    // Нажатие на клиента открывает его профиль
     rows.addEventListener('click', (e) => {
       if (e.target.closest('a')) return;
-      const tr = e.target.closest('tr[data-i]');
-      if (!tr) return;
-      const d = rows.querySelector(`tr[data-for="${tr.dataset.i}"]`);
-      d.hidden = !d.hidden;
-      tr.classList.toggle('open', !d.hidden);
+      const tr = e.target.closest('tr[data-key]');
+      if (tr) location.hash = '#/client/' + encodeURIComponent(tr.dataset.key);
+    });
+  }
+
+  // ---------- Профиль клиента: все заказы, суммы и подробности ----------
+  async function viewClient(key) {
+    const c = await api('GET', '/api/client?key=' + encodeURIComponent(key));
+    // Суммы — целыми (без копеек от НДС)
+    const R = (v) => Math.round(Number(v) || 0);
+    c.total = R(c.total); c.paid = R(c.paid);
+    for (const o of c.list) { o.total = R(o.total); o.paid = R(o.paid); }
+    for (const o of c.other) o.total = R(o.total);
+    const title = c.company || c.name || c.phone || '—';
+    const tg = String(c.telegram || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@/, '');
+    const debt = Math.max(0, c.total - c.paid);
+    const managers = [...new Set(c.list.map((o) => o.manager).filter(Boolean))];
+    const row = (k, v) => (v ? `<dt>${t(k)}</dt><dd>${v}</dd>` : '');
+    const orderCard = (o) => {
+      const pct = o.pay_percent == null ? null : Number(o.pay_percent);
+      const firstR = o.receipts.filter((r) => r.kind !== 'final'), finalR = o.receipts.filter((r) => r.kind === 'final');
+      const rlinks = (list, label) => list.map((r, i) => `<a href="/api/receipts/${Number(r.id)}" target="_blank" rel="noopener">${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(' · ');
+      const install = o.install === 1 ? t('yes') + (o.install_location ? ' — ' + esc(o.install_location) : '') : o.install === 0 ? t('no') : '';
+      return `<article class="card co-card">
+        <div class="co-top">
+          ${o.image ? `<a class="co-img" href="/api/lead-photos/${Number(o.image)}" target="_blank" rel="noopener"><img src="/api/lead-photos/${Number(o.image)}" alt="" loading="lazy"></a>` : ''}
+          <div class="co-main">
+            <div class="co-head">
+              <b class="co-no">${o.lead_id ? t('leadNo', { n: leadNo(o.lead_id) }) : t('project') + ' №' + esc(o.project_number)}</b>
+              <span class="co-stage">${o.work_stage ? workStageHtml(o) : o.stage ? stageTag(o.stage) : ''}</span>
+              <b class="co-sum">${money(o.total)}</b>
+            </div>
+            <div class="co-service">${esc(o.service || o.project_name || '—')}</div>
+            <div class="muted small">${when(o.at)}${o.manager ? ' · ' + esc(o.manager) : ''}</div>
+          </div>
+        </div>
+        <dl class="kv co-kv">
+          ${row('clientOrderDetails', o.details ? `<span class="pre">${esc(o.details)}</span>` : '')}
+          ${o.size_w > 0 || o.sizes ? sizesKv(o) : ''}
+          ${row('prodDays', o.prod_days ? t('prodDaysN', { n: o.prod_days }) : '')}
+          ${row('installNeeded', install)}
+          ${prodDetailsKv(o)}
+          <dt class="kv-sec">${t('paymentTitle')}</dt>
+          ${row('clientPayMethod', o.pay_method ? esc(payName(o.pay_method)) + (pct != null ? ` · ${fmt(pct)}%` : '') : '—')}
+          <dt>${t('clientPaid')}</dt><dd><b>${money(o.paid)}</b> <span class="tag ${o.paid_full ? 'ok' : 'warn-tag'}">${o.paid_full ? t('paidFull') : t('clientDebt') + ': ' + money(Math.max(0, o.total - o.paid))}</span></dd>
+          ${row('clientReceipts', [rlinks(firstR, t('receiptShort')), rlinks(finalR, t('receiptShort2'))].filter(Boolean).join(' · '))}
+        </dl>
+        <div class="co-links">
+          ${o.offer && o.lead_id ? `<a class="btn-link small" href="#/lead/${Number(o.lead_id)}/offer">${t('openOffer')}</a>` : ''}
+          ${o.lead_id ? `<a class="btn-link small" href="#/template/${Number(o.lead_id)}">${t('navTemplate')}</a>` : ''}
+          ${o.project_id && has('projects') ? `<a class="btn-link small" href="#/project/${Number(o.project_id)}">${t('project')} №${esc(o.project_number)}</a>` : ''}
+        </div>
+      </article>`;
+    };
+    const main = shell('clients', `
+      ${backButton('#/clients')}
+      <div class="page-head"><div>
+        <div class="muted"><a href="#/clients">${t('clientsTitle')}</a></div>
+        <h1>${esc(title)}</h1>
+        <span class="tag ${c.type === 'company' ? 'type-company' : ''}">${t('clientType_' + c.type)}</span>
+      </div></div>
+      <div class="client-profile">
+        <div class="card client-info">
+          <dl class="kv">
+            ${c.company && c.name ? row('clientContact', esc(c.name)) : ''}
+            ${row('clientPhone', c.phone ? `<a href="tel:${esc(telHref(c.phone))}">${esc(c.phone)}</a>` : '')}
+            ${row('clientTelegram', /^[A-Za-z0-9_]{3,64}$/.test(tg) ? `<a href="https://t.me/${esc(tg)}" target="_blank" rel="noopener">@${esc(tg)}</a>` : '')}
+            ${row('clientFirstOrder', c.first_at ? when(c.first_at) : '')}
+            ${row('colLastOrder', c.last_at ? when(c.last_at) : '')}
+            ${row('clientManagers', managers.map(esc).join(', '))}
+          </dl>
+        </div>
+        <div class="stats stats-4 client-stats">
+          <div class="stat"><span class="muted">${t('statOrders')}</span><b>${c.orders}</b></div>
+          <div class="stat"><span class="muted">${t('clientTotal')}</span><b class="stat-money">${money(c.total)}</b></div>
+          <div class="stat"><span class="muted">${t('clientPaid')}</span><b class="stat-money">${money(c.paid)}</b></div>
+          <div class="stat ${debt > 0 ? 'stat-debt' : ''}"><span class="muted">${t('clientDebt')}</span><b class="stat-money">${money(debt)}</b><span class="muted small">${t('clientAvg')}: ${money(c.orders ? Math.round(c.total / c.orders) : 0)}</span></div>
+        </div>
+      </div>
+      <h2 class="client-h2">${t('clientOrdersTitle')} (${c.orders})</h2>
+      <div class="client-orders-list">${c.list.map(orderCard).join('')}</div>
+      ${c.other.length ? `<h2 class="client-h2">${t('clientOtherTitle')} (${c.other.length})</h2>
+        <div class="card client-other"><div class="table-wrap"><table class="table m-cards">
+          <thead><tr><th>№</th><th>${t('service')}</th><th>${t('colStatus')}</th><th class="num">${t('colTotal')}</th><th>${t('colCreated')}</th></tr></thead>
+          <tbody>${c.other.map((l) => `<tr class="${canProcessLeads() ? 'click' : ''}" data-lead="${l.id}">
+            <td class="m-title"><b>${leadNo(l.id)}</b> ${esc(l.service || '')}</td>
+            <td data-label="${esc(t('service'))}">${esc(l.service || '—')}</td>
+            <td class="m-status">${statusTag(l.status)}</td>
+            <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? money(l.total) : '—'}</td>
+            <td class="muted small" data-label="${esc(t('colCreated'))}">${when(l.at)}</td></tr>`).join('')}</tbody>
+        </table></div></div>` : ''}`);
+    main.querySelector('.client-other tbody')?.addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-lead]');
+      if (tr && canProcessLeads() && !e.target.closest('a')) location.hash = '#/lead/' + tr.dataset.lead;
     });
   }
 
@@ -4211,7 +4260,7 @@
   // ---------- Маршрутизация ----------
   // Какой раздел нужен для страницы
   const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^design(-order)?(\/|$)/.test(h) ? 'design' : /^print(-order)?(\/|$)/.test(h) ? 'print' : /^cut(-order)?(\/|$)/.test(h) ? 'cut' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
-    : h === 'callcenter' ? 'callcenter' : h === 'clients' ? 'clients' : /^template(\/\d+)?$/.test(h) ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
+    : h === 'callcenter' ? 'callcenter' : h === 'clients' || /^client\//.test(h) ? 'clients' : /^template(\/\d+)?$/.test(h) ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
@@ -4240,6 +4289,7 @@
       else if (h === 'callcenter') await viewCallCenter();
       else if (h === 'done') { await viewDone(); markSeen('done'); }
       else if (h === 'clients') await viewClients();
+      else if (/^client\/.+/.test(h)) await viewClient(decodeURIComponent(h.slice(7)));
       else if (h === 'calc') await viewCalculator();
       else if (/^template\/\d+$/.test(h)) await viewTemplateSheet(Number(h.split('/')[1]));
       else if (h === 'template') await viewTemplate();

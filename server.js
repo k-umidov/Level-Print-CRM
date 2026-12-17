@@ -2264,10 +2264,32 @@ route('POST', '/api/leads/:id/finish', (req, p) => {
 // (последние 9 цифр); если телефона нет — объединяем по имени. Данные берём из заявки, а если её нет — из проекта.
 route('GET', '/api/clients', (req) => {
   requireSection(req, 'clients');
+  return buildClients().map(({ list, ...c }) => ({ ...c, list: list.map((o) => ({ lead_id: o.lead_id, project_number: o.project_number, service: o.service })) }));
+});
+// Профиль клиента: все принятые заказы с подробностями, суммы и другие обращения (в работе, отказ)
+route('GET', '/api/client', (req) => {
+  requireSection(req, 'clients');
+  const key = String(new URL(req.url, 'http://x').searchParams.get('key') || '');
+  const c = buildClients().find((x) => x.key === key);
+  if (!c) throw new HttpError(404, 'not_found');
+  const settings = getSettings();
+  const won = new Set(c.list.map((o) => o.lead_id).filter(Boolean));
+  const pk = key.startsWith('p') ? key.slice(1) : '';
+  const other = pk ? db.prepare(`SELECT l.id, l.status, l.created_at, l.service, l.lost_reason, l.design_status, l.prod_status, l.design_target, l.phone,
+      p.id AS project_id, p.stage AS project_stage, p.done_at AS project_done_at, m.name AS manager_name
+    FROM leads l LEFT JOIN projects p ON p.lead_id = l.id LEFT JOIN users m ON m.id = l.manager_id
+    WHERE l.status != 'won' ORDER BY l.id DESC`).all()
+    .filter((l) => !won.has(l.id) && phoneKey(l.phone) === pk)
+    .map((l) => ({ id: l.id, status: l.status, at: l.created_at, service: l.service, lost_reason: l.lost_reason || '', manager: l.manager_name || '',
+      total: calcTotals('leads', l.id, settings).total, ...workStageOf(l) })) : [];
+  return { ...c, other };
+});
+// Клиенты из принятых заказов (заявки «Принят» и старые проекты), объединение по телефону
+function buildClients() {
   const settings = getSettings();
   // Заказ = заявка, по которой клиент оплатил и создан проект (статус «Принят»)
   const leads = db.prepare(`
-    SELECT l.*, p.id AS project_id, p.number AS project_number, p.name AS project_name, p.stage AS project_stage, p.done_at,
+    SELECT l.*, p.id AS project_id, p.number AS project_number, p.name AS project_name, p.stage AS project_stage, p.done_at, p.done_at AS project_done_at, p.location AS project_location,
       p.client_telegram, m.name AS manager_name
     FROM leads l LEFT JOIN projects p ON p.lead_id = l.id LEFT JOIN users m ON m.id = l.manager_id
     WHERE l.status = 'won' ORDER BY COALESCE(l.closed_at, l.created_at), l.id`).all();
@@ -2303,6 +2325,10 @@ route('GET', '/api/clients', (req) => {
         receipts: receiptsOf(l.id),
         project_id: l.project_id || null, project_number: l.project_number || '', project_name: l.project_name || '',
         stage: l.project_stage || '', done_at: l.done_at || '',
+        // Подробности заказа для профиля клиента
+        details: l.details || '', sizes: l.sizes || '', size_w: l.size_w, size_h: l.size_h, size_extra: l.size_extra, size2_w: l.size2_w, size2_h: l.size2_h,
+        prod_days: l.prod_days, install: l.install, install_location: l.install_location || l.project_location || '', source: l.source || '',
+        ...prodDetails(l), ...workStageOf(l), image: offerFirstImage(l.offer),
       },
     });
   }
@@ -2317,7 +2343,11 @@ route('GET', '/api/clients', (req) => {
   }
   return [...clients.values()].map((c) => ({ ...c, type: c.type || (c.company ? 'company' : 'private'), list: c.list.reverse() }))
     .sort((x, y) => String(y.last_at).localeCompare(String(x.last_at)));
-});
+}
+// Первая картинка коммерческого предложения заказа (для карточки заказа в профиле клиента)
+function offerFirstImage(offer) {
+  try { const o = JSON.parse(offer || '{}') || {}; const im = (o.images || []).find((x) => x && x.photo_id); return im ? Number(String(im.photo_id).replace(/\D/g, '')) || null : null; } catch { return null; }
+}
 
 // ---------- Шаблон проекта ----------
 // Менеджер видит шаблоны своих заявок, руководство — все
