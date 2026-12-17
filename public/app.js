@@ -420,14 +420,14 @@
     const designHtml = designs.length || !(ld && ld.design_status) ? `
       <div class="design-block ${project.stage === 'design' ? 'is-current' : ''} ${designs.length ? 'has-design' : 'no-design'}">
         <div class="photos-head"><h3>${t('designTitle')} ${designs.length ? `<span class="tag ok">✓ ${designs.length}</span>` : `<span class="tag">${t('designMissing')}</span>`}</h3>
-          ${canDesign ? `<label class="upload-btn"><input type="file" id="ds-input" accept="image/*,application/pdf,.pdf,.cdr" multiple hidden>${t('designUpload')}</label>` : ''}</div>
+          ${canDesign ? `<label class="upload-btn"><input type="file" id="ds-input" accept="image/*,application/pdf,.pdf,.cdr,.ai" multiple hidden>${t('designUpload')}</label>` : ''}</div>
         ${done ? '' : `<p class="muted small" style="margin:-4px 0 10px">${t(project.stage === 'design' ? 'designHintNow' : 'designHint')}</p>`}
         <div class="muted small" id="ds-status"></div>
         ${designs.length ? `<div class="receipts design-files">${designs.map((d) => {
-          const isPdf = d.mime === 'application/pdf', isCdr = d.mime === 'application/x-coreldraw';
+          const isPdf = d.mime === 'application/pdf', isAi = d.mime === 'application/postscript', isCdr = d.mime === 'application/x-coreldraw' || isAi, dext = isAi ? '.ai' : '.cdr';
           return `<figure class="receipt" data-id="${d.id}">
-            <a href="/api/photos/${d.id}" ${isCdr ? `download="${esc((d.original_name || `design-${d.id}`).replace(/\.cdr$/i, '') + '.cdr')}"` : 'target="_blank" rel="noopener"'} class="receipt-view" title="${esc(t(isCdr ? 'designDownload' : 'designOpen'))}">
-              ${isCdr ? `<span class="receipt-pdf cdr">CDR<small>${t('designDownload')}</small></span>` : isPdf ? '<span class="receipt-pdf">PDF</span>' : `<img src="/api/photos/${d.id}" alt="${esc(d.original_name || t('designTitle'))}" loading="lazy">`}
+            <a href="/api/photos/${d.id}" ${isCdr ? `download="${esc((d.original_name || `design-${d.id}`).replace(/\.(cdr|ai)$/i, '') + dext)}"` : 'target="_blank" rel="noopener"'} class="receipt-view" title="${esc(t(isCdr ? 'designDownload' : 'designOpen'))}">
+              ${isCdr ? `<span class="receipt-pdf cdr">${isAi ? 'AI' : 'CDR'}<small>${t('designDownload')}</small></span>` : isPdf ? '<span class="receipt-pdf">PDF</span>' : `<img src="/api/photos/${d.id}" alt="${esc(d.original_name || t('designTitle'))}" loading="lazy">`}
             </a>
             <figcaption><span class="receipt-name">${esc(d.original_name || t('designTitle'))}</span><span class="muted small">${when(d.created_at)}</span></figcaption>
             ${canDesign ? `<button type="button" class="icon receipt-del" data-del-design title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
@@ -483,10 +483,10 @@
         st.textContent = t('uploading', { n: i + 1, total: files.length });
         try {
           const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-          const isCdr = /\.cdr$/i.test(f.name);
+          const isCdr = /\.cdr$/i.test(f.name), isAi = /\.ai$/i.test(f.name);
           if (f.size > 50 * 1024 * 1024) throw Object.assign(new Error('design_too_large'), { code: 'design_too_large' });
-          const file = isPdf || isCdr ? f : await shrinkImage(f);
-          const type = isCdr ? 'application/x-coreldraw' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
+          const file = isPdf || isCdr || isAi ? f : await shrinkImage(f);
+          const type = isCdr ? 'application/x-coreldraw' : isAi ? 'application/postscript' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
           const res = await fetch(`/api/projects/${id}/photos`, { method: 'POST', headers: { 'Content-Type': type, 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'design' }, body: file });
           if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
           ok++;
@@ -3836,9 +3836,9 @@
       if (st) st.textContent = t('designUploading', { i: i + 1, n: files.length });
       try {
         if (f.size > 50 * 1024 * 1024) throw Object.assign(new Error('design_too_large'), { code: 'design_too_large' });
-        const isCdr = /\.cdr$/i.test(f.name), isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-        const file = shrink && !isCdr && !isPdf ? await shrinkImage(f) : f;
-        const type = isCdr ? 'application/x-coreldraw' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
+        const isCdr = /\.cdr$/i.test(f.name), isAi = /\.ai$/i.test(f.name), isPdf = !isAi && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+        const file = shrink && !isCdr && !isAi && !isPdf ? await shrinkImage(f) : f;
+        const type = isCdr ? 'application/x-coreldraw' : isAi ? 'application/postscript' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
         const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': type, 'X-File-Name': encodeURIComponent(f.name) }, body: file });
         if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
         ok++;
@@ -3912,7 +3912,7 @@
       const dl = !isImg && !isPdf;
       return `<figure class="receipt" data-id="${f.id}">
         <a href="${urlOf(f.id)}" ${dl ? `download="${esc(f.original_name || 'design.' + ext)}"` : 'target="_blank" rel="noopener"'} class="receipt-view" title="${esc(t(dl ? 'designDownload' : 'designOpen'))}">
-          ${isImg ? `<img src="${urlOf(f.id)}" alt="${esc(f.original_name || '')}" loading="lazy">` : `<span class="receipt-pdf ${/cdr/i.test(ext) ? 'cdr' : ''}">${esc(ext.toUpperCase())}${dl ? `<small>${t('designDownload')}</small>` : ''}</span>`}
+          ${isImg ? `<img src="${urlOf(f.id)}" alt="${esc(f.original_name || '')}" loading="lazy">` : `<span class="receipt-pdf ${/^(cdr|ai)$/i.test(ext) ? 'cdr' : ''}">${esc(ext.toUpperCase())}${dl ? `<small>${t('designDownload')}</small>` : ''}</span>`}
         </a>
         <figcaption><span class="receipt-name">${esc(f.original_name || '—')}</span><span class="muted small">${when(f.created_at)}</span></figcaption>
         ${delAttr ? `<button type="button" class="icon receipt-del" ${delAttr}="${f.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
@@ -4057,7 +4057,7 @@
       ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_target ? 'designSentTo_' + d.design_target : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span></div>` : ''}
       <div class="card">
         <div class="photos-head"><h2>${t('designFinalTitle')}</h2>
-          ${canFinal ? `<label class="upload-btn"><input type="file" id="fin-input" accept=".cdr,application/pdf,image/*" multiple hidden>${t('designFinalUpload')}</label>` : ''}</div>
+          ${canFinal ? `<label class="upload-btn"><input type="file" id="fin-input" accept=".cdr,.ai,application/pdf,image/*" multiple hidden>${t('designFinalUpload')}</label>` : ''}</div>
         <div class="design-target">
           <span class="label">${t('designTarget')} *</span>
           <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('designTarget'))}">

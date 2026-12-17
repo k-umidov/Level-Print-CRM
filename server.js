@@ -812,7 +812,12 @@ const PHOTO_TYPES = { 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '
 // Дизайн проекта (макет): картинка или PDF. Остальные назначения — только картинки.
 // CorelDRAW (.cdr): клиент присылает тип application/x-coreldraw, файл проверяется по содержимому
 const CDR_MIME = 'application/x-coreldraw';
-const DESIGN_TYPES = { ...PHOTO_TYPES, 'application/pdf': '.pdf', [CDR_MIME]: '.cdr' };
+// Adobe Illustrator (.ai): тип application/postscript; новые файлы внутри — PDF, старые — PostScript
+const AI_MIME = 'application/postscript';
+const isAi = (buf) => ['%PDF-', '%!PS-'].includes(buf.subarray(0, 5).toString('latin1'));
+const DESIGN_TYPES = { ...PHOTO_TYPES, 'application/pdf': '.pdf', [CDR_MIME]: '.cdr', [AI_MIME]: '.ai' };
+// Файл, который браузер не показывает (CorelDRAW, Illustrator), — только скачивание под исходным именем
+const DOWNLOAD_EXT = { [CDR_MIME]: '.cdr', [AI_MIME]: '.ai' };
 // Настоящий CDR: старые версии — контейнер RIFF с меткой CDR, новые (X4 и выше) — ZIP-архив
 const isCdr = (buf) => (buf.subarray(0, 4).toString('latin1') === 'RIFF' && /^cdr/i.test(buf.subarray(8, 11).toString('latin1')))
   || buf.subarray(0, 4).toString('latin1') === 'PK\x03\x04';
@@ -826,7 +831,8 @@ route('POST', '/api/projects/:id/photos', async (req, p) => {
   if ((purpose === 'design' || purpose === 'result') && pr.stage === 'done' && !isFull(u)) throw new HttpError(409, 'project_done');
   if (purpose === 'result' && pr.stage !== 'done'
     && projectStageInfo({ stage: pr.stage, lead_id: db.prepare('SELECT lead_id FROM projects WHERE id = ?').get(p.id).lead_id }).stage !== 'install') throw new HttpError(409, 'install_not_ready');
-  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  let mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (purpose === 'design' && /\.ai$/i.test(uploadName(req))) mime = AI_MIME;
   const ext = (purpose === 'design' ? DESIGN_TYPES : PHOTO_TYPES)[mime];
   if (!ext) throw new HttpError(415, purpose === 'design' ? 'bad_design' : 'bad_image');
   const maxSize = purpose === 'design' ? DESIGN_MAX : 15 * 1024 * 1024;
@@ -841,6 +847,7 @@ route('POST', '/api/projects/:id/photos', async (req, p) => {
   const data = Buffer.concat(chunks);
   if (mime === 'application/pdf' && data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(415, 'bad_design');
   if (mime === CDR_MIME && !isCdr(data)) throw new HttpError(415, 'bad_design');
+  if (mime === AI_MIME && !isAi(data)) throw new HttpError(415, 'bad_design');
   const fileName = `p${p.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
   fs.writeFileSync(path.join(UPLOADS, fileName), data);
   let original = '';
@@ -902,8 +909,8 @@ route('GET', '/api/photos/:id', (req, p, res) => {
   res.writeHead(200, { 'Content-Type': ph.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff',
     ...(ph.mime === 'application/pdf' ? { 'Content-Disposition': 'inline', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" } : {}),
     // CorelDRAW браузер не показывает — файл скачивается под исходным именем
-    ...(ph.mime === CDR_MIME ? { 'Content-Type': 'application/octet-stream', 'Content-Security-Policy': "default-src 'none'; sandbox",
-      'Content-Disposition': `attachment; filename="design-${ph.id}.cdr"; filename*=UTF-8''${encodeURIComponent((ph.original_name || `design-${ph.id}`).replace(/\.cdr$/i, '') + '.cdr')}` } : {}) });
+    ...(DOWNLOAD_EXT[ph.mime] ? (() => { const e = DOWNLOAD_EXT[ph.mime]; return { 'Content-Type': 'application/octet-stream', 'Content-Security-Policy': "default-src 'none'; sandbox",
+      'Content-Disposition': `attachment; filename="design-${ph.id}${e}"; filename*=UTF-8''${encodeURIComponent((ph.original_name || `design-${ph.id}`).replace(/\.(cdr|ai)$/i, '') + e)}` }; })() : {}) });
   fs.createReadStream(full).pipe(res);
 });
 route('DELETE', '/api/photos/:id', (req, p) => {
@@ -1812,11 +1819,13 @@ function saveDesignFile(req, data, leadId, kind, u) {
   const original = uploadName(req);
   let mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (/\.cdr$/i.test(original)) mime = CDR_MIME;
+  if (/\.ai$/i.test(original)) mime = AI_MIME;
   let ext = DESIGN_TYPES[mime];
   if (mime === 'application/pdf' && data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(415, 'bad_design');
   if (mime === CDR_MIME && !isCdr(data)) throw new HttpError(415, 'bad_design');
+  if (mime === AI_MIME && !isAi(data)) throw new HttpError(415, 'bad_design');
   if (!ext) {
-    // Финальный дизайн — только CorelDRAW, PDF или картинка; пример — любой файл (скачивается)
+    // Финальный дизайн — только CorelDRAW, Illustrator, PDF или картинка; пример — любой файл (скачивается)
     if (kind === 'final') throw new HttpError(415, 'bad_design_final');
     const e = path.extname(original).toLowerCase();
     ext = /^\.[a-z0-9]{1,6}$/.test(e) ? e : '.bin';
