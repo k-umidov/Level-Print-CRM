@@ -1473,7 +1473,7 @@ tr.age-day .age-text { color: #a00000; }
   .tabs a.tab-sep { margin-left: 6px; }
 }
 /* Большой экран: все вкладки в одну строку на всю ширину, длинные подписи переносятся внутри вкладки */
-@media (min-width: 1101px) {
+@media screen and (min-width: 1101px) {
   .tabs:not(.tabs-big) { flex-wrap: nowrap; }
   .tabs:not(.tabs-big) a { flex: 1 1 auto; min-width: 0; white-space: normal; padding: 8px 8px; line-height: 1.3; }
 }
@@ -1566,3 +1566,152 @@ td.m-no { white-space: nowrap; }
 @media (max-width: 1100px) and (min-width: 801px) {
   .sidebar .bottom .logout-btn { font-size: 13px; padding: 0 2px; }
 }
+
+/* Дизайн для КП: три места загрузки «Вариант 1 / 2 / 3» */
+.kp-variants { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; margin: 12px 0; }
+.kp-variant { display: flex; flex-direction: column; align-items: stretch; gap: 8px; }
+.kp-variant .kp-slot, .kp-var-img { position: relative; width: 100%; aspect-ratio: 4 / 3; height: auto; margin: 0; border-radius: 10px; }
+.kp-slot-empty { display: flex; align-items: center; justify-content: center; border: 2px dashed var(--line); color: var(--text-3); }
+.kp-var-img { overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+.kp-var-img img { width: 100%; height: 100%; object-fit: contain; display: block; }
+.kp-var-img .receipt-del { position: absolute; top: 6px; right: 6px; background: rgba(0,0,0,.55); color: #fff; border-radius: 6px; }
+.kp-var-tag { position: absolute; left: 6px; top: 6px; background: #fff3cd; color: #7a5a00; font-size: 13px; padding: 2px 8px; border-radius: 6px; }
+.kp-var-name { text-align: center; font-weight: 700; color: var(--red); font-size: 17px; }
+.of-photo .ph-var { position: absolute; right: 6px; bottom: 6px; background: rgba(0,0,0,.6); color: #fff; font-size: 13px; font-weight: 600; padding: 2px 8px; border-radius: 6px; }
+@media (max-width: 640px) { .kp-variants { gap: 8px; } .kp-var-name { font-size: 14px; } }
+.kp-variant .kp-slot.kp-plus { min-height: 0; margin-top: 0; }
+/* Меню на компьютере: названия всегда в одну строку — значки «новое» не сдвигают пункты */
+@media screen and (min-width: 1101px) {
+  .layout { grid-template-columns: 250px minmax(0, 1fr); }
+  .nav a { font-size: 15.5px; }
+  .nav a > span:not(.nav-badge):not(.avatar) { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .nav a .nav-badge { flex: none; }
+}
+
+/* Профиль клиента */
+.client-profile { display: grid; grid-template-columns: minmax(260px, 1fr) 2fr; gap: 16px; align-items: start; margin-bottom: 8px; }
+.client-profile .client-stats { margin: 0; }
+.client-info .kv { margin: 0; }
+.stat.stat-debt b { color: var(--red); }
+.client-h2 { margin: 22px 0 12px; }
+.client-orders-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 16px; }
+.co-card { margin: 0; display: flex; flex-direction: column; gap: 12px; }
+.co-top { display: flex; gap: 14px; align-items: flex-start; }
+.co-img { flex: none; width: 96px; height: 72px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); }
+.co-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.co-main { flex: 1; min-width: 0; }
+.co-card .co-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.co-card .co-no { font-size: 17px; }
+.co-card .co-sum { margin-left: auto; font-size: 18px; white-space: nowrap; }
+.co-card .co-stage .small { display: none; }
+.co-card .co-service { font-weight: 600; margin: 4px 0 2px; }
+.co-kv { margin: 0; }
+.co-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; }
+@media (max-width: 1100px) { .client-profile { grid-template-columns: 1fr; } }
+@media (max-width: 640px) {
+  .client-orders-list { grid-template-columns: 1fr; }
+  .co-img { width: 72px; height: 56px; }
+  .co-card .co-sum { margin-left: 0; width: 100%; }
+}
+/* Телефон: ничего не выходит за ширину экрана, кнопки удобно нажимать пальцем */
+@media (max-width: 640px) {
+  .main button:not(.icon):not(.ph-pick):not(.receipt-del):not(.ph-del),
+  .main .btn-link, .main .upload-btn {
+    white-space: normal; height: auto; min-height: 44px; line-height: 1.25; padding-top: 9px; padding-bottom: 9px; text-align: center;
+  }
+  .main .form-actions > button, .main .form-actions > .btn-link, .of-confirm button, .note-box > button { width: 100%; }
+  .main input:not([type=checkbox]):not([type=radio]):not([type=range]), .main select { min-height: 44px; }
+  .stats > *, .client-profile > *, .grid > *, .two-col > * { min-width: 0; }
+  .stats-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .stat b, .stat-money { overflow-wrap: anywhere; }
+  .toolbar > * { min-width: 0; max-width: 100%; flex: 1 1 100%; }
+  .main p, .main dd, .main .muted { overflow-wrap: anywhere; }
+  .page-head { flex-wrap: wrap; gap: 8px; }
+  .page-head h1 { font-size: 22px; }
+}
+@media (max-width: 640px) {
+  .of-pay-edit { flex-wrap: wrap; gap: 12px; justify-content: center; }
+  .of-pay-edit img:not(.pay-logo) { width: 96px; height: 96px; }
+}
+@media (max-width: 640px) { .stat b.stat-money { overflow-wrap: normal; font-size: 19px; } }
+/* Вкладки списка заказов — две группы: «Статус заказа» и «Этап работы» */
+.tabs.tabs-groups { display: flex; flex-wrap: wrap; gap: 0; padding: 6px 4px; overflow: visible; }
+.tabs-groups .tab-group { display: flex; flex-direction: column; gap: 4px; padding: 2px 10px; min-width: 0; }
+.tabs-groups .tab-group + .tab-group { border-left: 1px solid var(--line); }
+.tabs-groups .tab-group-label { font-size: 11.5px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--text-3, var(--text-2)); padding: 0 4px; }
+.tabs-groups .tab-group-items { display: flex; flex-wrap: wrap; gap: 4px; }
+.tabs.tabs-groups a { font-size: 15px; padding: 7px 12px; flex: 0 0 auto; white-space: nowrap; }
+.tabs-groups .tab-group:first-child .tab-group-items a:first-child { min-width: 64px; }
+@media (max-width: 1100px) {
+  .tabs-groups .tab-group { flex: 1 1 100%; padding: 4px 6px; }
+  .tabs-groups .tab-group + .tab-group { border-left: none; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 10px; }
+}
+@media (max-width: 640px) {
+  .tabs-groups .tab-group-items { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .tabs-groups .tab-group-items::-webkit-scrollbar { display: none; }
+  .tabs.tabs-groups a { font-size: 14.5px; flex: 0 0 auto; }
+}
+/* Две группы всегда двумя строками: сверху статус, снизу этап */
+.tabs-groups .tab-group { flex: 1 1 100%; }
+.tabs-groups .tab-group + .tab-group { border-left: none; border-top: 1px solid var(--line); margin-top: 6px; padding-top: 8px; }
+/* Заказы клиента — список строк, детали раскрываются по нажатию */
+.client-orders-list { display: block; padding: 0; overflow: hidden; }
+.co-item + .co-item { border-top: 1px solid var(--line); }
+.co-row { list-style: none; display: grid; grid-template-columns: 48px minmax(0, 1fr) 150px 190px 140px 18px; align-items: center; gap: 14px; padding: 12px 18px; cursor: pointer; }
+.co-row::-webkit-details-marker { display: none; }
+.co-row:hover { background: var(--hover); }
+.co-item[open] > .co-row { background: var(--hover); }
+.co-thumb { width: 48px; height: 48px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); background: var(--bg); display: flex; align-items: center; justify-content: center; }
+.co-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.co-noimg { font-size: 12px; font-weight: 600; color: var(--text-3); }
+.co-row .co-main { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.co-row .co-no { font-size: 16px; }
+.co-row .co-service { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.co-row .co-date { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.co-row .co-stage .small { display: block; }
+.co-row .co-sum { text-align: right; white-space: nowrap; font-size: 16px; }
+.co-chev { color: var(--text-3); font-size: 22px; line-height: 1; transition: transform .15s; text-align: center; }
+.co-item[open] .co-chev { transform: rotate(90deg); }
+.co-body { display: grid; grid-template-columns: auto minmax(0, 1.3fr) minmax(0, 1fr); gap: 20px; padding: 16px 18px 18px 80px; border-top: 1px dashed var(--line); align-items: start; }
+.co-body .co-img { width: 160px; height: 120px; border-radius: 8px; overflow: hidden; border: 1px solid var(--line); display: block; }
+.co-body .co-img img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.co-body .co-kv { margin: 0; }
+.co-body .co-kv > dt.kv-sec:first-child { margin-top: 0; }
+.co-body .co-links { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 8px; }
+@media (max-width: 1100px) {
+  .co-row { grid-template-columns: 48px minmax(0, 1fr) auto 18px; }
+  .co-row .co-stage, .co-row .co-pay { grid-column: 2; grid-row: auto; }
+  .co-row .co-sum { grid-column: 3; grid-row: 1; }
+  .co-row .co-chev { grid-column: 4; grid-row: 1; }
+  .co-row .co-stage { display: flex; gap: 8px; align-items: center; }
+  .co-body { grid-template-columns: 1fr; padding-left: 18px; }
+}
+@media (max-width: 640px) {
+  .co-row { gap: 10px; padding: 12px; grid-template-columns: 44px minmax(0, 1fr) 16px; }
+  .co-thumb { width: 44px; height: 44px; }
+  .co-row .co-sum { grid-column: 2; grid-row: auto; text-align: left; }
+  .co-row .co-chev { grid-column: 3; }
+  .co-body { padding: 12px; }
+  .co-body .co-img { width: 100%; height: auto; max-height: 220px; }
+}
+/* Профиль клиента: пять итогов, «Заказов» / «Оплачено» / «Долг» — фильтры списка */
+.client-profile { grid-template-columns: 1fr; }
+.stats.stats-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.stat-btn { font: inherit; color: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; height: auto; min-height: 0; transition: border-color .15s, box-shadow .15s, background .15s; }
+.stat-btn:hover { border-color: var(--text-3); background: var(--white); }
+.stat-btn.on { border-color: var(--seg-on); box-shadow: inset 0 0 0 1px var(--seg-on); }
+.stat-btn.stat-debt.on { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
+.co-empty { padding: 18px; }
+@media (max-width: 1100px) { .stats.stats-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) {
+  .stats.stats-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .main button.stat-btn { text-align: left; white-space: normal; }
+}
+
+/* КП: невыбранный вариант — остаётся в списке, но не в документе */
+.of-photo.off img { opacity: .45; filter: grayscale(.6); }
+.of-photo .ph-off { position: absolute; left: 8px; right: 8px; top: 50%; transform: translateY(-50%); text-align: center; pointer-events: none; background: rgba(0,0,0,.65); color: #fff; font-size: 12px; padding: 2px 6px; border-radius: 6px; }
+/* Финальный дизайн: файлы и комментарий для каждого получателя */
+.fin-target { border: 1px solid var(--line, #e3e3e3); border-radius: 12px; padding: 12px 14px; margin-top: 12px; }
+.fin-target h3 { margin: 0; font-size: 16px; }
+.fin-target.off { opacity: .6; }

@@ -230,6 +230,7 @@
       </div>`;
     bindLang(app, route);
     bindTheme(app);
+    if (lastCounts) { try { paintBadges(JSON.parse(lastCounts)); } catch {} }
     refreshBadge();
     // Открыть/закрыть меню на телефоне
     const burger = document.getElementById('burger');
@@ -403,9 +404,10 @@
             ${ld.design_kp.length ? designFilesHtml(ld.design_kp, leadPhotoUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
           </div>
           <div class="pj-prod-col">
-            <div class="pj-prod-head"><b>${t('pjDesignFinal')}</b>${ld.design_target ? `<span class="muted small">→ ${t('target_' + ld.design_target)}</span>` : ''}</div>
+            <div class="pj-prod-head"><b>${t('pjDesignFinal')}</b>${(ld.design_targets || []).length ? `<span class="muted small">→ ${ld.design_targets.map((x) => t('target_' + x)).join(', ')}</span>` : ''}</div>
             ${ld.design_finals.length ? designFilesHtml(ld.design_finals, designFileUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
-            ${ld.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFrom')}</div>${esc(ld.design_comment)}</div>` : ''}
+            ${ld.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFor_printer')}</div>${esc(ld.design_comment)}</div>` : ''}
+            ${ld.design_comment_cut ? `<div class="note"><div class="muted small">${t('designCommentFor_cutter')}</div>${esc(ld.design_comment_cut)}</div>` : ''}
           </div>
           <div class="pj-prod-col">
             <div class="pj-prod-head"><b>${t(ld.design_target === 'cutter' ? 'pjCutResult' : 'pjPrintResult')}</b>${ld.prod_status ? workTag(ld.prod_status) : ''}</div>
@@ -419,14 +421,14 @@
     const designHtml = designs.length || !(ld && ld.design_status) ? `
       <div class="design-block ${project.stage === 'design' ? 'is-current' : ''} ${designs.length ? 'has-design' : 'no-design'}">
         <div class="photos-head"><h3>${t('designTitle')} ${designs.length ? `<span class="tag ok">✓ ${designs.length}</span>` : `<span class="tag">${t('designMissing')}</span>`}</h3>
-          ${canDesign ? `<label class="upload-btn"><input type="file" id="ds-input" accept="image/*,application/pdf,.pdf,.cdr" multiple hidden>${t('designUpload')}</label>` : ''}</div>
+          ${canDesign ? `<label class="upload-btn"><input type="file" id="ds-input" accept="image/*,application/pdf,.pdf,.cdr,.ai" multiple hidden>${t('designUpload')}</label>` : ''}</div>
         ${done ? '' : `<p class="muted small" style="margin:-4px 0 10px">${t(project.stage === 'design' ? 'designHintNow' : 'designHint')}</p>`}
         <div class="muted small" id="ds-status"></div>
         ${designs.length ? `<div class="receipts design-files">${designs.map((d) => {
-          const isPdf = d.mime === 'application/pdf', isCdr = d.mime === 'application/x-coreldraw';
+          const isPdf = d.mime === 'application/pdf', isAi = d.mime === 'application/postscript', isCdr = d.mime === 'application/x-coreldraw' || isAi, dext = isAi ? '.ai' : '.cdr';
           return `<figure class="receipt" data-id="${d.id}">
-            <a href="/api/photos/${d.id}" ${isCdr ? `download="${esc((d.original_name || `design-${d.id}`).replace(/\.cdr$/i, '') + '.cdr')}"` : 'target="_blank" rel="noopener"'} class="receipt-view" title="${esc(t(isCdr ? 'designDownload' : 'designOpen'))}">
-              ${isCdr ? `<span class="receipt-pdf cdr">CDR<small>${t('designDownload')}</small></span>` : isPdf ? '<span class="receipt-pdf">PDF</span>' : `<img src="/api/photos/${d.id}" alt="${esc(d.original_name || t('designTitle'))}" loading="lazy">`}
+            <a href="/api/photos/${d.id}" ${isCdr ? `download="${esc((d.original_name || `design-${d.id}`).replace(/\.(cdr|ai)$/i, '') + dext)}"` : 'target="_blank" rel="noopener"'} class="receipt-view" title="${esc(t(isCdr ? 'designDownload' : 'designOpen'))}">
+              ${isCdr ? `<span class="receipt-pdf cdr">${isAi ? 'AI' : 'CDR'}<small>${t('designDownload')}</small></span>` : isPdf ? '<span class="receipt-pdf">PDF</span>' : `<img src="/api/photos/${d.id}" alt="${esc(d.original_name || t('designTitle'))}" loading="lazy">`}
             </a>
             <figcaption><span class="receipt-name">${esc(d.original_name || t('designTitle'))}</span><span class="muted small">${when(d.created_at)}</span></figcaption>
             ${canDesign ? `<button type="button" class="icon receipt-del" data-del-design title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
@@ -482,10 +484,10 @@
         st.textContent = t('uploading', { n: i + 1, total: files.length });
         try {
           const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-          const isCdr = /\.cdr$/i.test(f.name);
+          const isCdr = /\.cdr$/i.test(f.name), isAi = /\.ai$/i.test(f.name);
           if (f.size > 50 * 1024 * 1024) throw Object.assign(new Error('design_too_large'), { code: 'design_too_large' });
-          const file = isPdf || isCdr ? f : await shrinkImage(f);
-          const type = isCdr ? 'application/x-coreldraw' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
+          const file = isPdf || isCdr || isAi ? f : await shrinkImage(f);
+          const type = isCdr ? 'application/x-coreldraw' : isAi ? 'application/postscript' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
           const res = await fetch(`/api/projects/${id}/photos`, { method: 'POST', headers: { 'Content-Type': type, 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'design' }, body: file });
           if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
           ok++;
@@ -1380,7 +1382,7 @@
       [c.inn && `${d('inn')}: ${c.inn}`, c.oked && `${d('oked')}: ${c.oked}`, c.phone, c.site].filter(Boolean).join(' · '),
     ].filter(Boolean);
     // В документ попадают только загруженные изображения; пустые места не показываются
-    const shown = (o.images || []).filter((im) => im.photo_id);
+    const shown = (o.images || []).filter((im) => im.photo_id && !im.hidden);
     const imgs = shown.map((im) => `
       <figure class="of-img"><img src="${esc(offerPhotoUrl(im.photo_id))}" alt=""></figure>`).join('');
     return `
@@ -1766,11 +1768,19 @@
       }));
 
       // Изображения
-      // Менеджер отмечает галочкой изображения, которые выбрал клиент; неотмеченные при отправке дизайнеру убираются из КП
+      // Менеджер отмечает галочкой вариант, который выбрал клиент: в КП сразу остаётся только он,
+      // остальные изображения не удаляются — они скрыты (hidden) и остаются здесь, выбор можно поменять
       const picking = !!cfg.designConfirm;
-      // Клиент выбирает только один вариант — отмечена одна картинка
-      const picked = new Set(picking ? (cfg.designConfirm.ids || []).map(Number).slice(0, 1) : []);
       const pidOf = (im) => Number(photoNo(im.photo_id));
+      const shownNow = o.images.filter((im) => im.photo_id && !im.hidden);
+      const picked = new Set(!picking ? [] : o.images.some((im) => im.hidden) && shownNow.length ? [pidOf(shownNow[0])]
+        : (cfg.designConfirm.ids || []).map(Number).filter((x) => o.images.some((im) => pidOf(im) === x)).slice(0, 1));
+      const applyPick = () => {
+        if (!picking) return;
+        o.images.forEach((im) => { if (picked.size && !picked.has(pidOf(im))) im.hidden = true; else delete im.hidden; });
+      };
+      if (picking && picked.size && o.images.some((im) => !im.hidden !== picked.has(pidOf(im)))) { applyPick(); saveSoon(); }
+      const varOf = (im) => (cfg.designConfirm && cfg.designConfirm.variants ? cfg.designConfirm.variants[pidOf(im)] : null);
       const drawPick = () => {
         const b = area.querySelector('#of-confirm');
         if (!b) return;
@@ -1781,8 +1791,10 @@
       const drawSlots = () => {
         o.images = o.images.filter((im) => im.photo_id);
         area.querySelector('#of-slots').innerHTML = o.images.length ? o.images.map((im, i) => `
-          <figure class="of-photo ${picking ? 'pickable' : ''} ${picking && picked.has(pidOf(im)) ? 'picked' : ''}" data-i="${i}">
+          <figure class="of-photo ${picking ? 'pickable' : ''} ${picking && picked.has(pidOf(im)) ? 'picked' : ''} ${im.hidden ? 'off' : ''}" data-i="${i}">
+            ${im.hidden ? `<span class="ph-off">${t('ofNotInKp')}</span>` : ''}
             <img src="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" alt="">
+            ${picking && varOf(im) ? `<span class="ph-var">${t('kpVariantN', { n: varOf(im) })}</span>` : ''}
             ${picking ? `<button type="button" class="ph-pick" data-pick role="radio" aria-checked="${picked.has(pidOf(im))}" title="${esc(t('ofPick'))}" aria-label="${esc(t('ofPick'))}">✓</button>` : ''}
             <a class="ph-dl" href="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" download title="${esc(t('designDownload'))}" aria-label="${esc(t('designDownload'))}">⬇</a>
             <button type="button" class="icon ph-del" data-drop title="${t('ofRemovePhoto')}" aria-label="${t('ofRemovePhoto')}">✕</button>
@@ -1796,12 +1808,10 @@
         const b = e.currentTarget;
         const keep = o.images.filter((im) => picked.has(pidOf(im)));
         if (!keep.length) { toast(t('err_design_confirm_empty'), true); return; }
-        const drop = o.images.filter((im) => !picked.has(pidOf(im)));
-        if (drop.length && !(await confirmBox(t('ofPickConfirm', { n: drop.length }), t('ofConfirmSend'), false))) return;
         b.disabled = true;
         try {
-          // Невыбранные — из КП (файлы дизайнера остаются у дизайнера)
-          o.images = keep; drop.forEach((im) => dropPhoto(im.photo_id)); drawSlots();
+          // Невыбранные не удаляются — они уже скрыты из КП
+          applyPick(); drawSlots();
           await save(); await cfg.designConfirm.send(keep.map(pidOf)); toast(t('ofConfirmed')); route();
         } catch (err) { b.disabled = false; fail(err); }
       });
@@ -1810,15 +1820,11 @@
         // Галочка: клик по кнопке или по самой картинке
         if (fig && picking && !e.target.closest('[data-drop], .ph-dl')) {
           const id = pidOf(o.images[Number(fig.dataset.i)]);
-          const on = !picked.has(id);
+          const was = picked.has(id);
           picked.clear();
-          if (on) picked.add(id);
-          slots.querySelectorAll('.of-photo').forEach((f) => {
-            const sel = picked.has(pidOf(o.images[Number(f.dataset.i)]));
-            f.classList.toggle('picked', sel);
-            f.querySelector('[data-pick]')?.setAttribute('aria-checked', sel);
-          });
-          drawPick();
+          if (!was) picked.add(id);
+          // Выбранный вариант сразу в КП, остальные скрыты (не удалены)
+          applyPick(); drawSlots(); save();
           return;
         }
         if (!fig || !e.target.closest('[data-drop]')) return;
@@ -1906,24 +1912,28 @@
     if (!leadEl && !projEl && !document.getElementById('done-badge') && !document.getElementById('design-badge') && !document.getElementById('print-badge') && !document.getElementById('cut-badge')) return;
     try {
       const c = await api('GET', '/api/leads/counts');
-      const set = (el, n) => { if (!el) return; el.textContent = n > 99 ? '99+' : n; el.hidden = !n; };
       const leads = c.new || 0;
       const key = JSON.stringify(c);
       // Пришло новое, а сотрудник смотрит список — перерисовываем, чтобы загорелась вкладка
       if (lastCounts && key !== lastCounts && /^#\/(leads|design|print|cut)(\/[a-z_]+)?$/.test(location.hash)
         && !document.querySelector('.modal, dialog[open]') && !(document.activeElement && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName) && document.activeElement.value)) { lastCounts = key; route(); return; }
       lastCounts = key;
-      set(leadEl, leads);
-      set(projEl, c.projects || 0);
-      set(document.getElementById('done-badge'), c.done || 0);
-      set(document.getElementById('design-badge'), c.design || 0);
-      set(document.getElementById('print-badge'), c.print || 0);
-      set(document.getElementById('cut-badge'), c.cut || 0);
-      const all = leads + (c.projects || 0) + (c.done || 0) + (c.design || 0) + (c.print || 0) + (c.cut || 0);
-      const dot = document.getElementById('burger-dot');
-      if (dot) dot.hidden = !all;
-      document.title = (all ? `(${all}) ` : '') + 'LevelPrint CRM';
+      paintBadges(c);
     } catch {}
+  }
+  // Значки меню; при переходе между разделами рисуются сразу из последних счётчиков — пункты меню не сдвигаются
+  function paintBadges(c) {
+    const set = (id, n) => { const el = document.getElementById(id); if (!el) return; el.textContent = n > 99 ? '99+' : n; el.hidden = !n; };
+    set('lead-badge', c.new || 0);
+    set('project-badge', c.projects || 0);
+    set('done-badge', c.done || 0);
+    set('design-badge', c.design || 0);
+    set('print-badge', c.print || 0);
+    set('cut-badge', c.cut || 0);
+    const all = (c.new || 0) + (c.projects || 0) + (c.done || 0) + (c.design || 0) + (c.print || 0) + (c.cut || 0);
+    const dot = document.getElementById('burger-dot');
+    if (dot) dot.hidden = !all;
+    document.title = (all ? `(${all}) ` : '') + 'LevelPrint CRM';
   }
   if (!window.__badgeTimer) window.__badgeTimer = setInterval(() => { if (!document.hidden) refreshBadge(); }, 15000);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) refreshBadge(); });
@@ -2203,8 +2213,8 @@
         <div><h1>${t('leadsTitle')}</h1>${won + lost ? `<div class="muted">${t('conversion', { p: Math.round(won * 100 / (won + lost)), won, total: won + lost })}</div>` : ''}</div>
         <div class="actions">${has('callcenter') ? `<a class="btn-link primary" href="#/callcenter">+ ${t('newLeadTitle')}</a>` : ''}</div>
       </div>
-      <nav class="tabs" role="tablist">
-        ${LEAD_FILTERS.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}${f === LEAD_STAGE_FILTERS[0] ? ' tab-sep' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(base.filter(fits(f)).filter((l) => l.unseen_tab).length) : ''}</a>`; }).join('')}
+      <nav class="tabs tabs-groups" role="tablist">
+        ${[['tabGroupStatus', LEAD_FILTERS.filter((f) => !LEAD_STAGE_FILTERS.includes(f))], ['tabGroupStage', LEAD_STAGE_FILTERS]].map(([g, list]) => `<div class="tab-group"><div class="tab-group-label">${t(g)}</div><div class="tab-group-items">${list.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(base.filter(fits(f)).filter((l) => l.unseen_tab).length) : ''}</a>`; }).join('')}</div></div>`).join('')}
       </nav>
       <div class="card">
         <div class="toolbar">
@@ -2417,7 +2427,7 @@
       return `<label for="p-item">${t('acrylColor')} *</label><select id="p-item" name="cut_item" ${dis}><option value="">${t('acrylColorChoose')}</option>
         ${ACRYL_COLORS.map((c) => `<option value="${c}" ${lead.cut_item === c ? 'selected' : ''}>${t('acol_' + c)}</option>`).join('')}</select>
         <label for="p-thick">${t('acrylThick')} *</label><select id="p-thick" name="cut_thickness" ${dis}><option value="">${t('cutThicknessChoose')}</option>
-        ${[2, 3].map((n) => `<option value="${n}" ${Number(lead.cut_thickness) === n ? 'selected' : ''}>${t('mmN', { n })}</option>`).join('')}</select>`;
+        ${Array.from({ length: 20 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(lead.cut_thickness) === n ? 'selected' : ''}>${t('mmN', { n })}</option>`).join('')}</select>`;
     }
     const items = cutItemsOf(mats, kind);
     if (lead.cut_item && !items.includes(lead.cut_item)) items.unshift(lead.cut_item);
@@ -2469,7 +2479,7 @@
   const workDetailText = (sec, d) => (sec === 'cut'
     ? (d.cut_need === 1 && d.cut_material ? `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${cutItemText(d)}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}` : '')
     : [d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}` : '',
-      d.plot_need === 1 && d.plot_material ? `${t('plotInfo')}: ${t('plmat_' + d.plot_material)}${d.plot_item ? ` · ${colorText(d.plot_item)}` : ''}${d.plot_width ? ` · ${widthText(d.plot_width)}` : ''}` : ''].filter(Boolean).join(' | '));
+      d.plot_need === 1 && d.plot_material ? `${t('plotShort')}: ${t('plmat_' + d.plot_material)}${d.plot_item ? ` — ${colorText(d.plot_item)}` : ''}${d.plot_width ? ` · ${widthText(d.plot_width)}` : ''}` : ''].filter(Boolean).join(' · '));
   // Строки для дизайнера и производства: «Печать: Баннер, 3,2 м», «Резка: Акрил — …»
   // heads — заголовки «Детали заказа на печать / резку / плотерную резку» (у дизайнера все три в одном списке)
   function prodDetailsKv(d, heads = true) {
@@ -2582,7 +2592,7 @@
       : tab === 'payment' && lead.status === 'agreed' ? 'nextCreateProject' : null;
     const nextHtml = nextKey ? `<div class="card step-next no-print">
         <div class="muted small">${t(nextKey + 'Hint')}</div>
-        <button type="button" class="primary step-next-btn" id="step-next">✓ ${t('stepDone')}${tab === 'main' && !lead.design_status ? `<b class="step-send" ${lead.design_need === 1 ? '' : 'hidden'}>· ${t('designSend')}</b>` : ''}<span>→ ${t(nextKey)}</span></button>
+        <button type="button" class="primary step-next-btn" id="step-next">✓ ${t('stepDone')}${tab === 'main' ? `<b class="step-send">· ${t('designSend')}</b>` : ''}<span>→ ${t(nextKey)}</span></button>
       </div>` : '';
     const main = shell('leads', `
       ${backButton('#/leads')}
@@ -2682,11 +2692,12 @@
             </div>
             ${lead.design_status ? `<div class="wide design-send">
               ${lead.design_status ? `<div class="design-state"><span class="tag ${lead.design_status === 'done' ? 'ok' : lead.design_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('designStatusLabel')}: ${t('dst_' + lead.design_status)}</span> <span class="muted small">${t('designSent', { d: when(lead.design_sent_at) })}${lead.designer_name ? ' · ' + esc(lead.designer_name) : ''}</span></div>
-                ${lead.design_target ? `<div class="small" style="margin-top:6px">${t('designTarget')}: <b>${t('target_' + lead.design_target)}</b></div>` : ''}
+                ${lead.design_target ? `<div class="small" style="margin-top:6px">${t('designTarget')}: <b>${(lead.design_targets || lead.design_target).split(',').filter(Boolean).map((x) => t('target_' + x)).join(', ')}</b></div>` : ''}
                 ${lead.prod_status ? `<div class="design-state" style="margin-top:8px"><span class="tag ${lead.prod_status === 'done' ? 'ok' : lead.prod_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('target_' + lead.design_target)}: ${t('pst_' + lead.prod_status)}</span>${lead.worker_name ? ` <span class="muted small">${esc(lead.worker_name)}</span>` : ''}</div>` : ''}
                 ${(lead.prod_extra || []).map((x) => `<div class="design-state" style="margin-top:6px"><span class="tag ${x.status === 'done' ? 'ok' : x.status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('target_' + (x.kind === 'cutter' ? 'cutter' : 'printer'))}: ${t('pst_' + x.status)}</span></div>`).join('')}
                 ${(lead.prod_results || []).length ? `<div class="muted small" style="margin-top:10px">${t('resultTitle')}</div>${designFilesHtml(lead.prod_results, designFileUrl)}` : ''}
-                ${lead.design_comment ? `<div class="note"><div class="muted small">${t('designComment')}</div>${esc(lead.design_comment)}</div>` : ''}
+                ${lead.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFor_printer')}</div>${esc(lead.design_comment)}</div>` : ''}
+                ${lead.design_comment_cut ? `<div class="note"><div class="muted small">${t('designCommentFor_cutter')}</div>${esc(lead.design_comment_cut)}</div>` : ''}
                 ${(lead.design_kp || []).length || (lead.design_finals || []).length ? `<div class="muted small" style="margin-top:10px">${t('designFromDesigner')}</div>${designFilesHtml(lead.design_kp || [], leadPhotoUrl)}${designFilesHtml(lead.design_finals || [], designFileUrl)}` : ''}
                 ${notesHtml(lead.notes)}
                 ${can && lead.status !== 'lost' ? noteBoxHtml(false) : ''}`
@@ -2719,7 +2730,8 @@
         markSent: () => api('POST', `/api/leads/${id}/offer-sent`),
         closed: lead.status === 'lost',
         canUpload: lead.design_need === 1 ? false : lead.design_need === 0 ? true : null,
-        designConfirm: lead.design_status && lead.status !== 'lost' ? { at: lead.design_confirmed_at, ids: (() => { try { const v = JSON.parse(lead.design_confirmed || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })(), send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
+        designConfirm: lead.design_status && lead.status !== 'lost' ? { at: lead.design_confirmed_at, ids: (() => { try { const v = JSON.parse(lead.design_confirmed || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })(),
+          variants: Object.fromEntries((lead.design_kp || []).filter((f) => f.variant).map((f) => [f.id, f.variant])), send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
         sentHtml: offerSent ? `<span class="tag ok offer-sent-tag">✓ ${t('offerSentAt', { d: when(lead.offer_sent_at) })}</span>` : '',
       });
       if (lead.status === 'in_work' && !offerSent) {
@@ -2868,8 +2880,6 @@
         if (yes) wForm.size2_w.focus();
       } else if (g.dataset.yn === 'design_need') {
         // Сначала «Нужна дизайнерская услуга?», после ответа — «Есть пример или готовый дизайн?»
-        const sendLabel = main.querySelector('#step-next .step-send');
-        if (sendLabel) sendLabel.hidden = !yes;
         wForm.querySelector('.design-sample-q').hidden = false;
         wForm.querySelector('.design-samples').hidden = wForm.querySelector('input[name="design_sample"]:checked')?.value !== '1';
       } else wForm.querySelector('.design-samples').hidden = !yes;
@@ -3457,34 +3467,6 @@
         </table></div>
       </div>`);
     const rows = main.querySelector('#rows');
-    // Один заказ клиента: дата, услуга, сумма, оплата (способ, процент, чеки), КП и проект
-    const orderHtml = (o) => {
-      const pct = o.pay_percent == null ? null : Number(o.pay_percent);
-      const firstR = o.receipts.filter((r) => r.kind !== 'final'), finalR = o.receipts.filter((r) => r.kind === 'final');
-      const rlinks = (list, label) => list.map((r, i) => `<a href="/api/receipts/${Number(r.id)}" target="_blank" rel="noopener">${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(' · ');
-      return `<li class="client-order">
-        <div class="co-head">
-          <b>${o.lead_id ? t('leadNo', { n: leadNo(o.lead_id) }) : t('project') + ' №' + esc(o.project_number)}</b>
-          <span class="muted small">${when(o.at)}${o.manager ? ' · ' + esc(o.manager) : ''}</span>
-          <b class="co-sum">${money(o.total)}</b>
-        </div>
-        <div class="co-service">${esc(o.service || o.project_name || '—')}</div>
-        <div class="co-grid">
-          <div><span class="muted small">${t('paymentTitle')}</span>
-            <div>${o.pay_method ? esc(payName(o.pay_method)) : '—'}${pct != null ? ` · ${fmt(pct)}%` : ''}
-              <span class="tag ${o.paid_full ? 'ok' : 'warn-tag'}">${o.paid_full ? t('paidFull') : t('paidPart', { s: money(o.paid) })}</span></div>
-            ${firstR.length || finalR.length ? `<div class="small">${[rlinks(firstR, t('receiptShort')), rlinks(finalR, t('receiptShort2'))].filter(Boolean).join(' · ')}</div>` : ''}
-          </div>
-          <div><span class="muted small">${t('tabOffer')}</span>
-            <div>${o.offer && o.lead_id ? `<a href="#/lead/${Number(o.lead_id)}/offer">${t('openOffer')}</a>${o.offer_sent_at ? ` <span class="muted small">· ${t('offerSentShort', { d: when(o.offer_sent_at) })}</span>` : ''}` : `<span class="muted">${t('noOfferShort')}</span>`}</div>
-          </div>
-          <div><span class="muted small">${t('project')}</span>
-            <div>${o.project_id ? `${has('projects') ? `<a href="#/project/${Number(o.project_id)}">№${esc(o.project_number)}</a>` : `№${esc(o.project_number)}`} ${o.stage ? stageTag(o.stage) : ''}` : '<span class="muted">—</span>'}</div>
-          </div>
-        </div>
-        ${o.lead_id ? `<a class="small" href="#/lead/${Number(o.lead_id)}">${t('openLead')}</a>` : ''}
-      </li>`;
-    };
     const draw = () => {
       let list = clientsView.type ? clients.filter((c) => c.type === clientsView.type) : clients;
       list = searchList(list, clientsView.q, (c) => `${c.name} ${c.company} ${c.phone} ${telHref(c.phone)} ${c.list.map((o) => `${o.project_number} ${o.service} ${leadNo(o.lead_id || 0)}`).join(' ')}`);
@@ -3492,36 +3474,137 @@
       rows.innerHTML = list.length ? list.map((c, i) => {
         const tg = tgUser(c.telegram);
         return `
-        <tr class="click" data-i="${i}">
+        <tr class="click" data-key="${esc(c.key)}">
           <td class="m-title"><b>${esc(title(c))}</b>${c.company && c.name ? `<div class="muted small">${esc(c.name)}</div>` : ''}</td>
           <td class="m-status"><span class="tag ${c.type === 'company' ? 'type-company' : ''}">${t('clientType_' + c.type)}</span></td>
           <td data-label="${esc(t('clientPhone'))}" class="nowrap">${c.phone ? `<a href="tel:${esc(telHref(c.phone))}">${esc(c.phone)}</a>` : '<span class="muted">—</span>'}${/^[A-Za-z0-9_]{3,64}$/.test(tg) ? ` · <a href="https://t.me/${esc(tg)}" target="_blank" rel="noopener">Telegram</a>` : ''}</td>
           <td class="num" data-label="${esc(t('colOrders'))}">${c.orders}</td>
           <td class="num" data-label="${esc(t('colTotal'))}"><b>${money(c.total)}</b></td>
           <td data-label="${esc(t('colLastOrder'))}" class="muted small">${when(c.last_at)}</td>
-        </tr>
-        <tr class="client-detail" data-for="${i}" hidden><td colspan="6">
-          <div class="client-sum">
-            <span>${t('clientOrdersCount', { n: c.orders })}</span>
-            <span>${t('clientTotal')}: <b>${money(c.total)}</b></span>
-            <span>${t('clientPaid')}: <b>${money(c.paid)}</b></span>
-            ${c.first_at ? `<span class="muted small">${t('clientSince', { d: when(c.first_at) })}</span>` : ''}
-          </div>
-          <ul class="client-orders">${c.list.map(orderHtml).join('')}</ul>
-        </td></tr>`;
+        </tr>`;
       }).join('') : `<tr><td colspan="6" class="empty">${clients.length ? t('noResults') : t('noClients')}</td></tr>`;
     };
     draw();
     main.querySelector('#search').addEventListener('input', (e) => { clientsView.q = e.target.value; draw(); });
     main.querySelector('#f-type').addEventListener('change', (e) => { clientsView.type = e.target.value; draw(); });
-    // Нажатие на клиента раскрывает все его заказы
+    // Нажатие на клиента открывает его профиль
     rows.addEventListener('click', (e) => {
       if (e.target.closest('a')) return;
-      const tr = e.target.closest('tr[data-i]');
-      if (!tr) return;
-      const d = rows.querySelector(`tr[data-for="${tr.dataset.i}"]`);
-      d.hidden = !d.hidden;
-      tr.classList.toggle('open', !d.hidden);
+      const tr = e.target.closest('tr[data-key]');
+      if (tr) location.hash = '#/client/' + encodeURIComponent(tr.dataset.key);
+    });
+  }
+
+  // ---------- Профиль клиента: все заказы, суммы и подробности ----------
+  async function viewClient(key) {
+    const c = await api('GET', '/api/client?key=' + encodeURIComponent(key));
+    // Суммы — целыми (без копеек от НДС)
+    const R = (v) => Math.round(Number(v) || 0);
+    c.total = R(c.total); c.paid = R(c.paid);
+    for (const o of c.list) { o.total = R(o.total); o.paid = R(o.paid); }
+    for (const o of c.other) o.total = R(o.total);
+    const title = c.company || c.name || c.phone || '—';
+    const tg = String(c.telegram || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@/, '');
+    const debt = Math.max(0, c.total - c.paid);
+    const managers = [...new Set(c.list.map((o) => o.manager).filter(Boolean))];
+    // Заказ с долгом — оплачен не полностью; остальные — оплаченные
+    const isDebt = (o) => !o.paid_full;
+    const nDebt = c.list.filter(isDebt).length, nPaid = c.list.length - nDebt;
+    const row = (k, v) => (v ? `<dt>${t(k)}</dt><dd>${v}</dd>` : '');
+    const orderCard = (o) => {
+      const pct = o.pay_percent == null ? null : Number(o.pay_percent);
+      const firstR = o.receipts.filter((r) => r.kind !== 'final'), finalR = o.receipts.filter((r) => r.kind === 'final');
+      const rlinks = (list, label) => list.map((r, i) => `<a href="/api/receipts/${Number(r.id)}" target="_blank" rel="noopener">${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(' · ');
+      const install = o.install === 1 ? t('yes') + (o.install_location ? ' — ' + esc(o.install_location) : '') : o.install === 0 ? t('no') : '';
+      return `<details class="co-item" data-debt="${isDebt(o) ? 1 : 0}">
+        <summary class="co-row">
+          <span class="co-thumb">${o.image ? `<img src="/api/lead-photos/${Number(o.image)}" alt="" loading="lazy">` : `<span class="co-noimg">${o.lead_id ? leadNo(o.lead_id) : esc(o.project_number)}</span>`}</span>
+          <span class="co-main">
+            <b class="co-no">${o.lead_id ? t('leadNo', { n: leadNo(o.lead_id) }) : t('project') + ' №' + esc(o.project_number)}</b>
+            <span class="co-service">${esc(o.service || o.project_name || '—')}</span>
+            <span class="muted small co-date">${when(o.at)}${o.manager ? ' · ' + esc(o.manager) : ''}</span>
+          </span>
+          <span class="co-stage">${o.work_stage ? workStageHtml(o) : o.stage ? stageTag(o.stage) : ''}</span>
+          <span class="co-pay"><span class="tag ${o.paid_full ? 'ok' : 'warn-tag'}">${o.paid_full ? t('paidFull') : o.total - o.paid > 0 ? t('clientDebt') + ': ' + money(o.total - o.paid) : t('paidPart', { s: money(o.paid) })}</span></span>
+          <b class="co-sum">${money(o.total)}</b>
+          <span class="co-chev" aria-hidden="true">›</span>
+        </summary>
+        <div class="co-body">
+          ${o.image ? `<a class="co-img" href="/api/lead-photos/${Number(o.image)}" target="_blank" rel="noopener"><img src="/api/lead-photos/${Number(o.image)}" alt="" loading="lazy"></a>` : ''}
+          <dl class="kv co-kv">
+            ${row('clientOrderDetails', o.details ? `<span class="pre">${esc(o.details)}</span>` : '')}
+            ${o.size_w > 0 || o.sizes ? sizesKv(o) : ''}
+            ${row('prodDays', o.prod_days ? t('prodDaysN', { n: o.prod_days }) : '')}
+            ${row('installNeeded', install)}
+            ${prodDetailsKv(o)}
+          </dl>
+          <dl class="kv co-kv">
+            <dt class="kv-sec">${t('paymentTitle')}</dt>
+            <dt>${t('colTotal')}</dt><dd><b>${money(o.total)}</b></dd>
+            ${row('clientPayMethod', o.pay_method ? esc(payName(o.pay_method)) + (pct != null ? ` · ${fmt(pct)}%` : '') : '—')}
+            <dt>${t('clientPaid')}</dt><dd><b>${money(o.paid)}</b></dd>
+            ${row('clientReceipts', [rlinks(firstR, t('receiptShort')), rlinks(finalR, t('receiptShort2'))].filter(Boolean).join(' · '))}
+          </dl>
+          <div class="co-links">
+            ${o.offer && o.lead_id ? `<a class="btn-link small" href="#/lead/${Number(o.lead_id)}/offer">${t('openOffer')}</a>` : ''}
+            ${o.lead_id ? `<a class="btn-link small" href="#/template/${Number(o.lead_id)}">${t('navTemplate')}</a>` : ''}
+            ${o.project_id && has('projects') ? `<a class="btn-link small" href="#/project/${Number(o.project_id)}">${t('project')} №${esc(o.project_number)}</a>` : ''}
+          </div>
+        </div>
+      </details>`;
+    };
+    const main = shell('clients', `
+      ${backButton('#/clients')}
+      <div class="page-head"><div>
+        <div class="muted"><a href="#/clients">${t('clientsTitle')}</a></div>
+        <h1>${esc(title)}</h1>
+        <span class="tag ${c.type === 'company' ? 'type-company' : ''}">${t('clientType_' + c.type)}</span>
+      </div></div>
+      <div class="client-profile">
+        <div class="card client-info">
+          <dl class="kv">
+            ${c.company && c.name ? row('clientContact', esc(c.name)) : ''}
+            ${row('clientPhone', c.phone ? `<a href="tel:${esc(telHref(c.phone))}">${esc(c.phone)}</a>` : '')}
+            ${row('clientTelegram', /^[A-Za-z0-9_]{3,64}$/.test(tg) ? `<a href="https://t.me/${esc(tg)}" target="_blank" rel="noopener">@${esc(tg)}</a>` : '')}
+            ${row('clientFirstOrder', c.first_at ? when(c.first_at) : '')}
+            ${row('colLastOrder', c.last_at ? when(c.last_at) : '')}
+            ${row('clientManagers', managers.map(esc).join(', '))}
+          </dl>
+        </div>
+        <div class="stats stats-5 client-stats">
+          <button type="button" class="stat stat-btn on" data-cf="all"><span class="muted">${t('statOrders')}</span><b>${c.orders}</b><span class="muted small">${t('clientShowAll')}</span></button>
+          <div class="stat"><span class="muted">${t('clientTotal')}</span><b class="stat-money">${money(c.total)}</b></div>
+          <button type="button" class="stat stat-btn" data-cf="paid"><span class="muted">${t('clientPaid')}</span><b class="stat-money">${money(c.paid)}</b><span class="muted small">${t('clientPaidOrders', { n: nPaid })}</span></button>
+          <button type="button" class="stat stat-btn ${debt > 0 ? 'stat-debt' : ''}" data-cf="debt"><span class="muted">${t('clientDebt')}</span><b class="stat-money">${money(debt)}</b><span class="muted small">${t('clientDebtOrders', { n: nDebt })}</span></button>
+          <div class="stat"><span class="muted">${t('clientAvg')}</span><b class="stat-money">${money(c.orders ? Math.round(c.total / c.orders) : 0)}</b></div>
+        </div>
+      </div>
+      <h2 class="client-h2" id="co-title">${t('clientOrdersTitle')} (${c.orders})</h2>
+      <div class="card client-orders-list">${c.list.map(orderCard).join('')}<div class="empty co-empty" hidden>${t('noResults')}</div></div>
+      ${c.other.length ? `<h2 class="client-h2">${t('clientOtherTitle')} (${c.other.length})</h2>
+        <div class="card client-other"><div class="table-wrap"><table class="table m-cards">
+          <thead><tr><th>№</th><th>${t('service')}</th><th>${t('colStatus')}</th><th class="num">${t('colTotal')}</th><th>${t('colCreated')}</th></tr></thead>
+          <tbody>${c.other.map((l) => `<tr class="${canProcessLeads() ? 'click' : ''}" data-lead="${l.id}">
+            <td class="m-title"><b>${leadNo(l.id)}</b> ${esc(l.service || '')}</td>
+            <td data-label="${esc(t('service'))}">${esc(l.service || '—')}</td>
+            <td class="m-status">${statusTag(l.status)}</td>
+            <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? money(l.total) : '—'}</td>
+            <td class="muted small" data-label="${esc(t('colCreated'))}">${when(l.at)}</td></tr>`).join('')}</tbody>
+        </table></div></div>` : ''}`);
+    // Нажатие на «Оплачено» / «Долг» — только такие заказы; повторное нажатие или «Заказов» — все
+    const titles = { all: `${t('clientOrdersTitle')} (${c.orders})`, paid: `${t('clientPaidTitle')} (${nPaid})`, debt: `${t('clientDebtTitle')} (${nDebt})` };
+    main.querySelectorAll('[data-cf]').forEach((b) => b.addEventListener('click', () => {
+      const f = b.classList.contains('on') && b.dataset.cf !== 'all' ? 'all' : b.dataset.cf;
+      main.querySelectorAll('[data-cf]').forEach((x) => x.classList.toggle('on', x.dataset.cf === f));
+      let shown = 0;
+      main.querySelectorAll('.co-item').forEach((d) => { const ok = f === 'all' || (f === 'debt') === (d.dataset.debt === '1'); d.hidden = !ok; if (ok) shown++; });
+      main.querySelector('.co-empty').hidden = shown > 0;
+      main.querySelector('#co-title').textContent = titles[f];
+      if (f !== 'all') main.querySelector('#co-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }));
+    main.querySelector('.client-other tbody')?.addEventListener('click', (e) => {
+      const tr = e.target.closest('tr[data-lead]');
+      if (tr && canProcessLeads() && !e.target.closest('a')) location.hash = '#/lead/' + tr.dataset.lead;
     });
   }
 
@@ -3760,9 +3843,9 @@
       if (st) st.textContent = t('designUploading', { i: i + 1, n: files.length });
       try {
         if (f.size > 50 * 1024 * 1024) throw Object.assign(new Error('design_too_large'), { code: 'design_too_large' });
-        const isCdr = /\.cdr$/i.test(f.name), isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
-        const file = shrink && !isCdr && !isPdf ? await shrinkImage(f) : f;
-        const type = isCdr ? 'application/x-coreldraw' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
+        const isCdr = /\.cdr$/i.test(f.name), isAi = /\.ai$/i.test(f.name), isPdf = !isAi && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
+        const file = shrink && !isCdr && !isAi && !isPdf ? await shrinkImage(f) : f;
+        const type = isCdr ? 'application/x-coreldraw' : isAi ? 'application/postscript' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
         const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': type, 'X-File-Name': encodeURIComponent(f.name) }, body: file });
         if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
         ok++;
@@ -3836,7 +3919,7 @@
       const dl = !isImg && !isPdf;
       return `<figure class="receipt" data-id="${f.id}">
         <a href="${urlOf(f.id)}" ${dl ? `download="${esc(f.original_name || 'design.' + ext)}"` : 'target="_blank" rel="noopener"'} class="receipt-view" title="${esc(t(dl ? 'designDownload' : 'designOpen'))}">
-          ${isImg ? `<img src="${urlOf(f.id)}" alt="${esc(f.original_name || '')}" loading="lazy">` : `<span class="receipt-pdf ${/cdr/i.test(ext) ? 'cdr' : ''}">${esc(ext.toUpperCase())}${dl ? `<small>${t('designDownload')}</small>` : ''}</span>`}
+          ${isImg ? `<img src="${urlOf(f.id)}" alt="${esc(f.original_name || '')}" loading="lazy">` : `<span class="receipt-pdf ${/^(cdr|ai)$/i.test(ext) ? 'cdr' : ''}">${esc(ext.toUpperCase())}${dl ? `<small>${t('designDownload')}</small>` : ''}</span>`}
         </a>
         <figcaption><span class="receipt-name">${esc(f.original_name || '—')}</span><span class="muted small">${when(f.created_at)}</span></figcaption>
         ${delAttr ? `<button type="button" class="icon receipt-del" ${delAttr}="${f.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
@@ -3908,6 +3991,8 @@
     const n = (v) => String(v).replace('.', ',');
     return `${n(d.size_w)} × ${n(d.size_h)} м` + (d.size_extra === 1 && d.size2_w > 0 && d.size2_h > 0 ? ` + ${n(d.size2_w)} × ${n(d.size2_h)} см` : '');
   }
+  // Кому отправить финальный файл: printer / cutter / both / none
+  const sendKey = (ts) => (!ts || !ts.length ? 'none' : ts.length > 1 ? 'both' : ts[0]);
   async function viewDesignOrder(id, tab) {
     const d = await api('GET', `/api/design/${id}`);
     const st = d.design_status;
@@ -3918,7 +4003,7 @@
     // Кнопка внизу этапа: «Готов дизайн к КП» → «Готов финальный дизайн» → «Дизайн готов»
     const next = tab === 'info' && st === 'new' ? ['kp', 'designNextKp']
       : tab === 'kp' && st === 'kp' ? ['final', 'designNextFinal']
-        : tab === 'final' && st === 'final' ? ['done', 'designSendTo_' + (d.design_target || 'none')] : null;
+        : tab === 'final' && st === 'final' ? ['done', 'designSendTo_' + sendKey(d.design_targets)] : null;
     const blockFinal = next && next[0] === 'final' ? (!d.design_confirmed_at ? 'designWaitConfirm' : !(d.paid_pct > 0) ? 'designWaitPay' : '') : '';
     const nextHtml = next ? `<div class="card step-next">
         <div class="muted small" id="step-hint">${t((blockFinal || next[1]) + 'Hint')}</div>
@@ -3945,14 +4030,25 @@
       ${d.notes.some((n) => n.kind === 'to_design') ? `<div class="card">${notesHtml(d.notes.filter((n) => n.kind === 'to_design'))}</div>` : ''}`;
     // Дизайн для КП: большой «+» → загрузка, «Отправить изображения для КП» → в КП менеджера; ниже — подтверждённые клиентом
     const kpUnsent = d.design_kp.filter((f) => f.kp_sent === 0).length;
+    // Варианты 1–3 (последняя картинка каждого); старые картинки без варианта — списком выше
+    const kpVar = [1, 2, 3].map((v) => d.design_kp.filter((f) => f.variant === v).pop() || null);
+    const kpOld = d.design_kp.filter((f) => !f.variant);
     const kp = `
       <div class="card">
         <h2>${t('designKpUploadTitle')}</h2>
         <p class="muted small">${t('designKpHint')}</p>
         <div class="muted small" id="kp-status"></div>
-        ${d.design_kp.length ? designFilesHtml(d.design_kp, leadPhotoUrl, canKp ? 'data-del-kp' : '') : ''}
-        ${canKp ? `<label class="kp-plus" title="${esc(t('designKpUpload'))}"><input type="file" id="kp-input" accept="image/jpeg,image/png,image/webp" multiple hidden><span aria-hidden="true">+</span><small>${t('designKpUpload')}</small></label>`
-          : d.design_kp.length ? '' : `<div class="receipt-empty">${t('designKpNone')}</div>`}
+        ${kpOld.length ? designFilesHtml(kpOld, leadPhotoUrl, canKp ? 'data-del-kp' : '') : ''}
+        ${canKp || kpVar.some(Boolean) ? `<div class="kp-variants">${kpVar.map((f, i) => `<div class="kp-variant">
+          ${f ? `<figure class="kp-var-img">
+              <a href="${leadPhotoUrl(f.id)}" target="_blank" rel="noopener"><img src="${leadPhotoUrl(f.id)}" alt="" loading="lazy"></a>
+              ${f.kp_sent === 0 ? `<span class="kp-var-tag">${t('designKpNotSent')}</span>` : ''}
+              ${canKp ? `<button type="button" class="icon receipt-del" data-del-kp="${f.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
+            </figure>`
+            : canKp ? `<label class="kp-plus kp-slot" title="${esc(t('designKpUpload'))}"><input type="file" class="kp-input" data-variant="${i + 1}" accept="image/jpeg,image/png,image/webp" hidden><span aria-hidden="true">+</span></label>`
+            : `<div class="kp-slot kp-slot-empty">—</div>`}
+          <div class="kp-var-name">${t('kpVariantN', { n: i + 1 })}</div></div>`).join('')}</div>`
+          : kpOld.length ? '' : `<div class="receipt-empty">${t('designKpNone')}</div>`}
         ${canKp ? `<div class="form-actions kp-send-row">${kpUnsent ? `<span class="muted small">${t('designKpUnsent', { n: kpUnsent })}</span>` : ''}<button type="button" class="primary" id="kp-send" ${kpUnsent ? '' : 'disabled'}>${t('designKpSend')}</button></div>` : ''}
       </div>
       <div class="card">
@@ -3967,24 +4063,39 @@
       </div>` : '';
     const fin = `
       ${confirmedCard}
-      ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_target ? 'designSentTo_' + d.design_target : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span></div>` : ''}
+      ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_targets.length ? 'designSentTo_' + sendKey(d.design_targets) : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span></div>` : ''}
       <div class="card">
-        <div class="photos-head"><h2>${t('designFinalTitle')}</h2>
-          ${canFinal ? `<label class="upload-btn"><input type="file" id="fin-input" accept=".cdr,application/pdf,image/*" multiple hidden>${t('designFinalUpload')}</label>` : ''}</div>
+        <h2>${t('designFinalTitle')}</h2>
         <div class="design-target">
           <span class="label">${t('designTarget')} *</span>
-          <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('designTarget'))}">
-            ${['printer', 'cutter'].map((x) => `<label class="${d.design_target === x ? 'on' : ''}"><input type="radio" name="d-target" value="${x}" ${d.design_target === x ? 'checked' : ''} ${canFinal ? '' : 'disabled'}> ${t('target_' + x)}</label>`).join('')}
+          <div class="segment yes-no" role="group" aria-label="${esc(t('designTarget'))}">
+            ${['printer', 'cutter'].map((x) => `<label class="${d.design_targets.includes(x) ? 'on' : ''}"><input type="checkbox" name="d-target" value="${x}" ${d.design_targets.includes(x) ? 'checked' : ''} ${canFinal ? '' : 'disabled'}> ${t('target_' + x)}</label>`).join('')}
           </div>
+          <p class="muted small">${t('designTargetBothHint')}</p>
         </div>
-        <p class="muted small">${t('designFinalHint')}</p>
-        <div class="muted small" id="fin-status"></div>
-        ${d.design_finals.length ? designFilesHtml(d.design_finals, designFileUrl, canFinal ? 'data-del-final' : '') : `<div class="receipt-empty">${t('designFinalNone')}</div>`}
-        ${d.design_finals.length || d.design_comment ? `<div class="design-comment">
-          <label for="d-comment">${t('designComment')}</label>
-          <textarea id="d-comment" rows="3" maxlength="3000" placeholder="${esc(t('designCommentPh'))}" ${canFinal ? '' : 'disabled'}>${esc(d.design_comment || '')}</textarea>
-          ${canFinal ? `<div class="form-actions"><button type="button" id="d-comment-save">${t('save')}</button></div>` : ''}
-        </div>` : ''}
+        ${(() => {
+          // Старые файлы без получателя — всем получателям
+          const common = d.design_finals.filter((f) => !f.target);
+          const kinds = ['printer', 'cutter'].filter((x) => d.design_targets.includes(x) || d.design_finals.some((f) => f.target === x));
+          return (common.length ? `<div class="fin-target"><h3>${t('designFinalCommon')}</h3>${designFilesHtml(common, designFileUrl, canFinal ? 'data-del-final' : '')}</div>` : '')
+            + (kinds.length ? kinds.map((x) => {
+              const files = d.design_finals.filter((f) => f.target === x), on = d.design_targets.includes(x);
+              const cm = x === 'cutter' ? d.design_comment_cut : d.design_comment;
+              return `<div class="fin-target ${on ? '' : 'off'}" data-fin="${x}">
+                <div class="photos-head"><h3>${t('designFilesFor_' + x)}</h3>
+                  ${canFinal && on ? `<label class="upload-btn"><input type="file" class="fin-input" data-target="${x}" accept=".cdr,.ai,application/pdf,image/*" multiple hidden>${t('designFinalUpload')}</label>` : ''}</div>
+                ${on ? '' : `<p class="muted small">${t('designTargetOff')}</p>`}
+                <p class="muted small">${t('designFinalHint')}</p>
+                <div class="muted small fin-status"></div>
+                ${files.length ? designFilesHtml(files, designFileUrl, canFinal ? 'data-del-final' : '') : `<div class="receipt-empty">${t('designFinalNone')}</div>`}
+                ${on || cm ? `<div class="design-comment">
+                  <label for="d-comment-${x}">${t('designCommentFor_' + x)}</label>
+                  <textarea id="d-comment-${x}" class="d-comment" data-target="${x}" rows="3" maxlength="3000" placeholder="${esc(t('designCommentPh'))}" ${canFinal ? '' : 'disabled'}>${esc(cm || '')}</textarea>
+                  ${canFinal ? `<div class="form-actions"><button type="button" class="d-comment-save" data-target="${x}">${t('save')}</button></div>` : ''}
+                </div>` : ''}
+              </div>`;
+            }).join('') : (common.length ? '' : `<div class="receipt-empty">${t('designTargetPick')}</div>`));
+        })()}
       </div>
       ${st === 'done' ? `<div class="card">
         ${d.notes.some((n) => n.kind === 'to_design') ? notesHtml(d.notes.filter((n) => n.kind === 'to_design')) : ''}
@@ -4012,8 +4123,12 @@
       if (sb) {
         sb.disabled = true;
         try {
-          const cm = main.querySelector('#d-comment');
-          if (cm && !cm.disabled && cm.value.trim() !== (d.design_comment || '')) await api('PUT', `/api/design/${d.id}/meta`, { comment: cm.value });
+          const cms = {};
+          main.querySelectorAll('.d-comment').forEach((cm) => {
+            const k = cm.dataset.target === 'cutter' ? 'comment_cut' : 'comment', was = cm.dataset.target === 'cutter' ? d.design_comment_cut : d.design_comment;
+            if (!cm.disabled && cm.value.trim() !== (was || '')) cms[k] = cm.value;
+          });
+          if (Object.keys(cms).length) await api('PUT', `/api/design/${d.id}/meta`, cms);
           await api('POST', `/api/design/${d.id}/stage`, { stage: sb.dataset.stage });
           refreshBadge();
           reload(sb.dataset.stage === 'done' ? 'final' : sb.dataset.stage);
@@ -4026,33 +4141,36 @@
         try { await api('DELETE', dk ? `/api/design/kp/${dk.dataset.delKp}` : `/api/design-files/${df.dataset.delFinal}`); route(); } catch (err) { fail(err); }
       }
     });
+    // Получатели: можно выбрать обоих — у каждого свои файлы и комментарий
     main.querySelectorAll('input[name="d-target"]').forEach((r) => r.addEventListener('change', async () => {
-      r.closest('.segment').querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
-      try { await api('PUT', `/api/design/${d.id}/meta`, { target: r.value }); d.design_target = r.value; toast(t('saved'));
-        const lb = main.querySelector('#step-label'), hn = main.querySelector('#step-hint');
-        if (lb) lb.textContent = t('designSendTo_' + r.value);
-        if (hn) hn.textContent = t('designSendTo_' + r.value + 'Hint'); } catch (err) { fail(err); }
+      const targets = [...main.querySelectorAll('input[name="d-target"]')].filter((x) => x.checked).map((x) => x.value);
+      try { await api('PUT', `/api/design/${d.id}/meta`, { targets }); toast(t('saved')); route(); }
+      catch (err) { r.checked = !r.checked; fail(err); }
     }));
     bindNoteBox(main, `/api/design/${d.id}/notes`);
-    main.querySelector('#d-comment-save')?.addEventListener('click', async () => {
-      const v = main.querySelector('#d-comment').value;
-      try { await api('PUT', `/api/design/${d.id}/meta`, { comment: v }); d.design_comment = v.trim(); toast(t('saved')); } catch (err) { fail(err); }
-    });
+    main.querySelectorAll('.d-comment-save').forEach((b) => b.addEventListener('click', async () => {
+      const x = b.dataset.target, v = main.querySelector(`#d-comment-${x}`).value;
+      try {
+        await api('PUT', `/api/design/${d.id}/meta`, x === 'cutter' ? { comment_cut: v } : { comment: v });
+        if (x === 'cutter') d.design_comment_cut = v.trim(); else d.design_comment = v.trim();
+        toast(t('saved'));
+      } catch (err) { fail(err); }
+    }));
     main.querySelector('#kp-send')?.addEventListener('click', async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
       try { const r = await api('POST', `/api/design/${d.id}/kp-send`, {}); toast(t('designKpSent', { n: r.sent })); route(); } catch (err) { b.disabled = false; fail(err); }
     });
-    main.querySelector('#kp-input')?.addEventListener('change', async (e) => {
-      const files = [...e.target.files]; e.target.value = '';
-      await uploadDesignFiles(`/api/design/${d.id}/kp`, files, main.querySelector('#kp-status'), { shrink: true });
+    main.querySelectorAll('.kp-input').forEach((inp) => inp.addEventListener('change', async (e) => {
+      const files = [...e.target.files].slice(0, 1); e.target.value = '';
+      await uploadDesignFiles(`/api/design/${d.id}/kp?variant=${Number(inp.dataset.variant)}`, files, main.querySelector('#kp-status'), { shrink: true });
       route();
-    });
-    main.querySelector('#fin-input')?.addEventListener('change', async (e) => {
+    }));
+    main.querySelectorAll('.fin-input').forEach((inp) => inp.addEventListener('change', async (e) => {
       const files = [...e.target.files]; e.target.value = '';
-      await uploadDesignFiles(`/api/design/${d.id}/final`, files, main.querySelector('#fin-status'));
+      await uploadDesignFiles(`/api/design/${d.id}/final?target=${inp.dataset.target}`, files, inp.closest('.fin-target').querySelector('.fin-status'));
       route();
-    });
+    }));
   }
 
   // ---------- Заказы на печать и заказы на резку (отдельные разделы) ----------
@@ -4124,10 +4242,9 @@
         <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}">✓ ${t('stepDone')}${next[0] === 'done' ? '' : `<span>→ ${t(next[1])}</span>`}</button>
       </div>` : '';
     // Только детали своего этапа: печатнику — «Детали заказа на печать» и «на плотерную резку», фрезеровщику — «Детали заказа на резку»
-    const withPlot = sec !== 'cut' && d.plot_need === 1 && !!d.plot_material;
     const detailsCard = `<div class="card">
-        ${withPlot ? '' : `<h2>${t(sec === 'cut' ? 'cutTitle' : 'printTitle')}</h2>`}
-        ${workDetailText(sec, d) ? `<dl class="kv">${prodDetailsKv(d, withPlot)}</dl>` : `<div class="receipt-empty">${t('workNoDetails')}</div>`}
+        <h2>${t(sec === 'cut' ? 'cutTitle' : 'printTitle')}</h2>
+        ${workDetailText(sec, d) ? `<dl class="kv">${prodDetailsKv(d, sec !== 'cut' && d.plot_need === 1 && !!d.plot_material)}</dl>` : `<div class="receipt-empty">${t('workNoDetails')}</div>`}
       </div>`;
     const info = `
       ${detailsCard}
@@ -4195,7 +4312,7 @@
   // ---------- Маршрутизация ----------
   // Какой раздел нужен для страницы
   const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^design(-order)?(\/|$)/.test(h) ? 'design' : /^print(-order)?(\/|$)/.test(h) ? 'print' : /^cut(-order)?(\/|$)/.test(h) ? 'cut' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
-    : h === 'callcenter' ? 'callcenter' : h === 'clients' ? 'clients' : /^template(\/\d+)?$/.test(h) ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
+    : h === 'callcenter' ? 'callcenter' : h === 'clients' || /^client\//.test(h) ? 'clients' : /^template(\/\d+)?$/.test(h) ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
@@ -4224,6 +4341,7 @@
       else if (h === 'callcenter') await viewCallCenter();
       else if (h === 'done') { await viewDone(); markSeen('done'); }
       else if (h === 'clients') await viewClients();
+      else if (/^client\/.+/.test(h)) await viewClient(decodeURIComponent(h.slice(7)));
       else if (h === 'calc') await viewCalculator();
       else if (/^template\/\d+$/.test(h)) await viewTemplateSheet(Number(h.split('/')[1]));
       else if (h === 'template') await viewTemplate();
@@ -4236,7 +4354,7 @@
       else if (has('leads')) location.hash = '#/leads';
       else await viewProfile();
     } catch (err) {
-      if (err.code === 'not_found') { toast(t('err_not_found'), true); location.hash = homeHash(); }
+      if (err.code === 'not_found') { toast(t('err_not_found'), true); location.hash = /^client\//.test(h) && has('clients') ? '#/clients' : homeHash(); }
       else if (err.code === 'forbidden') { toast(t('err_forbidden'), true); if (location.hash !== homeHash()) location.hash = homeHash(); }
       else fail(err);
     }
