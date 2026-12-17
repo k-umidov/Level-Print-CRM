@@ -2208,8 +2208,8 @@
         <div><h1>${t('leadsTitle')}</h1>${won + lost ? `<div class="muted">${t('conversion', { p: Math.round(won * 100 / (won + lost)), won, total: won + lost })}</div>` : ''}</div>
         <div class="actions">${has('callcenter') ? `<a class="btn-link primary" href="#/callcenter">+ ${t('newLeadTitle')}</a>` : ''}</div>
       </div>
-      <nav class="tabs" role="tablist">
-        ${LEAD_FILTERS.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}${f === LEAD_STAGE_FILTERS[0] ? ' tab-sep' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(base.filter(fits(f)).filter((l) => l.unseen_tab).length) : ''}</a>`; }).join('')}
+      <nav class="tabs tabs-groups" role="tablist">
+        ${[['tabGroupStatus', LEAD_FILTERS.filter((f) => !LEAD_STAGE_FILTERS.includes(f))], ['tabGroupStage', LEAD_STAGE_FILTERS]].map(([g, list]) => `<div class="tab-group"><div class="tab-group-label">${t(g)}</div><div class="tab-group-items">${list.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(base.filter(fits(f)).filter((l) => l.unseen_tab).length) : ''}</a>`; }).join('')}</div></div>`).join('')}
       </nav>
       <div class="card">
         <div class="toolbar">
