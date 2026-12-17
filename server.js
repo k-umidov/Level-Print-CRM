@@ -2201,6 +2201,35 @@ route('GET', '/api/design-files/:id', (req, p, res) => {
   });
   fs.createReadStream(full).pipe(res);
 });
+// Готовый PDF / картинка для сохранения на телефоне: файл ненадолго лежит в памяти и отдаётся обычной ссылкой
+// (Safari на iPhone и встроенные браузеры Telegram / Instagram не сохраняют файлы, созданные в странице)
+const TMP_FILES = new Map();
+const TMP_TYPES = { 'application/pdf': '.pdf', 'image/png': '.png', 'image/jpeg': '.jpg' };
+route('POST', '/api/tmp-file', async (req) => {
+  const u = requireUser(req);
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  if (!TMP_TYPES[mime]) throw new HttpError(415, 'bad_type');
+  const data = await readUpload(req, 40 * 1024 * 1024);
+  const now = Date.now();
+  for (const [k, f] of TMP_FILES) if (f.exp < now) TMP_FILES.delete(k);
+  while (TMP_FILES.size >= 30) TMP_FILES.delete(TMP_FILES.keys().next().value);
+  const name = (uploadName(req) || `file${TMP_TYPES[mime]}`).replace(/["\\\r\n\/]/g, '');
+  const id = crypto.randomInt(1e14, 2.8e14);
+  TMP_FILES.set(id, { data, mime, name, user: u.id, exp: now + 10 * 60 * 1000 });
+  return { url: `/api/tmp-file/${id}` };
+});
+route('GET', '/api/tmp-file/:id', (req, p, res) => {
+  const u = requireUser(req);
+  const f = TMP_FILES.get(p.id);
+  if (!f || f.exp < Date.now() || f.user !== u.id) throw new HttpError(404, 'not_found');
+  const ascii = f.name.replace(/[^\x20-\x7e]/g, '_');
+  res.writeHead(200, {
+    'Content-Type': f.mime, 'Content-Length': f.data.length, 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Content-Disposition': `attachment; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(f.name)}`,
+  });
+  res.end(f.data);
+});
 route('DELETE', '/api/design-files/:id', (req, p) => {
   const u = requireUser(req);
   const f = db.prepare('SELECT * FROM lead_design_files WHERE id = ?').get(p.id);
@@ -2677,7 +2706,7 @@ async function handle(req, res) {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (!pathname.startsWith('/api/')) return serveStatic(req, res);
   // Запросы, меняющие данные, принимаем только как JSON — это защищает от подделки форм с чужих сайтов
-  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos|final-receipt|design-files)$/.test(pathname) || /^\/api\/design\/\d+\/(kp|final)$/.test(pathname) || /^\/api\/work\/\d+\/result$/.test(pathname) || /^\/api\/lead-notes\/\d+\/files$/.test(pathname) || /^\/api\/leads\/\d+\/install-photos$/.test(pathname) || pathname === '/api/profile/avatar');
+  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos|final-receipt|design-files)$/.test(pathname) || /^\/api\/design\/\d+\/(kp|final)$/.test(pathname) || /^\/api\/work\/\d+\/result$/.test(pathname) || /^\/api\/lead-notes\/\d+\/files$/.test(pathname) || /^\/api\/leads\/\d+\/install-photos$/.test(pathname) || pathname === '/api/profile/avatar' || pathname === '/api/tmp-file');
   if (req.method !== 'GET' && !isPhotoUpload && !(req.headers['content-type'] || '').includes('application/json')) {
     return send(res, 415, { error: 'json_only' });
   }

@@ -593,16 +593,10 @@
         <div class="of-actions"><button class="primary" id="of-pdf">${t('ofSavePdf')}</button></div>
       </div>
       <div class="offer-wrap">${offerSheetHtml(o)}</div>`;
-    body.querySelector('#of-pdf').addEventListener('click', async (e) => {
-      const btn = e.currentTarget, label = btn.textContent;
-      btn.disabled = true; btn.textContent = t('ofPdfMaking');
-      try {
-        const slug = String(project.name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-        downloadBlob(await offerPdfBlob(o), `${o.lang === 'uz' ? 'TT' : 'КП'}-${project.number}${slug ? '-' + slug : ''}.pdf`);
-        toast(t('ofPdfSaved'));
-      } catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
-      finally { btn.disabled = false; btn.textContent = label; }
-    });
+    bindSaveButton(body.querySelector('#of-pdf'), async () => {
+      const slug = String(project.name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+      return { blob: await offerPdfBlob(o), name: `${o.lang === 'uz' ? 'TT' : 'KP'}-${project.number}${slug ? '-' + slug : ''}.pdf`, title: t('ofSavePdf') };
+    }, 'ofPdfSaved');
   }
 
   // ---------- Поиск: понимает кириллицу и латиницу и прощает опечатки в гласных ----------
@@ -1486,6 +1480,8 @@
       sheet.style.margin = '0';
       await waitImages(sheet);
       if (o.fitOne !== false) layoutForA4(sheet, fitWidthFactor(sheet));
+      // iPhone рисует холст не больше ~16,7 млн точек — иначе PDF пустой или не создаётся
+      scale = Math.min(scale, Math.sqrt(14e6 / Math.max(1, sheet.offsetWidth * sheet.offsetHeight)));
       return await window.html2canvas(sheet, {
         scale, backgroundColor: '#ffffff', useCORS: true, logging: false,
         width: sheet.offsetWidth, height: sheet.offsetHeight, windowWidth: sheet.offsetWidth + 40, scrollX: 0, scrollY: 0,
@@ -1521,14 +1517,53 @@
   }
   // Картинка: на телефоне открываем меню «Поделиться» (там «Сохранить изображение» в Фото),
   // иначе (или если меню недоступно) — обычное скачивание файла
-  async function saveImage(blob, name, title) {
-    const file = new File([blob], name, { type: blob.type });
-    const phone = window.matchMedia('(max-width: 800px), (pointer: coarse)').matches;
-    if (phone && navigator.canShare && navigator.canShare({ files: [file] })) {
-      try { await navigator.share({ files: [file], title }); return; }
-      catch (err) { if (err && err.name === 'AbortError') return; }
+  const isPhone = () => window.matchMedia('(max-width: 800px), (pointer: coarse)').matches;
+  // Имя файла латиницей: телефоны теряют кириллическое имя — файл приходит как «download» без .pdf и не открывается
+  const TRANSLIT = { а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'yo', ж: 'zh', з: 'z', и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r', с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch', ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya', ў: 'o', қ: 'q', ғ: 'g', ҳ: 'h' };
+  const latinName = (name) => name.replace(/[\u0400-\u04ff]/g, (ch) => { const l = TRANSLIT[ch.toLowerCase()] ?? ''; return ch === ch.toLowerCase() ? l : l.charAt(0).toUpperCase() + l.slice(1); })
+    .replace(/[^\w.\-]+/g, '-').replace(/-{2,}/g, '-');
+  // Сохранить готовый файл. Вызывать прямо по нажатию: на телефоне — меню «Поделиться» («Сохранить в Файлы» / «Фото»),
+  // если его нет — файл отдаёт сервер обычной ссылкой (работает в Safari и во встроенных браузерах Telegram),
+  // на компьютере — обычное скачивание
+  async function saveFile(blob, name, title) {
+    name = latinName(name);
+    if (isPhone()) {
+      const file = new File([blob], name, { type: blob.type });
+      if (navigator.canShare && navigator.canShare({ files: [file] })) {
+        try { await navigator.share({ files: [file], title }); return 'shared'; }
+        catch (err) { if (err && err.name === 'AbortError') return 'cancel'; }
+      }
+      try {
+        const r = await fetch('/api/tmp-file', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': blob.type, 'X-File-Name': encodeURIComponent(name) }, body: blob });
+        const j = await r.json();
+        if (r.ok && j.url) { location.assign(j.url); return 'link'; }
+      } catch {}
     }
     downloadBlob(blob, name);
+    return 'download';
+  }
+  // Кнопка «Сохранить»: файл готовится несколько секунд, а iPhone открывает «Поделиться» только сразу после нажатия.
+  // Поэтому на телефоне — два нажатия: «Сохранить» (готовим) → «Готово — нажмите, чтобы сохранить» (сохраняем)
+  function bindSaveButton(btn, make, doneKey) {
+    const label = btn.textContent;
+    let ready = null;
+    const reset = () => { ready = null; btn.textContent = label; btn.classList.remove('save-ready'); };
+    btn.addEventListener('click', async () => {
+      if (ready && Date.now() - ready.at < 5 * 60 * 1000) {
+        const r = await saveFile(ready.blob, ready.name, ready.title);
+        if (r !== 'cancel') { reset(); toast(t(doneKey)); }
+        return;
+      }
+      btn.disabled = true; btn.textContent = t('ofPdfMaking');
+      try {
+        const f = await make();
+        if (!f) { reset(); return; }
+        if (isPhone()) { ready = { ...f, at: Date.now() }; btn.textContent = t('fileReadyTap'); btn.classList.add('save-ready'); toast(t('fileReadyTap')); }
+        else { reset(); await saveFile(f.blob, f.name, f.title); toast(t(doneKey)); }
+      } catch (err) { console.error(err); reset(); toast(t('ofPdfFailed'), true); }
+      finally { btn.disabled = false; }
+    });
+    return reset;
   }
   function downloadBlob(blob, name) {
     const url = URL.createObjectURL(blob);
@@ -1546,7 +1581,7 @@
     const ctx = () => ({ items: project.items, margin: project.margin, vat_on: project.vat_on, regNo: project.number, to: project.client_name, name: project.name, executor: project.executor, executorPhone: project.executorPhone });
     let o = buildOffer(saved, ctx());
     const rebuild = () => { o = buildOffer(offerToSave(o), ctx()); };
-    let view = 'edit', saveTimer = null;
+    let view = 'edit', saveTimer = null, pdfReset = () => {};
     body.innerHTML = `
       <div class="offer-bar no-print">
         <div class="segment" style="margin:0">
@@ -1583,7 +1618,7 @@
         status.textContent = t('savedAt', { time: new Date().toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }) });
       } catch (err) { status.textContent = ''; fail(err); }
     };
-    const saveSoon = () => { status.textContent = t('unsaved'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); };
+    const saveSoon = () => { pdfReset(); status.textContent = t('unsaved'); clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); };
     // Номер, клиент и дата фиксируются при первом открытии КП
     // (у закрытой отказом заявки КП только просматривается — сервер не даст его сохранить)
     if (!cfg.closed && (!project.offer || !saved.date || !saved.regNo)) saveSoon();
@@ -1865,17 +1900,13 @@
     fitEl.addEventListener('change', () => { o.fitOne = fitEl.checked; saveSoon(); });
     const pdfName = () => {
       const slug = String(project.name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
-      return `${o.lang === 'uz' ? 'TT' : 'КП'}-${project.number}${slug ? '-' + slug : ''}.pdf`;
+      return `${o.lang === 'uz' ? 'TT' : 'KP'}-${project.number}${slug ? '-' + slug : ''}.pdf`;
     };
-    body.querySelector('#of-pdf').addEventListener('click', async (e) => {
-      const btn = e.currentTarget, label = btn.textContent;
-      { const pc = priceCheck(o); if (!pc.ok) { toast(t('ofPriceDiff', { s: money(pc.entered), total: money(pc.target), d: money(round2(pc.target - pc.entered)) }), true); return; } }
+    pdfReset = bindSaveButton(body.querySelector('#of-pdf'), async () => {
+      { const pc = priceCheck(o); if (!pc.ok) { toast(t('ofPriceDiff', { s: money(pc.entered), total: money(pc.target), d: money(round2(pc.target - pc.entered)) }), true); return null; } }
       if (saveTimer) await save();
-      btn.disabled = true; btn.textContent = t('ofPdfMaking');
-      try { downloadBlob(await offerPdfBlob(o), pdfName()); toast(t('ofPdfSaved')); }
-      catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
-      finally { btn.disabled = false; btn.textContent = label; }
-    });
+      return { blob: await offerPdfBlob(o), name: pdfName(), title: t('ofSavePdf') };
+    }, 'ofPdfSaved');
     draw();
     return { flush: async () => { if (saveTimer) await save(); }, priceOk: () => priceCheck(o).ok };
   }
@@ -3427,14 +3458,13 @@
     sheetEl.classList.add('fixed');
     const fit = () => { if (!wrap.isConnected) { window.removeEventListener('resize', fit); return; } sheetEl.style.zoom = Math.min(1, wrap.clientWidth / 1100); };
     fit(); window.addEventListener('resize', fit);
-    main.querySelector('#tpl-pdf').addEventListener('click', (e) => busy(e.currentTarget, async () => {
+    bindSaveButton(main.querySelector('#tpl-pdf'), async () => {
       // Бланк сохраняется обычной картинкой PNG (без потери качества), в той же раскладке, что на компьютере
       const canvas = await renderSheet(2);
       const blob = await new Promise((r) => canvas.toBlob(r, 'image/png'));
       if (!blob) throw new Error('image');
-      await saveImage(blob, `${t('templateFile')}-${d.code}.png`, t('templateShareTitle'));
-      toast(t('templateImgSaved'));
-    }));
+      return { blob, name: `${t('templateFile')}-${d.code}.png`, title: t('templateShareTitle') };
+    }, 'templateImgSaved');
 
   }
 
