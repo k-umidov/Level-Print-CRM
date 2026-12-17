@@ -404,9 +404,10 @@
             ${ld.design_kp.length ? designFilesHtml(ld.design_kp, leadPhotoUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
           </div>
           <div class="pj-prod-col">
-            <div class="pj-prod-head"><b>${t('pjDesignFinal')}</b>${ld.design_target ? `<span class="muted small">→ ${t('target_' + ld.design_target)}</span>` : ''}</div>
+            <div class="pj-prod-head"><b>${t('pjDesignFinal')}</b>${(ld.design_targets || []).length ? `<span class="muted small">→ ${ld.design_targets.map((x) => t('target_' + x)).join(', ')}</span>` : ''}</div>
             ${ld.design_finals.length ? designFilesHtml(ld.design_finals, designFileUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
-            ${ld.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFrom')}</div>${esc(ld.design_comment)}</div>` : ''}
+            ${ld.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFor_printer')}</div>${esc(ld.design_comment)}</div>` : ''}
+            ${ld.design_comment_cut ? `<div class="note"><div class="muted small">${t('designCommentFor_cutter')}</div>${esc(ld.design_comment_cut)}</div>` : ''}
           </div>
           <div class="pj-prod-col">
             <div class="pj-prod-head"><b>${t(ld.design_target === 'cutter' ? 'pjCutResult' : 'pjPrintResult')}</b>${ld.prod_status ? workTag(ld.prod_status) : ''}</div>
@@ -1381,7 +1382,7 @@
       [c.inn && `${d('inn')}: ${c.inn}`, c.oked && `${d('oked')}: ${c.oked}`, c.phone, c.site].filter(Boolean).join(' · '),
     ].filter(Boolean);
     // В документ попадают только загруженные изображения; пустые места не показываются
-    const shown = (o.images || []).filter((im) => im.photo_id);
+    const shown = (o.images || []).filter((im) => im.photo_id && !im.hidden);
     const imgs = shown.map((im) => `
       <figure class="of-img"><img src="${esc(offerPhotoUrl(im.photo_id))}" alt=""></figure>`).join('');
     return `
@@ -1767,11 +1768,19 @@
       }));
 
       // Изображения
-      // Менеджер отмечает галочкой изображения, которые выбрал клиент; неотмеченные при отправке дизайнеру убираются из КП
+      // Менеджер отмечает галочкой вариант, который выбрал клиент: в КП сразу остаётся только он,
+      // остальные изображения не удаляются — они скрыты (hidden) и остаются здесь, выбор можно поменять
       const picking = !!cfg.designConfirm;
-      const picked = new Set(picking ? (cfg.designConfirm.ids || []).map(Number).slice(0, 1) : []);
-      const varOf = (im) => (cfg.designConfirm && cfg.designConfirm.variants ? cfg.designConfirm.variants[pidOf(im)] : null);
       const pidOf = (im) => Number(photoNo(im.photo_id));
+      const shownNow = o.images.filter((im) => im.photo_id && !im.hidden);
+      const picked = new Set(!picking ? [] : o.images.some((im) => im.hidden) && shownNow.length ? [pidOf(shownNow[0])]
+        : (cfg.designConfirm.ids || []).map(Number).filter((x) => o.images.some((im) => pidOf(im) === x)).slice(0, 1));
+      const applyPick = () => {
+        if (!picking) return;
+        o.images.forEach((im) => { if (picked.size && !picked.has(pidOf(im))) im.hidden = true; else delete im.hidden; });
+      };
+      if (picking && picked.size && o.images.some((im) => !im.hidden !== picked.has(pidOf(im)))) { applyPick(); saveSoon(); }
+      const varOf = (im) => (cfg.designConfirm && cfg.designConfirm.variants ? cfg.designConfirm.variants[pidOf(im)] : null);
       const drawPick = () => {
         const b = area.querySelector('#of-confirm');
         if (!b) return;
@@ -1782,7 +1791,8 @@
       const drawSlots = () => {
         o.images = o.images.filter((im) => im.photo_id);
         area.querySelector('#of-slots').innerHTML = o.images.length ? o.images.map((im, i) => `
-          <figure class="of-photo ${picking ? 'pickable' : ''} ${picking && picked.has(pidOf(im)) ? 'picked' : ''}" data-i="${i}">
+          <figure class="of-photo ${picking ? 'pickable' : ''} ${picking && picked.has(pidOf(im)) ? 'picked' : ''} ${im.hidden ? 'off' : ''}" data-i="${i}">
+            ${im.hidden ? `<span class="ph-off">${t('ofNotInKp')}</span>` : ''}
             <img src="${esc(cfg.photoUrl(photoNo(im.photo_id)))}" alt="">
             ${picking && varOf(im) ? `<span class="ph-var">${t('kpVariantN', { n: varOf(im) })}</span>` : ''}
             ${picking ? `<button type="button" class="ph-pick" data-pick role="radio" aria-checked="${picked.has(pidOf(im))}" title="${esc(t('ofPick'))}" aria-label="${esc(t('ofPick'))}">✓</button>` : ''}
@@ -1798,11 +1808,10 @@
         const b = e.currentTarget;
         const keep = o.images.filter((im) => picked.has(pidOf(im)));
         if (!keep.length) { toast(t('err_design_confirm_empty'), true); return; }
-        const drop = o.images.filter((im) => !picked.has(pidOf(im)));
         b.disabled = true;
         try {
-          // Невыбранные — из КП (файлы дизайнера остаются у дизайнера)
-          o.images = keep; drop.forEach((im) => dropPhoto(im.photo_id)); drawSlots();
+          // Невыбранные не удаляются — они уже скрыты из КП
+          applyPick(); drawSlots();
           await save(); await cfg.designConfirm.send(keep.map(pidOf)); toast(t('ofConfirmed')); route();
         } catch (err) { b.disabled = false; fail(err); }
       });
@@ -1814,12 +1823,8 @@
           const was = picked.has(id);
           picked.clear();
           if (!was) picked.add(id);
-          slots.querySelectorAll('.of-photo').forEach((f) => {
-            const on = picked.has(pidOf(o.images[Number(f.dataset.i)]));
-            f.classList.toggle('picked', on);
-            f.querySelector('[data-pick]')?.setAttribute('aria-checked', on);
-          });
-          drawPick();
+          // Выбранный вариант сразу в КП, остальные скрыты (не удалены)
+          applyPick(); drawSlots(); save();
           return;
         }
         if (!fig || !e.target.closest('[data-drop]')) return;
@@ -2473,7 +2478,8 @@
   // Детали этапа одной строкой: «Баннер · 3,2 м» / «Акрил — Акрил 3 мм» / «Фомекс · 10 мм»
   const workDetailText = (sec, d) => (sec === 'cut'
     ? (d.cut_need === 1 && d.cut_material ? `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${cutItemText(d)}` : ''}${d.cut_thickness ? ` · ${t('mmN', { n: d.cut_thickness })}` : ''}` : '')
-    : (d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}` : ''));
+    : [d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}` : '',
+      d.plot_need === 1 && d.plot_material ? `${t('plotShort')}: ${t('plmat_' + d.plot_material)}${d.plot_item ? ` — ${colorText(d.plot_item)}` : ''}${d.plot_width ? ` · ${widthText(d.plot_width)}` : ''}` : ''].filter(Boolean).join(' · '));
   // Строки для дизайнера и производства: «Печать: Баннер, 3,2 м», «Резка: Акрил — …»
   // heads — заголовки «Детали заказа на печать / резку / плотерную резку» (у дизайнера все три в одном списке)
   function prodDetailsKv(d, heads = true) {
@@ -2686,11 +2692,12 @@
             </div>
             ${lead.design_status ? `<div class="wide design-send">
               ${lead.design_status ? `<div class="design-state"><span class="tag ${lead.design_status === 'done' ? 'ok' : lead.design_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('designStatusLabel')}: ${t('dst_' + lead.design_status)}</span> <span class="muted small">${t('designSent', { d: when(lead.design_sent_at) })}${lead.designer_name ? ' · ' + esc(lead.designer_name) : ''}</span></div>
-                ${lead.design_target ? `<div class="small" style="margin-top:6px">${t('designTarget')}: <b>${t('target_' + lead.design_target)}</b></div>` : ''}
+                ${lead.design_target ? `<div class="small" style="margin-top:6px">${t('designTarget')}: <b>${(lead.design_targets || lead.design_target).split(',').filter(Boolean).map((x) => t('target_' + x)).join(', ')}</b></div>` : ''}
                 ${lead.prod_status ? `<div class="design-state" style="margin-top:8px"><span class="tag ${lead.prod_status === 'done' ? 'ok' : lead.prod_status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('target_' + lead.design_target)}: ${t('pst_' + lead.prod_status)}</span>${lead.worker_name ? ` <span class="muted small">${esc(lead.worker_name)}</span>` : ''}</div>` : ''}
                 ${(lead.prod_extra || []).map((x) => `<div class="design-state" style="margin-top:6px"><span class="tag ${x.status === 'done' ? 'ok' : x.status === 'new' ? 'lead-new' : 'lead-in_work'}">${t('target_' + (x.kind === 'cutter' ? 'cutter' : 'printer'))}: ${t('pst_' + x.status)}</span></div>`).join('')}
                 ${(lead.prod_results || []).length ? `<div class="muted small" style="margin-top:10px">${t('resultTitle')}</div>${designFilesHtml(lead.prod_results, designFileUrl)}` : ''}
-                ${lead.design_comment ? `<div class="note"><div class="muted small">${t('designComment')}</div>${esc(lead.design_comment)}</div>` : ''}
+                ${lead.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFor_printer')}</div>${esc(lead.design_comment)}</div>` : ''}
+                ${lead.design_comment_cut ? `<div class="note"><div class="muted small">${t('designCommentFor_cutter')}</div>${esc(lead.design_comment_cut)}</div>` : ''}
                 ${(lead.design_kp || []).length || (lead.design_finals || []).length ? `<div class="muted small" style="margin-top:10px">${t('designFromDesigner')}</div>${designFilesHtml(lead.design_kp || [], leadPhotoUrl)}${designFilesHtml(lead.design_finals || [], designFileUrl)}` : ''}
                 ${notesHtml(lead.notes)}
                 ${can && lead.status !== 'lost' ? noteBoxHtml(false) : ''}`
@@ -3984,6 +3991,8 @@
     const n = (v) => String(v).replace('.', ',');
     return `${n(d.size_w)} × ${n(d.size_h)} м` + (d.size_extra === 1 && d.size2_w > 0 && d.size2_h > 0 ? ` + ${n(d.size2_w)} × ${n(d.size2_h)} см` : '');
   }
+  // Кому отправить финальный файл: printer / cutter / both / none
+  const sendKey = (ts) => (!ts || !ts.length ? 'none' : ts.length > 1 ? 'both' : ts[0]);
   async function viewDesignOrder(id, tab) {
     const d = await api('GET', `/api/design/${id}`);
     const st = d.design_status;
@@ -3994,7 +4003,7 @@
     // Кнопка внизу этапа: «Готов дизайн к КП» → «Готов финальный дизайн» → «Дизайн готов»
     const next = tab === 'info' && st === 'new' ? ['kp', 'designNextKp']
       : tab === 'kp' && st === 'kp' ? ['final', 'designNextFinal']
-        : tab === 'final' && st === 'final' ? ['done', 'designSendTo_' + (d.design_target || 'none')] : null;
+        : tab === 'final' && st === 'final' ? ['done', 'designSendTo_' + sendKey(d.design_targets)] : null;
     const blockFinal = next && next[0] === 'final' ? (!d.design_confirmed_at ? 'designWaitConfirm' : !(d.paid_pct > 0) ? 'designWaitPay' : '') : '';
     const nextHtml = next ? `<div class="card step-next">
         <div class="muted small" id="step-hint">${t((blockFinal || next[1]) + 'Hint')}</div>
@@ -4054,24 +4063,39 @@
       </div>` : '';
     const fin = `
       ${confirmedCard}
-      ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_target ? 'designSentTo_' + d.design_target : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span></div>` : ''}
+      ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_targets.length ? 'designSentTo_' + sendKey(d.design_targets) : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span></div>` : ''}
       <div class="card">
-        <div class="photos-head"><h2>${t('designFinalTitle')}</h2>
-          ${canFinal ? `<label class="upload-btn"><input type="file" id="fin-input" accept=".cdr,.ai,application/pdf,image/*" multiple hidden>${t('designFinalUpload')}</label>` : ''}</div>
+        <h2>${t('designFinalTitle')}</h2>
         <div class="design-target">
           <span class="label">${t('designTarget')} *</span>
-          <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('designTarget'))}">
-            ${['printer', 'cutter'].map((x) => `<label class="${d.design_target === x ? 'on' : ''}"><input type="radio" name="d-target" value="${x}" ${d.design_target === x ? 'checked' : ''} ${canFinal ? '' : 'disabled'}> ${t('target_' + x)}</label>`).join('')}
+          <div class="segment yes-no" role="group" aria-label="${esc(t('designTarget'))}">
+            ${['printer', 'cutter'].map((x) => `<label class="${d.design_targets.includes(x) ? 'on' : ''}"><input type="checkbox" name="d-target" value="${x}" ${d.design_targets.includes(x) ? 'checked' : ''} ${canFinal ? '' : 'disabled'}> ${t('target_' + x)}</label>`).join('')}
           </div>
+          <p class="muted small">${t('designTargetBothHint')}</p>
         </div>
-        <p class="muted small">${t('designFinalHint')}</p>
-        <div class="muted small" id="fin-status"></div>
-        ${d.design_finals.length ? designFilesHtml(d.design_finals, designFileUrl, canFinal ? 'data-del-final' : '') : `<div class="receipt-empty">${t('designFinalNone')}</div>`}
-        ${d.design_finals.length || d.design_comment ? `<div class="design-comment">
-          <label for="d-comment">${t('designComment')}</label>
-          <textarea id="d-comment" rows="3" maxlength="3000" placeholder="${esc(t('designCommentPh'))}" ${canFinal ? '' : 'disabled'}>${esc(d.design_comment || '')}</textarea>
-          ${canFinal ? `<div class="form-actions"><button type="button" id="d-comment-save">${t('save')}</button></div>` : ''}
-        </div>` : ''}
+        ${(() => {
+          // Старые файлы без получателя — всем получателям
+          const common = d.design_finals.filter((f) => !f.target);
+          const kinds = ['printer', 'cutter'].filter((x) => d.design_targets.includes(x) || d.design_finals.some((f) => f.target === x));
+          return (common.length ? `<div class="fin-target"><h3>${t('designFinalCommon')}</h3>${designFilesHtml(common, designFileUrl, canFinal ? 'data-del-final' : '')}</div>` : '')
+            + (kinds.length ? kinds.map((x) => {
+              const files = d.design_finals.filter((f) => f.target === x), on = d.design_targets.includes(x);
+              const cm = x === 'cutter' ? d.design_comment_cut : d.design_comment;
+              return `<div class="fin-target ${on ? '' : 'off'}" data-fin="${x}">
+                <div class="photos-head"><h3>${t('designFilesFor_' + x)}</h3>
+                  ${canFinal && on ? `<label class="upload-btn"><input type="file" class="fin-input" data-target="${x}" accept=".cdr,.ai,application/pdf,image/*" multiple hidden>${t('designFinalUpload')}</label>` : ''}</div>
+                ${on ? '' : `<p class="muted small">${t('designTargetOff')}</p>`}
+                <p class="muted small">${t('designFinalHint')}</p>
+                <div class="muted small fin-status"></div>
+                ${files.length ? designFilesHtml(files, designFileUrl, canFinal ? 'data-del-final' : '') : `<div class="receipt-empty">${t('designFinalNone')}</div>`}
+                ${on || cm ? `<div class="design-comment">
+                  <label for="d-comment-${x}">${t('designCommentFor_' + x)}</label>
+                  <textarea id="d-comment-${x}" class="d-comment" data-target="${x}" rows="3" maxlength="3000" placeholder="${esc(t('designCommentPh'))}" ${canFinal ? '' : 'disabled'}>${esc(cm || '')}</textarea>
+                  ${canFinal ? `<div class="form-actions"><button type="button" class="d-comment-save" data-target="${x}">${t('save')}</button></div>` : ''}
+                </div>` : ''}
+              </div>`;
+            }).join('') : (common.length ? '' : `<div class="receipt-empty">${t('designTargetPick')}</div>`));
+        })()}
       </div>
       ${st === 'done' ? `<div class="card">
         ${d.notes.some((n) => n.kind === 'to_design') ? notesHtml(d.notes.filter((n) => n.kind === 'to_design')) : ''}
@@ -4099,8 +4123,12 @@
       if (sb) {
         sb.disabled = true;
         try {
-          const cm = main.querySelector('#d-comment');
-          if (cm && !cm.disabled && cm.value.trim() !== (d.design_comment || '')) await api('PUT', `/api/design/${d.id}/meta`, { comment: cm.value });
+          const cms = {};
+          main.querySelectorAll('.d-comment').forEach((cm) => {
+            const k = cm.dataset.target === 'cutter' ? 'comment_cut' : 'comment', was = cm.dataset.target === 'cutter' ? d.design_comment_cut : d.design_comment;
+            if (!cm.disabled && cm.value.trim() !== (was || '')) cms[k] = cm.value;
+          });
+          if (Object.keys(cms).length) await api('PUT', `/api/design/${d.id}/meta`, cms);
           await api('POST', `/api/design/${d.id}/stage`, { stage: sb.dataset.stage });
           refreshBadge();
           reload(sb.dataset.stage === 'done' ? 'final' : sb.dataset.stage);
@@ -4113,18 +4141,21 @@
         try { await api('DELETE', dk ? `/api/design/kp/${dk.dataset.delKp}` : `/api/design-files/${df.dataset.delFinal}`); route(); } catch (err) { fail(err); }
       }
     });
+    // Получатели: можно выбрать обоих — у каждого свои файлы и комментарий
     main.querySelectorAll('input[name="d-target"]').forEach((r) => r.addEventListener('change', async () => {
-      r.closest('.segment').querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
-      try { await api('PUT', `/api/design/${d.id}/meta`, { target: r.value }); d.design_target = r.value; toast(t('saved'));
-        const lb = main.querySelector('#step-label'), hn = main.querySelector('#step-hint');
-        if (lb) lb.textContent = t('designSendTo_' + r.value);
-        if (hn) hn.textContent = t('designSendTo_' + r.value + 'Hint'); } catch (err) { fail(err); }
+      const targets = [...main.querySelectorAll('input[name="d-target"]')].filter((x) => x.checked).map((x) => x.value);
+      try { await api('PUT', `/api/design/${d.id}/meta`, { targets }); toast(t('saved')); route(); }
+      catch (err) { r.checked = !r.checked; fail(err); }
     }));
     bindNoteBox(main, `/api/design/${d.id}/notes`);
-    main.querySelector('#d-comment-save')?.addEventListener('click', async () => {
-      const v = main.querySelector('#d-comment').value;
-      try { await api('PUT', `/api/design/${d.id}/meta`, { comment: v }); d.design_comment = v.trim(); toast(t('saved')); } catch (err) { fail(err); }
-    });
+    main.querySelectorAll('.d-comment-save').forEach((b) => b.addEventListener('click', async () => {
+      const x = b.dataset.target, v = main.querySelector(`#d-comment-${x}`).value;
+      try {
+        await api('PUT', `/api/design/${d.id}/meta`, x === 'cutter' ? { comment_cut: v } : { comment: v });
+        if (x === 'cutter') d.design_comment_cut = v.trim(); else d.design_comment = v.trim();
+        toast(t('saved'));
+      } catch (err) { fail(err); }
+    }));
     main.querySelector('#kp-send')?.addEventListener('click', async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
@@ -4135,11 +4166,11 @@
       await uploadDesignFiles(`/api/design/${d.id}/kp?variant=${Number(inp.dataset.variant)}`, files, main.querySelector('#kp-status'), { shrink: true });
       route();
     }));
-    main.querySelector('#fin-input')?.addEventListener('change', async (e) => {
+    main.querySelectorAll('.fin-input').forEach((inp) => inp.addEventListener('change', async (e) => {
       const files = [...e.target.files]; e.target.value = '';
-      await uploadDesignFiles(`/api/design/${d.id}/final`, files, main.querySelector('#fin-status'));
+      await uploadDesignFiles(`/api/design/${d.id}/final?target=${inp.dataset.target}`, files, inp.closest('.fin-target').querySelector('.fin-status'));
       route();
-    });
+    }));
   }
 
   // ---------- Заказы на печать и заказы на резку (отдельные разделы) ----------
@@ -4213,7 +4244,7 @@
     // Только детали своего этапа: печатнику — «Детали заказа на печать», фрезеровщику — «Детали заказа на резку»
     const detailsCard = `<div class="card">
         <h2>${t(sec === 'cut' ? 'cutTitle' : 'printTitle')}</h2>
-        ${workDetailText(sec, d) ? `<dl class="kv">${prodDetailsKv(d, false)}</dl>` : `<div class="receipt-empty">${t('workNoDetails')}</div>`}
+        ${workDetailText(sec, d) ? `<dl class="kv">${prodDetailsKv(d, sec !== 'cut' && d.plot_need === 1 && !!d.plot_material)}</dl>` : `<div class="receipt-empty">${t('workNoDetails')}</div>`}
       </div>`;
     const info = `
       ${detailsCard}

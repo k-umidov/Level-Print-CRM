@@ -1707,3 +1707,11 @@ td.m-no { white-space: nowrap; }
   .stats.stats-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .main button.stat-btn { text-align: left; white-space: normal; }
 }
+
+/* КП: невыбранный вариант — остаётся в списке, но не в документе */
+.of-photo.off img { opacity: .45; filter: grayscale(.6); }
+.of-photo .ph-off { position: absolute; left: 8px; right: 8px; top: 50%; transform: translateY(-50%); text-align: center; pointer-events: none; background: rgba(0,0,0,.65); color: #fff; font-size: 12px; padding: 2px 6px; border-radius: 6px; }
+/* Финальный дизайн: файлы и комментарий для каждого получателя */
+.fin-target { border: 1px solid var(--line, #e3e3e3); border-radius: 12px; padding: 12px 14px; margin-top: 12px; }
+.fin-target h3 { margin: 0; font-size: 16px; }
+.fin-target.off { opacity: .6; }
