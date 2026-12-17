@@ -3500,13 +3500,16 @@
     const tg = String(c.telegram || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@/, '');
     const debt = Math.max(0, c.total - c.paid);
     const managers = [...new Set(c.list.map((o) => o.manager).filter(Boolean))];
+    // Заказ с долгом — оплачен не полностью; остальные — оплаченные
+    const isDebt = (o) => !o.paid_full;
+    const nDebt = c.list.filter(isDebt).length, nPaid = c.list.length - nDebt;
     const row = (k, v) => (v ? `<dt>${t(k)}</dt><dd>${v}</dd>` : '');
     const orderCard = (o) => {
       const pct = o.pay_percent == null ? null : Number(o.pay_percent);
       const firstR = o.receipts.filter((r) => r.kind !== 'final'), finalR = o.receipts.filter((r) => r.kind === 'final');
       const rlinks = (list, label) => list.map((r, i) => `<a href="/api/receipts/${Number(r.id)}" target="_blank" rel="noopener">${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(' · ');
       const install = o.install === 1 ? t('yes') + (o.install_location ? ' — ' + esc(o.install_location) : '') : o.install === 0 ? t('no') : '';
-      return `<details class="co-item">
+      return `<details class="co-item" data-debt="${isDebt(o) ? 1 : 0}">
         <summary class="co-row">
           <span class="co-thumb">${o.image ? `<img src="/api/lead-photos/${Number(o.image)}" alt="" loading="lazy">` : `<span class="co-noimg">${o.lead_id ? leadNo(o.lead_id) : esc(o.project_number)}</span>`}</span>
           <span class="co-main">
@@ -3561,15 +3564,16 @@
             ${row('clientManagers', managers.map(esc).join(', '))}
           </dl>
         </div>
-        <div class="stats stats-4 client-stats">
-          <div class="stat"><span class="muted">${t('statOrders')}</span><b>${c.orders}</b></div>
+        <div class="stats stats-5 client-stats">
+          <button type="button" class="stat stat-btn on" data-cf="all"><span class="muted">${t('statOrders')}</span><b>${c.orders}</b><span class="muted small">${t('clientShowAll')}</span></button>
           <div class="stat"><span class="muted">${t('clientTotal')}</span><b class="stat-money">${money(c.total)}</b></div>
-          <div class="stat"><span class="muted">${t('clientPaid')}</span><b class="stat-money">${money(c.paid)}</b></div>
-          <div class="stat ${debt > 0 ? 'stat-debt' : ''}"><span class="muted">${t('clientDebt')}</span><b class="stat-money">${money(debt)}</b><span class="muted small">${t('clientAvg')}: ${money(c.orders ? Math.round(c.total / c.orders) : 0)}</span></div>
+          <button type="button" class="stat stat-btn" data-cf="paid"><span class="muted">${t('clientPaid')}</span><b class="stat-money">${money(c.paid)}</b><span class="muted small">${t('clientPaidOrders', { n: nPaid })}</span></button>
+          <button type="button" class="stat stat-btn ${debt > 0 ? 'stat-debt' : ''}" data-cf="debt"><span class="muted">${t('clientDebt')}</span><b class="stat-money">${money(debt)}</b><span class="muted small">${t('clientDebtOrders', { n: nDebt })}</span></button>
+          <div class="stat"><span class="muted">${t('clientAvg')}</span><b class="stat-money">${money(c.orders ? Math.round(c.total / c.orders) : 0)}</b></div>
         </div>
       </div>
-      <h2 class="client-h2">${t('clientOrdersTitle')} (${c.orders})</h2>
-      <div class="card client-orders-list">${c.list.map(orderCard).join('')}</div>
+      <h2 class="client-h2" id="co-title">${t('clientOrdersTitle')} (${c.orders})</h2>
+      <div class="card client-orders-list">${c.list.map(orderCard).join('')}<div class="empty co-empty" hidden>${t('noResults')}</div></div>
       ${c.other.length ? `<h2 class="client-h2">${t('clientOtherTitle')} (${c.other.length})</h2>
         <div class="card client-other"><div class="table-wrap"><table class="table m-cards">
           <thead><tr><th>№</th><th>${t('service')}</th><th>${t('colStatus')}</th><th class="num">${t('colTotal')}</th><th>${t('colCreated')}</th></tr></thead>
@@ -3580,6 +3584,17 @@
             <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? money(l.total) : '—'}</td>
             <td class="muted small" data-label="${esc(t('colCreated'))}">${when(l.at)}</td></tr>`).join('')}</tbody>
         </table></div></div>` : ''}`);
+    // Нажатие на «Оплачено» / «Долг» — только такие заказы; повторное нажатие или «Заказов» — все
+    const titles = { all: `${t('clientOrdersTitle')} (${c.orders})`, paid: `${t('clientPaidTitle')} (${nPaid})`, debt: `${t('clientDebtTitle')} (${nDebt})` };
+    main.querySelectorAll('[data-cf]').forEach((b) => b.addEventListener('click', () => {
+      const f = b.classList.contains('on') && b.dataset.cf !== 'all' ? 'all' : b.dataset.cf;
+      main.querySelectorAll('[data-cf]').forEach((x) => x.classList.toggle('on', x.dataset.cf === f));
+      let shown = 0;
+      main.querySelectorAll('.co-item').forEach((d) => { const ok = f === 'all' || (f === 'debt') === (d.dataset.debt === '1'); d.hidden = !ok; if (ok) shown++; });
+      main.querySelector('.co-empty').hidden = shown > 0;
+      main.querySelector('#co-title').textContent = titles[f];
+      if (f !== 'all') main.querySelector('#co-title').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }));
     main.querySelector('.client-other tbody')?.addEventListener('click', (e) => {
       const tr = e.target.closest('tr[data-lead]');
       if (tr && canProcessLeads() && !e.target.closest('a')) location.hash = '#/lead/' + tr.dataset.lead;

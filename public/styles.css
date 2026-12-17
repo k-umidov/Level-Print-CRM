@@ -1694,3 +1694,16 @@ td.m-no { white-space: nowrap; }
   .co-body { padding: 12px; }
   .co-body .co-img { width: 100%; height: auto; max-height: 220px; }
 }
+/* Профиль клиента: пять итогов, «Заказов» / «Оплачено» / «Долг» — фильтры списка */
+.client-profile { grid-template-columns: 1fr; }
+.stats.stats-5 { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.stat-btn { font: inherit; color: inherit; text-align: left; cursor: pointer; display: flex; flex-direction: column; align-items: flex-start; height: auto; min-height: 0; transition: border-color .15s, box-shadow .15s, background .15s; }
+.stat-btn:hover { border-color: var(--text-3); background: var(--white); }
+.stat-btn.on { border-color: var(--seg-on); box-shadow: inset 0 0 0 1px var(--seg-on); }
+.stat-btn.stat-debt.on { border-color: var(--red); box-shadow: inset 0 0 0 1px var(--red); }
+.co-empty { padding: 18px; }
+@media (max-width: 1100px) { .stats.stats-5 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@media (max-width: 640px) {
+  .stats.stats-5 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .main button.stat-btn { text-align: left; white-space: normal; }
+}
