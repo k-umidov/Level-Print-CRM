@@ -253,7 +253,9 @@ for (const [col, def] of [['print_need', 'INTEGER'], ['print_material', "TEXT NO
   // Плотерная резка: нужна ли (1/0/NULL), материал (туманка / монтажка / оракал), оракал из «Материалов», метры резки
   ['plot_need', 'INTEGER'], ['plot_material', "TEXT NOT NULL DEFAULT ''"], ['plot_item', "TEXT NOT NULL DEFAULT ''"], ['plot_meters', 'REAL'], ['plot_width', 'REAL'],
   // Необязательные комментарии к деталям печати, резки и плотерной резки
-  ['print_comment', "TEXT NOT NULL DEFAULT ''"], ['cut_comment', "TEXT NOT NULL DEFAULT ''"], ['plot_comment', "TEXT NOT NULL DEFAULT ''"]]) {
+  ['print_comment', "TEXT NOT NULL DEFAULT ''"], ['cut_comment', "TEXT NOT NULL DEFAULT ''"], ['plot_comment', "TEXT NOT NULL DEFAULT ''"],
+  // Печать на оракале: цвет оракала; у белого — задняя часть (print_back), у цветного — свойство: светопропускающий / нет
+  ['print_color', "TEXT NOT NULL DEFAULT ''"], ['print_feature', "TEXT NOT NULL DEFAULT ''"]]) {
   if (!hasColumn('leads', col)) db.exec(`ALTER TABLE leads ADD COLUMN ${col} ${def}`);
 }
 // Дополнительный размер к основному (в сантиметрах): нужен ли (1/0/NULL), ширина и высота
@@ -1302,7 +1304,19 @@ route('PUT', '/api/leads/:id', async (req, p) => {
       next.print_back = b.print_back || '';
     }
     if (has('print_comment')) next.print_comment = str(b.print_comment, 2000);
+    if (has('print_color')) {
+      if (b.print_color && !ACRYL_COLORS.includes(b.print_color)) throw new HttpError(400, 'bad_request');
+      next.print_color = b.print_color || '';
+    }
+    if (has('print_feature')) {
+      if (b.print_feature && !PRINT_FEATURES.includes(b.print_feature)) throw new HttpError(400, 'bad_request');
+      next.print_feature = b.print_feature || '';
+    }
     if (next.print_need !== 1) { next.print_material = ''; next.print_width = null; next.print_back = ''; next.print_comment = ''; }
+    // Цвет — только у оракала; у цветного оракала вместо задней части — свойство (светопропускающий или нет)
+    if (next.print_material !== 'oracal') { next.print_color = ''; next.print_feature = ''; }
+    else if (next.print_color && next.print_color !== 'white') next.print_back = '';
+    else next.print_feature = '';
     // У туманки задней части (подложки) нет
     if (next.print_material === 'tumanka') next.print_back = '';
     if (has('cut_need')) next.cut_need = yn(b.cut_need);
@@ -1313,15 +1327,19 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     if (has('cut_item')) next.cut_item = str(b.cut_item, 200);
     if (has('cut_thickness')) {
       if (b.cut_thickness === '' || b.cut_thickness === null) next.cut_thickness = null;
-      else { const v = Number(b.cut_thickness); if (!Number.isInteger(v) || v < 1 || v > 20) throw new HttpError(400, 'bad_number'); next.cut_thickness = v; }
+      else { const v = Math.round(Number(b.cut_thickness) * 10) / 10; if (!(v >= 0.1 && v <= 20)) throw new HttpError(400, 'bad_number'); next.cut_thickness = v; }
     }
     if (has('cut_comment')) next.cut_comment = str(b.cut_comment, 2000);
     if (next.cut_need !== 1) { next.cut_material = ''; next.cut_item = ''; next.cut_thickness = null; next.cut_comment = ''; }
     if (next.cut_material !== 'acrylic' && next.cut_material !== 'abs') next.cut_item = '';
     // Акрил — только цвет из списка (старое название материала остаётся, пока его не поменяли)
     if (has('cut_item') && next.cut_material === 'acrylic' && next.cut_item && !ACRYL_COLORS.includes(next.cut_item)) throw new HttpError(400, 'bad_request');
-    // Толщина: фомекс и акрил 1–20 мм
+    // Толщина: фомекс 1–20 мм, акрил 0,1–0,9 и 1–20 мм
     if (next.cut_material !== 'foamex' && next.cut_material !== 'acrylic') next.cut_thickness = null;
+    if (next.cut_material === 'foamex' && next.cut_thickness != null && !Number.isInteger(next.cut_thickness)) {
+      if (has('cut_thickness')) throw new HttpError(400, 'bad_number');
+      next.cut_thickness = null;
+    }
     if (next.cut_material === 'acrylic' && next.cut_thickness != null && !ACRYL_THICK.includes(next.cut_thickness)) {
       if (has('cut_thickness')) throw new HttpError(400, 'bad_number');
       next.cut_thickness = null;
@@ -1376,10 +1394,10 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   if (!next.service) throw new HttpError(400, 'required');
   db.prepare(`UPDATE leads SET client_name = ?, company = ?, client_type = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
     budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, prod_days = ?, install = ?, install_location = ?, design_need = ?, design_sample = ?, size_w = ?, size_h = ?, size_extra = ?, size2_w = ?, size2_h = ?,
-    print_need = ?, print_material = ?, print_width = ?, print_back = ?, cut_need = ?, cut_material = ?, cut_item = ?, cut_thickness = ?, plot_need = ?, plot_material = ?, plot_item = ?, plot_meters = ?, plot_width = ?, print_comment = ?, cut_comment = ?, plot_comment = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
+    print_need = ?, print_material = ?, print_width = ?, print_back = ?, cut_need = ?, cut_material = ?, cut_item = ?, cut_thickness = ?, plot_need = ?, plot_material = ?, plot_item = ?, plot_meters = ?, plot_width = ?, print_comment = ?, cut_comment = ?, plot_comment = ?, print_color = ?, print_feature = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
     next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.prod_days ?? null, next.install ?? null, next.install_location || '', next.design_need ?? null, next.design_sample ?? null, next.size_w ?? null, next.size_h ?? null, next.size_extra ?? null, next.size2_w ?? null, next.size2_h ?? null,
     next.print_need ?? null, next.print_material || '', next.print_width ?? null, next.print_back || '', next.cut_need ?? null, next.cut_material || '', next.cut_item || '', next.cut_thickness ?? null,
-    next.plot_need ?? null, next.plot_material || '', next.plot_item || '', next.plot_meters ?? null, next.plot_width ?? null, next.print_comment || '', next.cut_comment || '', next.plot_comment || '', p.id);
+    next.plot_need ?? null, next.plot_material || '', next.plot_item || '', next.plot_meters ?? null, next.plot_width ?? null, next.print_comment || '', next.cut_comment || '', next.plot_comment || '', next.print_color || '', next.print_feature || '', p.id);
   syncSampleToOffer(p.id);
   if (next.manager_id !== cur.manager_id) {
     const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
@@ -1759,19 +1777,21 @@ const ACRYL_COLORS = ['clear', 'white', 'black', 'red', 'blue', 'lightblue', 'gr
 const ACRYL_COLOR_RU = { clear: 'прозрачный', white: 'белый', black: 'чёрный', red: 'красный', blue: 'синий', lightblue: 'голубой', green: 'зелёный',
   yellow: 'жёлтый', orange: 'оранжевый', pink: 'розовый', purple: 'фиолетовый', brown: 'коричневый', gray: 'серый', milky: 'молочный' };
 const PLOT_WIDTHS = [1.07, 1.27];   // плотерная резка — ширина рулона у всех материалов
-const ACRYL_THICK = Array.from({ length: 20 }, (_, i) => i + 1);   // толщина акрила 1–20 мм   // туманка — без 1,52
+const ACRYL_THICK = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, ...Array.from({ length: 20 }, (_, i) => i + 1)];   // толщина акрила 0,1–0,9 и 1–20 мм
+const PRINT_FEATURES = ['light', 'block'];   // цветной оракал: светопропускающий / светонепропускающий
+const PRINT_FEATURE_RU = { light: 'светопропускающий', block: 'светонепропускающий' };   // туманка — без 1,52
 const PLOT_MATERIALS = ['tumanka', 'mount', 'oracal'];
 const PLOT_MAT_RU = { tumanka: 'Туманка', mount: 'Монтажка', oracal: 'Оракал' };
 // Детали печати, резки и плотерной резки — при изменении у дизайнера загорается значок
-const PROD_KEYS = ['print_need', 'print_material', 'print_width', 'print_back', 'cut_need', 'cut_material', 'cut_item', 'cut_thickness',
+const PROD_KEYS = ['print_need', 'print_material', 'print_width', 'print_back', 'print_color', 'print_feature', 'cut_need', 'cut_material', 'cut_item', 'cut_thickness',
   'plot_need', 'plot_material', 'plot_item', 'plot_meters', 'plot_width', 'print_comment', 'cut_comment', 'plot_comment'];
 const PRINT_WIDTHS = Array.from({ length: 22 }, (_, i) => Math.round((1.1 + i * 0.1) * 10) / 10);   // 1,1 … 3,2 м
 // Рулоны оракала и туманки — 1,07 / 1,27 / 1,52 м
 const ROLL_WIDTHS = [1.07, 1.27, 1.52];
 const ROLL_MATERIALS = ['oracal', 'tumanka', 'mesh'];   // в печати — рулоны 1,07 / 1,27 / 1,52 м
 // Текст для заметок проекта: «Печать: Баннер, ширина 3,2 м», «Резка: Акрил — …»
-const printText = (l) => (l.print_need === 1 && l.print_material ? `Печать: ${PRINT_MAT_RU[l.print_material] || l.print_material}${l.print_width ? `, ширина ${String(l.print_width).replace('.', ',')} м` : ''}${l.print_back ? `, ${PRINT_BACK_RU[l.print_back]}` : ''}` : '');
-const cutText = (l) => (l.cut_need === 1 && l.cut_material ? `Резка: ${CUT_MAT_RU[l.cut_material] || l.cut_material}${l.cut_item ? ` — ${l.cut_material === 'acrylic' && ACRYL_COLOR_RU[l.cut_item] ? `цвет ${ACRYL_COLOR_RU[l.cut_item]}` : l.cut_item}` : ''}${l.cut_thickness ? `, ${l.cut_thickness} мм` : ''}` : '');
+const printText = (l) => (l.print_need === 1 && l.print_material ? `Печать: ${PRINT_MAT_RU[l.print_material] || l.print_material}${l.print_width ? `, ширина ${String(l.print_width).replace('.', ',')} м` : ''}${l.print_color ? `, цвет ${ACRYL_COLOR_RU[l.print_color] || l.print_color}` : ''}${l.print_back ? `, ${PRINT_BACK_RU[l.print_back]}` : ''}${l.print_feature ? `, ${PRINT_FEATURE_RU[l.print_feature]}` : ''}` : '');
+const cutText = (l) => (l.cut_need === 1 && l.cut_material ? `Резка: ${CUT_MAT_RU[l.cut_material] || l.cut_material}${l.cut_item ? ` — ${l.cut_material === 'acrylic' && ACRYL_COLOR_RU[l.cut_item] ? `цвет ${ACRYL_COLOR_RU[l.cut_item]}` : l.cut_item}` : ''}${l.cut_thickness ? `, ${String(l.cut_thickness).replace('.', ',')} мм` : ''}` : '');
 const plotText = (l) => (l.plot_need === 1 && l.plot_material ? `Плотерная резка: ${PLOT_MAT_RU[l.plot_material] || l.plot_material}${l.plot_item ? ` — ${ACRYL_COLOR_RU[l.plot_item] ? `цвет ${ACRYL_COLOR_RU[l.plot_item]}` : l.plot_item}` : ''}${l.plot_width ? `, ширина ${String(l.plot_width).replace('.', ',')} м` : ''}${l.plot_meters ? `, ${String(l.plot_meters).replace('.', ',')} м` : ''}` : '');
 // «2,2 × 2,8 м = 6,16 м²»; с дополнительным размером (см): «… + доп. 50 × 30 см = 0,15 м²; всего 6,31 м²»
 function sizesText(l) {
@@ -1876,13 +1896,13 @@ function designFilesOf(leadId) {
 }
 const canDesign = (u) => canSection(u, 'design');
 const DESIGN_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.design_sample, l.design_status, l.design_sent_at,
-    l.design_done_at, l.status, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.plot_width, l.print_comment, l.cut_comment, l.plot_comment, l.design_target, l.design_targets, l.design_comment, l.design_comment_cut, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
+    l.design_done_at, l.status, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.print_color, l.print_feature, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.plot_width, l.print_comment, l.cut_comment, l.plot_comment, l.design_target, l.design_targets, l.design_comment, l.design_comment_cut, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_design') AS note_in_at,
     (SELECT COUNT(*) FROM lead_photos ph WHERE ph.lead_id = l.id AND ph.purpose = 'design_kp' AND ph.kp_sent = 1) AS kp_sent_n, l.design_confirmed_at AS confirmed_at,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_prod') AS note_out_at
   FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id`;
 // Детали печати и резки (без данных клиента) — дизайнеру и производству
-const prodDetails = (l) => ({ print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back,
+const prodDetails = (l) => ({ print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back, print_color: l.print_color, print_feature: l.print_feature,
   cut_need: l.cut_need, cut_material: l.cut_material, cut_item: l.cut_item, cut_thickness: l.cut_thickness,
   plot_need: l.plot_need, plot_material: l.plot_material, plot_item: l.plot_item, plot_meters: l.plot_meters, plot_width: l.plot_width,
   print_comment: l.print_comment || '', cut_comment: l.cut_comment || '', plot_comment: l.plot_comment || '' });
@@ -2080,7 +2100,7 @@ function workKindOf(req, u) {
   if (!['printer', 'cutter'].includes(kind) || !workKinds(u).includes(kind)) throw new HttpError(403, 'forbidden');
   return kind;
 }
-const WORK_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.print_comment, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.cut_comment, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.plot_width, l.plot_comment, l.design_target, l.design_targets, l.design_comment, l.design_comment_cut, l.prod_status, l.prod_sent_at,
+const WORK_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.print_color, l.print_feature, l.print_comment, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.cut_comment, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.plot_width, l.plot_comment, l.design_target, l.design_targets, l.design_comment, l.design_comment_cut, l.prod_status, l.prod_sent_at,
     l.prod_done_at, l.status, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name, w.name AS worker_name
   FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id LEFT JOIN users w ON w.id = l.prod_user_id`;
 // Состояние производства для получателя kind: основной — из заказа, дополнительный — из lead_prod
@@ -2093,7 +2113,7 @@ function prodFor(l, kind) {
 // печатнику — «Детали заказа на печать» и «на плотерную резку», фрезеровщику / лазерщику — только «Детали заказа на резку»
 const workDetails = (l, kind) => (kind === 'cutter'
   ? { cut_need: l.cut_need, cut_material: l.cut_material, cut_item: l.cut_item, cut_thickness: l.cut_thickness, cut_comment: l.cut_comment || '' }
-  : { print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back, print_comment: l.print_comment || '',
+  : { print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back, print_color: l.print_color, print_feature: l.print_feature, print_comment: l.print_comment || '',
     plot_need: l.plot_need, plot_material: l.plot_material, plot_item: l.plot_item, plot_meters: l.plot_meters, plot_width: l.plot_width, plot_comment: l.plot_comment || '' });
 const workView = (l) => ({
   id: l.id, service: l.service,

@@ -1718,3 +1718,9 @@ td.m-no { white-space: nowrap; }
 /* Файл готов — второе нажатие сохраняет (телефон) */
 button.save-ready { background: #1f7a4d; border-color: #1f7a4d; color: #fff; animation: save-pulse 1.2s ease-in-out infinite; }
 @keyframes save-pulse { 50% { box-shadow: 0 0 0 6px rgba(31, 122, 77, .25); } }
+/* Монтаж: дата и клиент под номером заказа */
+.install-meta { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; width: 100%; font-size: 16px; }
+.install-client { font-weight: 500; }
+/* Бланк заказа: подсказка про повторную загрузку чека */
+.tpl-receipt-note { font-weight: 700; font-size: 18px; margin: 4px 0 12px; }
+.tpl-receipt-note a { color: inherit; }
