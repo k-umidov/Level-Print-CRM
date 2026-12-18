@@ -1074,14 +1074,16 @@ route('GET', '/api/leads', (req) => {
   const u = requireSection(req, 'leads');
   const settings = getSettings();
   const list = db.prepare(`${LEAD_LIST_SQL} ORDER BY l.id DESC`).all().filter((l) => ownLead(u, l));
+  // Когда заказ менялся последний раз (последнее событие) — во вкладках «Этап работы» изменённые идут первыми
+  const lastEv = new Map(db.prepare('SELECT lead_id, MAX(created_at) AS at FROM lead_events GROUP BY lead_id').all().map((r) => [r.lead_id, r.at]));
   const hot = unseenLeads(u, 'leads'), hotTab = unseenLeads(u, 'leads', true);
   if (!canProcessLeads(u)) {
     // Оператор видит только общие данные заявки: без суммы, деталей, КП и оплаты
     return list.map((l) => ({ id: l.id, created_at: l.created_at, client_name: l.client_name, company: l.company, client_type: l.client_type, phone: l.phone, service: l.service,
-      source: l.source, status: l.status, manager_id: l.manager_id, manager_name: l.manager_name, created_by: l.created_by, limited: true, unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id), ...workStageOf(l) }));
+      source: l.source, status: l.status, manager_id: l.manager_id, manager_name: l.manager_name, created_by: l.created_by, limited: true, last_ev: lastEv.get(l.id) || l.created_at, unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id), ...workStageOf(l) }));
   }
   // Сам документ КП в списке не нужен (он большой) — только число картинок
-  return list.map(({ offer, ...l }) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: l.status === 'won' && paidInFull(l.id), kp_images: kpImages(offer), unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id), ...withInstallPhotos(l) }));
+  return list.map(({ offer, ...l }) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: l.status === 'won' && paidInFull(l.id), kp_images: kpImages(offer), last_ev: lastEv.get(l.id) || l.created_at, unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id), ...withInstallPhotos(l) }));
 });
 // Состояние производства у всех получателей заказа: основной (leads.prod_status) и дополнительные (lead_prod)
 function prodStates(l) {

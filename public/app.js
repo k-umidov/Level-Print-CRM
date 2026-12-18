@@ -2373,6 +2373,8 @@
       else list = [...list].sort((a, b) => byDate(b, a));
       const stageList = LEAD_STAGE_FILTERS.includes(filter);
       // Сначала заказы в работе, ниже — готовые на этом этапе
+      // Во вкладках «Этап работы» сверху — новые и недавно изменённые заказы (с новым для сотрудника, затем по последнему изменению)
+      if (stageList && leadsView.order !== 'old') list = [...list].sort((a, b) => ((b.unseen > 0) - (a.unseen > 0)) || String(b.last_ev || '').localeCompare(String(a.last_ev || '')) || byDate(b, a));
       if (stageList && filter !== 'finished') {
         list = list.map((l) => (isNow(filter)(l) ? l : { ...l, unseen: 0 }));
         list = [...list.filter((l) => l.stages[filter] !== 'done'), ...list.filter((l) => l.stages[filter] === 'done')];
@@ -2713,7 +2715,7 @@ ${plotFieldsHtml(lead, dis)}
       <div class="muted small">${t('extraTo_' + (sec === 'cut' ? 'cutter' : 'printer'))}</div>
       ${fixIds({ print: printFieldsHtml, cut: cutFieldsHtml, plot: plotFieldsHtml }[sec]({}, ''))}
       <div class="error extra-error"></div>
-      <div class="form-actions"><button type="button" data-extra-cancel>${t('cancel')}</button><button type="submit" class="primary">${t('noteSend')}</button></div>`;
+      <div class="form-actions"><button type="button" data-extra-cancel>${t('cancel')}</button><button type="submit" class="primary">${t('extraSendReady')}</button></div>`;
     box.append(form);
     btn.hidden = true;
     const err = form.querySelector('.extra-error');
@@ -2742,12 +2744,14 @@ ${plotFieldsHtml(lead, dis)}
       const send = form.querySelector('[type="submit"]');
       send.disabled = true;
       try {
+        // Сначала сохраняются изменения самого заказа — получатель видит обновлённые детали вместе с дополнительным материалом
+        if (!(await beforeReload())) { send.disabled = false; err.textContent = document.querySelector('#work-error, #prod-error')?.textContent || t('err_unknown'); return; }
         const r = await api('POST', `/api/leads/${leadId}/prod-notes`, { section: sec, ...Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith(sec + '_'))) });
         form.remove();
         btn.hidden = false;
         toast(t((r.waiting ? 'extraWait_' : 'extraSent_') + r.target));
         refreshBadge();
-        if (await beforeReload()) route();
+        route();
       } catch (ex) { send.disabled = false; err.textContent = errText(ex); }
     });
     form.querySelector('select')?.focus();
