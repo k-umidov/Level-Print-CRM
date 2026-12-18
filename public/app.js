@@ -2073,12 +2073,13 @@
     return '—';
   }
   function leadTable(list, emptyText, opt = {}) {
-    const clickable = canProcessLeads() && (!opt.stage || isAdmin());
-    const rowOpen = (l) => clickable && (l.work_stage !== 'done' || isAdmin());
+    // Завершённые заказы открывает и менеджер (свой заказ целиком), руководство — проект
+    const clickable = canProcessLeads() && (!opt.stage || opt.finished || isAdmin());
+    const rowOpen = (l) => clickable;
     return `<div class="table-wrap"><table class="table leads-table m-cards">
       <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th>${opt.kp ? `<th class="kp-col">${t('kpImgCol')}</th>` : ''}<th>${t(opt.stage ? 'colStage' : 'colStatus')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
       <tbody>${list.length ? list.map((l) => `
-        <tr class="${rowOpen(l) ? 'click' : ''} ${ageClass(l)} ${l.unseen ? 'row-hot' : ''}" ${rowOpen(l) ? `data-lead="${l.id}" data-step="${leadStepTab(l)}"${l.work_stage === 'done' && l.project_id ? ` data-href="#/project/${Number(l.project_id)}"` : ''}` : ''} ${l.status === 'new' && l.created_at ? `data-age="${esc(l.created_at)}"` : ''}>
+        <tr class="${rowOpen(l) ? 'click' : ''} ${ageClass(l)} ${l.unseen ? 'row-hot' : ''}" ${rowOpen(l) ? `data-lead="${l.id}" data-step="${leadStepTab(l)}"${l.work_stage === 'done' && l.project_id && isAdmin() ? ` data-href="#/project/${Number(l.project_id)}"` : ''}` : ''} ${l.status === 'new' && l.created_at ? `data-age="${esc(l.created_at)}"` : ''}>
           <td class="m-no"><b>${leadNo(l.id)}</b>${hotBadge(l.unseen)}</td>
           <td class="muted small m-date">${when(l.created_at)}${l.status === 'new' && l.created_at ? `<div class="age-text">${ageText(l.created_at)}</div>` : ''}</td>
           <td class="m-title">${esc(leadClient(l) || '—')}</td>
@@ -2279,13 +2280,13 @@
       else list = [...list].sort((a, b) => byDate(b, a));
       const stageList = LEAD_STAGE_FILTERS.includes(filter);
       if (filter === 'install') { listEl.innerHTML = installListHtml(list); return; }
-      listEl.innerHTML = (stageList ? `<p class="muted small stage-list-hint">${t('stageListHint')}</p>` : '')
-        + leadTable(list, leads.length ? (leadsView.period !== 'all' ? t('noLeadsPeriod') : t('noResults')) : t('noLeads'), { stage: stageList, kp: filter === 'won' || filter === 'in_work' });
+      listEl.innerHTML = (stageList ? `<p class="muted small stage-list-hint">${t(filter === 'finished' ? 'finishedListHint' : 'stageListHint')}</p>` : '')
+        + leadTable(list, leads.length ? (leadsView.period !== 'all' ? t('noLeadsPeriod') : t('noResults')) : t('noLeads'), { stage: stageList, finished: filter === 'finished', kp: filter === 'won' || filter === 'in_work' });
     };
     draw();
     bindLeadRows(listEl);
     bindInstall(listEl);
-    if (filter !== 'all') markLeadsSeen('leads', base.filter(fits(filter)), (l) => canProcessLeads() && (!LEAD_STAGE_FILTERS.includes(filter) || isAdmin()) && l.work_stage !== 'done');
+    if (filter !== 'all') markLeadsSeen('leads', base.filter(fits(filter)), (l) => canProcessLeads() && (!LEAD_STAGE_FILTERS.includes(filter) || filter === 'finished' || isAdmin()));
     main.querySelector('#search').addEventListener('input', (e) => { leadsView.q = e.target.value; draw(); });
     main.querySelector('#mine')?.addEventListener('change', (e) => { leadsView.mine = e.target.checked; viewLeads(filter); });
     // Период меняет и счётчики на вкладках — перерисовываем страницу

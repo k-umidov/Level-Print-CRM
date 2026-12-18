@@ -388,8 +388,9 @@ db.exec(`
 `);
 // Этап проекта считается сам по заказу: дизайн → печать / резка → оплата → монтаж («Готово» — только кнопкой)
 function projectStageInfo(pr) {
-  const l = pr.lead_id ? db.prepare('SELECT design_status, design_target, prod_status FROM leads WHERE id = ?').get(pr.lead_id) : null;
-  const prodKind = l && l.design_target === 'cutter' ? 'cut' : 'print';
+  const l = pr.lead_id ? db.prepare('SELECT id, design_status, design_target, prod_status FROM leads WHERE id = ?').get(pr.lead_id) : null;
+  const busy = l ? prodStates(l).find((x) => x.status !== 'done') : null;
+  const prodKind = (busy ? busy.kind : l && l.design_target) === 'cutter' ? 'cut' : 'print';
   const path = [];
   if (l && l.design_status) path.push('design');
   if (l && (l.prod_status || (l.design_status && l.design_target))) path.push(prodKind);
@@ -398,7 +399,7 @@ function projectStageInfo(pr) {
   let stage = 'install';
   if (pr.stage === 'done') stage = 'done';
   else if (l && ['new', 'kp', 'final'].includes(l.design_status)) stage = 'design';
-  else if (l && ['new', 'work', 'result'].includes(l.prod_status)) stage = prodKind;
+  else if (busy) stage = prodKind;
   else if (pr.lead_id && !paidInFull(pr.lead_id)) stage = 'payment';
   return { stage, path };
 }
@@ -911,7 +912,7 @@ route('GET', '/api/photos/:id', (req, p, res) => {
   const ph = db.prepare('SELECT * FROM project_photos WHERE id = ?').get(p.id);
   if (!canSection(u, 'projects')) {
     const pr = ph && db.prepare('SELECT stage FROM projects WHERE id = ?').get(ph.project_id);
-    if (!(canSection(u, 'leads') && canProcessLeads(u) && ph && ph.purpose === 'result' && pr && pr.stage !== 'done')) throw new HttpError(403, 'forbidden');
+    if (!(canSection(u, 'leads') && canProcessLeads(u) && ph && ph.purpose === 'result' && pr)) throw new HttpError(403, 'forbidden');
     const pl = db.prepare('SELECT manager_id FROM leads WHERE project_id = ?').get(ph.project_id);
     if (pl && !ownLead(u, pl)) throw new HttpError(403, 'forbidden');
   }
@@ -1066,14 +1067,24 @@ route('GET', '/api/leads', (req) => {
   }
   return list.map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: l.status === 'won' && paidInFull(l.id), kp_images: kpImages(l.offer), unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id), ...withInstallPhotos(l) }));
 });
+// Состояние производства у всех получателей заказа: основной (leads.prod_status) и дополнительные (lead_prod)
+function prodStates(l) {
+  if (!l || !l.prod_status) return [];
+  const main = { kind: l.design_target === 'cutter' ? 'cutter' : 'printer', status: l.prod_status };
+  const extra = db.prepare("SELECT kind, status FROM lead_prod WHERE lead_id = ? AND status <> '' AND kind <> ?").all(l.id, main.kind);
+  return [main, ...extra];
+}
+const prodAllDone = (l) => prodStates(l).every((x) => x.status === 'done');
 // На каком этапе заказ после отправки в работу: дизайн → печать / резка → монтаж → завершён (проект готов)
 function workStageOf(l) {
   if (l.status === 'lost') return { work_stage: '', work_sub: '' };
   if (l.project_stage === 'done') return { work_stage: 'done', work_sub: l.project_done_at || '' };
   if (['new', 'kp', 'final'].includes(l.design_status)) return { work_stage: 'design', work_sub: l.design_status };
-  if (['new', 'work', 'result'].includes(l.prod_status)) return { work_stage: l.design_target === 'cutter' ? 'cut' : 'print', work_sub: l.prod_status };
+  // Печать и резка: пока хоть один получатель (печатник / фрезеровщик) не нажал «Готово» — заказ на его этапе
+  const st = prodStates(l), busy = st.find((x) => x.status !== 'done');
+  if (busy) return { work_stage: busy.kind === 'cutter' ? 'cut' : 'print', work_sub: busy.status };
   // Печать / резка готова, а проекта ещё нет (ждёт оплату) — заказ остаётся в своей вкладке со статусом «Готово»
-  if (l.prod_status === 'done' && !l.project_id) return { work_stage: l.design_target === 'cutter' ? 'cut' : 'print', work_sub: 'done' };
+  if (st.length && !l.project_id) return { work_stage: st[0].kind === 'cutter' ? 'cut' : 'print', work_sub: 'done' };
   if (l.project_id && l.project_stage != null) return { work_stage: 'install', work_sub: paidInFull(l.id) ? 'install' : 'payment' };
   return { work_stage: '', work_sub: '' };
 }
@@ -1229,7 +1240,6 @@ route('GET', '/api/leads/:id', (req, p) => {
   if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
   const lead = db.prepare(`${LEAD_LIST_SQL} WHERE l.id = ?`).get(p.id);
   if (!lead) throw new HttpError(404, 'not_found');
-  if (lead.project_stage === 'done' && !isFull(u)) throw new HttpError(403, 'forbidden');
   markSeenLeads(u, 'leads', [lead.id]);
   lead.items = db.prepare('SELECT * FROM lead_items WHERE lead_id = ? ORDER BY id').all(p.id);
   if (lead.margin == null) lead.margin = getSettings().margin;
@@ -2366,6 +2376,8 @@ route('DELETE', '/api/leads/:id/install-photos/:pid', (req, p) => {
 route('POST', '/api/leads/:id/finish', (req, p) => {
   const { u, l } = installLead(req, p.id);
   if (!paidInFull(l.id)) throw new HttpError(409, 'final_payment_required');
+  // Печать и резка должны быть готовы у всех получателей
+  if (!prodAllDone(db.prepare('SELECT id, design_target, prod_status FROM leads WHERE id = ?').get(l.id))) throw new HttpError(409, 'prod_not_done');
   if (!db.prepare("SELECT 1 FROM project_photos WHERE project_id = ? AND purpose = 'result'").get(l.project_id)) throw new HttpError(409, 'install_photo_required');
   db.prepare("UPDATE projects SET stage = 'done', done_at = datetime('now') WHERE id = ?").run(l.project_id);
   projectEvent(l.project_id, u.id, 'done');
