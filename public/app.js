@@ -293,6 +293,16 @@
   // Этап проекта сервер считает сам: дизайн → печать / резка → оплата → монтаж
   const STAGES = ['design', 'print', 'cut', 'payment', 'install'];
   const canProduce = () => isAdmin() || ['sales', 'supply', 'worker'].includes(state.user.position);
+  // Финальные файлы по получателям: отдельно печатнику, отдельно фрезеровщику / лазерщику
+  // (старый файл без получателя — всем выбранным получателям)
+  function finalGroups(d) {
+    const files = d.design_finals || [];
+    const targets = Array.isArray(d.design_targets) ? d.design_targets : String(d.design_targets || d.design_target || '').split(',');
+    const kinds = ['printer', 'cutter'].filter((k) => targets.includes(k) || files.some((f) => f.target === k));
+    if (!kinds.length) return [{ kind: '', title: t('pjDesignFinal'), files, comment: '' }];
+    return kinds.map((k) => ({ kind: k, title: t('designFilesFor_' + k), files: files.filter((f) => f.target === k || (!f.target && (targets.includes(k) || kinds.length === 1))),
+      comment: (k === 'cutter' ? d.design_comment_cut : d.design_comment) || '' }));
+  }
   const stageTag = (st) => `<span class="tag stage-tag st-${esc(st)}">${t('stage_' + st)}</span>`;
 
   async function viewProjects(filter = 'all') {
@@ -387,33 +397,36 @@
   function stageCardHtml(project) {
     const done = project.stage === 'done';
     const atInstall = project.stage === 'install';
-    const can = canProduce() && !done && atInstall;
+    const can = has('projects') && canProduce() && !done && atInstall;   // менеджер по продажам проект только смотрит
     const results = project.results || [];
     const designs = project.designs || [];
     // Дизайн загружают все, у кого есть проекты; в готовом проекте — только руководство
     const canDesign = has('projects') && (!done || isAdmin());
     const ld = project.lead_design;
+    const kpSent = ld ? ld.design_kp.filter((f) => f.kp_sent !== 0) : [];   // отправлены дизайнером в коммерческое предложение
     // Дизайн и производство из заказа
     const prodHtml = ld && (ld.design_status || ld.prod_status) ? `
       <div class="pj-prod">
         <h3>${t('pjProdTitle')}</h3>
         <div class="pj-prod-grid">
           <div class="pj-prod-col">
-            <div class="pj-prod-head"><b>${t('pjDesignKp')}</b>${ld.design_status ? designTag(ld.design_status) : ''}</div>
+            <div class="pj-prod-head"><b>${t('pjKpSent')}</b></div>
             ${ld.designer_name ? `<div class="muted small">${t('designer')}: ${esc(ld.designer_name)}</div>` : ''}
-            ${ld.design_kp.length ? designFilesHtml(ld.design_kp, leadPhotoUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
+            ${kpSent.length ? designFilesHtml(kpSent, leadPhotoUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
           </div>
           <div class="pj-prod-col">
-            <div class="pj-prod-head"><b>${t('pjDesignFinal')}</b>${(ld.design_targets || []).length ? `<span class="muted small">→ ${ld.design_targets.map((x) => t('target_' + x)).join(', ')}</span>` : ''}</div>
-            ${ld.design_finals.length ? designFilesHtml(ld.design_finals, designFileUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
-            ${ld.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFor_printer')}</div>${esc(ld.design_comment)}</div>` : ''}
-            ${ld.design_comment_cut ? `<div class="note"><div class="muted small">${t('designCommentFor_cutter')}</div>${esc(ld.design_comment_cut)}</div>` : ''}
+            <div class="pj-prod-head"><b>${t('pjKpChosen')}</b></div>
+            ${(ld.confirmed || []).length ? designFilesHtml(ld.confirmed, leadPhotoUrl) : `<div class="receipt-empty">${t('pjNotChosen')}</div>`}
           </div>
-          <div class="pj-prod-col">
-            <div class="pj-prod-head"><b>${t(ld.design_target === 'cutter' ? 'pjCutResult' : 'pjPrintResult')}</b>${ld.prod_status ? workTag(ld.prod_status) : ''}</div>
-            ${ld.worker_name ? `<div class="muted small">${t('workDoneBy')}: ${esc(ld.worker_name)}</div>` : ''}
-            ${ld.prod_results.length ? designFilesHtml(ld.prod_results, designFileUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
-          </div>
+          ${finalGroups(ld).map((g) => `<div class="pj-prod-col">
+            <div class="pj-prod-head"><b>${g.title}</b></div>
+            ${g.files.length ? designFilesHtml(g.files, designFileUrl) : `<div class="receipt-empty">${t('pjNotYet')}</div>`}
+            ${g.comment ? `<div class="note"><div class="muted small">${t('designComment')}</div>${esc(g.comment)}</div>` : ''}
+          </div>`).join('')}
+          ${ld.prod_results.length ? `<div class="pj-prod-col">
+            <div class="pj-prod-head"><b>${t(ld.design_target === 'cutter' ? 'pjCutResult' : 'pjPrintResult')}</b></div>
+            ${designFilesHtml(ld.prod_results, designFileUrl)}
+          </div>` : ''}
         </div>
       </div>` : '';
     const path = project.stage_path || STAGES;
@@ -532,7 +545,7 @@
   // Оплата проекта: способ, процент и чеки из заявки (только просмотр)
   function projectPaymentView(project, body) {
     const pct = project.pay_percent;
-    const canFinal = canProcessLeads() && project.stage !== 'done';
+    const canFinal = has('projects') && canProcessLeads() && project.stage !== 'done';
     const total = Number(project.total) || 0;
     body.innerHTML = `
       <div class="card">
@@ -578,6 +591,50 @@
       if (!(await confirmBox(t('confirmDeleteReceipt')))) return;
       try { await api('DELETE', `/api/receipts/${b.dataset.delReceipt}`); toast(t('saved')); route(); } catch (err) { fail(err); }
     });
+  }
+
+  // Вкладка «Заказ» в проекте: все данные заказа, только просмотр (у всех, и у руководства)
+  async function projectOrderView(project, body) {
+    const l = await api('GET', `/api/leads/${Number(project.lead_id)}`);
+    const row = (k, v) => (v ? `<dt>${t(k)}</dt><dd>${v}</dd>` : '');
+    const yn = (v) => (v === 1 ? t('yes') : v === 0 ? t('no') : '');
+    const type = l.client_type || (l.company ? 'company' : 'private');
+    const prod = prodDetailsKv(l);
+    body.innerHTML = `
+      <div class="calc-lock no-print">🔒 ${t('orderViewOnly')}</div>
+      <div class="order-view">
+        <div class="card">
+          <h2>${t('clientCard')}</h2>
+          <dl class="kv">
+            ${row('leadNoLabel', `<b>${leadNo(l.id)}</b>`)}
+            ${row('colCreated', when(l.created_at))}
+            ${row('clientName', esc(l.client_name))}
+            ${row('clientType', t('clientType_' + type))}
+            ${row('company', esc(l.company))}
+            ${row('clientPhone', `<a href="tel:${esc(telHref(l.phone))}">${esc(l.phone)}</a>`)}
+            ${row('service', `<b>${esc(l.service)}</b>`)}
+            ${row('source', t('src_' + l.source))}
+            ${row('manager', esc(l.manager_name || t('notAssigned')))}
+          </dl>
+          ${l.operator_note ? `<div class="note"><div class="muted small">${t('operatorNote')}</div>${esc(l.operator_note)}</div>` : ''}
+        </div>
+        <div class="card">
+          <h2>${t('details')}</h2>
+          <dl class="kv">
+            ${row('clientOrderDetails', l.details ? `<span class="pre">${esc(l.details)}</span>` : '—')}
+            ${l.size_w > 0 || l.sizes ? sizesKv(l) : ''}
+            ${row('prodDays', l.prod_days ? t('prodDaysN', { n: l.prod_days }) : '')}
+            ${row('installNeeded', yn(l.install))}
+            ${row('installLocation', l.install === 1 ? esc(l.install_location) : '')}
+            ${row('designNeed', yn(l.design_need))}
+            ${row('designSample', yn(l.design_sample))}
+          </dl>
+          ${designFilesHtml(l.design_samples || [], designFileUrl)}
+          ${notesHtml(l.notes)}
+        </div>
+        ${prod ? `<div class="card"><dl class="kv">${prod}</dl></div>` : ''}
+      </div>
+      ${l.events.length ? `<div class="card"><details class="pj-history"><summary>${t('history')} (${l.events.length})</summary><ul class="timeline">${l.events.map(eventHtml).join('')}</ul></details></div>` : ''}`;
   }
 
   // КП из заявки внутри проекта: только просмотр и PDF
@@ -753,17 +810,19 @@
 
   // ---------- Проект: вкладки ----------
   const PROJECT_TABS = [['calc', 'tabCalc'], ['payment', 'paymentTitle'], ['client', 'tabClient'], ['info', 'tabInfo']];
-  async function viewProject(id, tab = 'calc') {
-    if (!PROJECT_TABS.some(([k]) => k === tab) && tab !== 'offer') tab = 'calc';
+  async function viewProject(id, tab = 'order') {
+    if (!PROJECT_TABS.some(([k]) => k === tab) && !['offer', 'order'].includes(tab)) tab = 'order';
     const project = await api('GET', `/api/projects/${id}`);
+    if (tab === 'order' && !project.lead_id) tab = 'calc';   // старый проект без заказа
     project.results = project.photos.filter((p) => p.purpose === 'result');
     project.designs = project.photos.filter((p) => p.purpose === 'design');
     project.photos = project.photos.filter((p) => p.purpose === 'project');
     // КП из заявки — отдельная вкладка (только просмотр)
     // Вкладка КП есть всегда: если КП не готовили — внутри сообщение «КП нет»
     const hasOffer = (() => { try { const o = JSON.parse(project.lead_offer || '{}'); return o && Object.keys(o).length > 0; } catch { return false; } })();
-    const tabsList = [...PROJECT_TABS, ['offer', 'tabOffer']];
-    const main = shell('projects', `
+    const tabsList = [...(project.lead_id ? [['order', 'tabLead']] : []), ...PROJECT_TABS, ['offer', 'tabOffer']];
+    const ro = !has('projects');   // менеджер по продажам: только просмотр
+    const main = shell(ro ? 'leads' : 'projects', `
       <div class="print-head"><img src="/logo.png" alt="LevelPrint"></div>
       <div class="page-head">
         <div>
@@ -772,7 +831,7 @@
         </div>
         <div class="actions">
           ${project.lead_id && has('template') ? `<a class="btn-link" href="#/template/${Number(project.lead_id)}">${t('navTemplate')}</a>` : ''}
-          <button id="edit-project">${t('edit')}</button>
+          ${ro ? '' : `<button id="edit-project">${t('edit')}</button>`}
           ${isAdmin() ? `<button id="del-project" class="danger">${t('deleteProject')}</button>` : ''}
         </div>
       </div>
@@ -782,7 +841,7 @@
       </nav>
       <div id="tab-body"></div>`);
 
-    main.querySelector('#edit-project').addEventListener('click', async () => {
+    main.querySelector('#edit-project')?.addEventListener('click', async () => {
       const r = await ask({ title: t('edit'), fields: [
         { name: 'number', label: t('projectNumber'), value: project.number },
         { name: 'name', label: t('projectName'), value: project.name },
@@ -794,7 +853,8 @@
     bindStageCard(main, project);
 
     const body = main.querySelector('#tab-body');
-    if (tab === 'calc') await tabCalc(project, body, { ...projectCalc(project.id), readOnly: true });
+    if (tab === 'order') await projectOrderView(project, body);
+    else if (tab === 'calc') await tabCalc(project, body, { ...projectCalc(project.id), readOnly: true });
     else if (tab === 'client') tabClient(project, body);
     else if (tab === 'offer') {
       if (hasOffer) projectOfferView(project, body);
@@ -1055,6 +1115,12 @@
   }
 
   // ---------- Вкладка «О клиенте» ----------
+  // Форма только для просмотра: поля не меняются, кнопки «Сохранить» нет
+  function lockForm(form) {
+    form.querySelectorAll('input, textarea').forEach((el) => { el.readOnly = true; el.placeholder = ''; });
+    form.querySelector('button[type="submit"]')?.remove();
+    form.addEventListener('submit', (e) => { e.preventDefault(); e.stopImmediatePropagation(); });
+  }
   function tabClient(project, body) {
     const tgUser = (v) => String(v || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@/, '');
     const phoneHref = (v) => String(v || '').replace(/[^\d+]/g, '');
@@ -1073,6 +1139,7 @@
         <div class="error" id="client-error"></div>
       </form>`;
     const form = body.querySelector('#client-form');
+    if (!has('projects')) lockForm(form);
     const drawLinks = () => {
       const ph = phoneHref(form.client_phone.value), tg = tgUser(form.client_telegram.value);
       body.querySelector('#client-links').innerHTML = [
@@ -1122,6 +1189,12 @@
         <div class="muted small" id="ph-status"></div>
         <div class="gallery" id="gallery"></div>
       </div>`;
+    const ro = !has('projects');
+    if (ro) {
+      lockForm(body.querySelector('#info-form'));
+      body.querySelector('#geo').remove();
+      body.querySelector('.upload-btn').remove();
+    }
     const form = body.querySelector('#info-form'), errEl = body.querySelector('#info-error');
     const drawMap = () => {
       const url = mapUrl();
@@ -1135,7 +1208,7 @@
       try { await api('PUT', `/api/projects/${project.id}`, data); Object.assign(project, data); errEl.textContent = ''; drawMap(); toast(t('saved')); }
       catch (err) { errEl.textContent = errText(err); }
     });
-    body.querySelector('#geo').addEventListener('click', () => {
+    body.querySelector('#geo')?.addEventListener('click', () => {
       if (!navigator.geolocation) { errEl.textContent = t('geoUnavailable'); return; }
       errEl.textContent = '';
       navigator.geolocation.getCurrentPosition(async (pos) => {
@@ -1151,11 +1224,11 @@
       gallery.innerHTML = project.photos.length ? project.photos.map((p) => `
         <figure data-id="${p.id}">
           <a href="/api/photos/${p.id}" target="_blank" rel="noopener"><img src="/api/photos/${p.id}" alt="${esc(p.original_name || t('photo'))}" loading="lazy"></a>
-          <button class="icon ph-del" data-del title="${t('delete')}" aria-label="${t('delete')}">✕</button>
+          ${ro ? '' : `<button class="icon ph-del" data-del title="${t('delete')}" aria-label="${t('delete')}">✕</button>`}
         </figure>`).join('') : `<div class="empty">${t('noPhotos')}</div>`;
     };
     drawGallery();
-    body.querySelector('#ph-input').addEventListener('change', async (e) => {
+    body.querySelector('#ph-input')?.addEventListener('change', async (e) => {
       const files = [...e.target.files];
       e.target.value = '';
       let done = 0, failed = 0;
@@ -2003,10 +2076,18 @@
     const can = canProcessLeads();
     if (!list.length) return `<div class="empty">${t('installEmpty')}</div>`;
     return `<p class="muted small stage-list-hint">${t('installListHint')}</p><div class="install-list">${list.map((l) => {
+      const fin = l.stages.install === 'done';
       const ph = l.install_photos || [];
+      if (fin) return `<div class="install-row">
+        <div class="install-no"><b>№${leadNo(l.id)}</b> ${stageDoneTag()}
+          <div class="install-date muted small">${when(l.created_at)}</div></div>
+        <div class="install-client">${esc(leadClient(l) || '—')}</div>
+        <div class="install-photos">${ph.map((pid) => `<figure><a href="/api/photos/${Number(pid)}" target="_blank" rel="noopener"><img src="/api/photos/${Number(pid)}" alt="${esc(t('installPhotos'))}" loading="lazy"></a></figure>`).join('')}</div>
+      </div>`;
       return `<div class="install-row" data-install="${Number(l.id)}">
         <div class="install-no"><b>№${leadNo(l.id)}</b>${hotBadge(l.unseen)}${l.work_sub === 'payment' ? ` ${stageTag('payment')}` : ''}
-          <div class="install-meta"><span class="muted small">${when(l.created_at)}</span><span class="install-client">${esc(leadClient(l) || '—')}</span></div></div>
+          <div class="install-date muted small">${when(l.created_at)}</div></div>
+        <div class="install-client">${esc(leadClient(l) || '—')}</div>
         <div class="install-photos">${ph.length ? ph.map((pid) => `<figure><a href="/api/photos/${Number(pid)}" target="_blank" rel="noopener"><img src="/api/photos/${Number(pid)}" alt="${esc(t('installPhotos'))}" loading="lazy"></a>${can ? `<button type="button" class="icon ph-del" data-install-del="${Number(pid)}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}</figure>`).join('') : `<span class="muted small">${t('installNone')}</span>`}</div>
         ${can ? `<div class="install-actions"><span class="muted small install-status"></span>
           <label class="upload-btn"><input type="file" accept="image/*" multiple hidden data-install-upload>${t('installUpload')}</label>
@@ -2064,8 +2145,16 @@
     refreshBadge();
   }
   // Этап заказа в списках «Дизайн», «Печать», «Резка», «Монтаж», «Завершённые»
-  function workStageHtml(l) {
-    const s = l.work_stage, sub = l.work_sub;
+  // f — вкладка этапа: показываем состояние именно этого этапа (пройден — «Готово»); без f — текущий этап заказа
+  const stageDoneTag = () => `<span class="tag ok">✓ ${t('stageReady')}</span>`;
+  function workStageHtml(l, f) {
+    if (f && f !== 'finished' && l.stages[f] === 'done') return stageDoneTag();
+    if (!f && l.stages) {
+      // Печать и резка одновременно — видны обе
+      const both = ['print', 'cut'].filter((k) => l.stages[k]);
+      if (both.length > 1 && both.includes(l.work_stage)) return both.map((k) => `${stageTag(k)}<div class="small muted">${t('pst_' + l.stages[k])}</div>`).join('');
+    }
+    const s = f && f !== 'finished' ? f : l.work_stage, sub = f && f !== 'finished' ? l.stages[f] : l.work_sub;
     if (s === 'design') return `${stageTag('design')}<div class="small muted">${t('dst_' + sub)}</div>`;
     if (s === 'print' || s === 'cut') return `${stageTag(s)}<div class="small muted">${t('pst_' + sub)}</div>`;
     if (s === 'install') return stageTag(sub === 'payment' ? 'payment' : 'install');
@@ -2073,13 +2162,13 @@
     return '—';
   }
   function leadTable(list, emptyText, opt = {}) {
-    // Завершённые заказы открывает и менеджер (свой заказ целиком), руководство — проект
+    // Завершённые заказы открываются проектом: руководству — с правкой, менеджеру — только просмотр
     const clickable = canProcessLeads() && (!opt.stage || opt.finished || isAdmin());
     const rowOpen = (l) => clickable;
     return `<div class="table-wrap"><table class="table leads-table m-cards">
       <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th>${opt.kp ? `<th class="kp-col">${t('kpImgCol')}</th>` : ''}<th>${t(opt.stage ? 'colStage' : 'colStatus')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
       <tbody>${list.length ? list.map((l) => `
-        <tr class="${rowOpen(l) ? 'click' : ''} ${ageClass(l)} ${l.unseen ? 'row-hot' : ''}" ${rowOpen(l) ? `data-lead="${l.id}" data-step="${leadStepTab(l)}"${l.work_stage === 'done' && l.project_id && isAdmin() ? ` data-href="#/project/${Number(l.project_id)}"` : ''}` : ''} ${l.status === 'new' && l.created_at ? `data-age="${esc(l.created_at)}"` : ''}>
+        <tr class="${rowOpen(l) ? 'click' : ''} ${ageClass(l)} ${l.unseen ? 'row-hot' : ''}" ${rowOpen(l) ? `data-lead="${l.id}" data-step="${leadStepTab(l)}"${l.work_stage === 'done' && l.project_id ? ` data-href="#/project/${Number(l.project_id)}"` : ''}` : ''} ${l.status === 'new' && l.created_at ? `data-age="${esc(l.created_at)}"` : ''}>
           <td class="m-no"><b>${leadNo(l.id)}</b>${hotBadge(l.unseen)}</td>
           <td class="muted small m-date">${when(l.created_at)}${l.status === 'new' && l.created_at ? `<div class="age-text">${ageText(l.created_at)}</div>` : ''}</td>
           <td class="m-title">${esc(leadClient(l) || '—')}</td>
@@ -2088,7 +2177,7 @@
           <td class="${l.manager_name ? '' : 'muted'}" data-label="${esc(t('manager'))}">${esc(l.manager_name || t('notAssigned'))}</td>
           <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? `<b>${money(l.total)}</b>` : '<span class="muted">—</span>'}</td>
           ${opt.kp ? `<td class="kp-col" data-label="${esc(t('kpImgCol'))}">${l.kp_images ? `<span class="tag ok">${t('kpHas')}</span>` : `<span class="tag lead-lost">${t('kpNone')}</span>`}</td>` : ''}
-          <td class="m-status">${opt.stage ? workStageHtml(l) : statusTag(l.status)}${l.next_call_at && ['new', 'in_work', 'agreed'].includes(l.status)
+          <td class="m-status">${opt.stage ? workStageHtml(l, opt.stage) : statusTag(l.status)}${l.next_call_at && ['new', 'in_work', 'agreed'].includes(l.status)
             ? `<div class="small ${isOverdue(l) ? 'overdue' : 'muted'}">${t('nextCall')}: ${whenLocal(l.next_call_at)}</div>` : ''}${l.project_number && has('projects') ? `<div class="small muted">${t('project')} №${esc(l.project_number)}</div>` : ''}${l.status === 'won' ? `<div class="pay-cell small ${l.paid_full ? 'ok' : 'bad'}">${t('paidPct', { p: fmt(l.paid_full ? 100 : Number(l.pay_percent) || 0) })}</div>` : ''}</td>
           ${isAdmin() ? `<td class="num m-del"><button class="icon" data-del-lead="${l.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button></td>` : ''}
         </tr>`).join('') : `<tr><td colspan="10" class="empty">${emptyText}</td></tr>`}</tbody>
@@ -2236,10 +2325,14 @@
     const can = canProcessLeads();
     const mineOf = (list) => (leadsView.mine ? list.filter((l) => l.manager_id === state.user.id || (l.status === 'new' && !l.manager_id)) : list);
     const fits = (f) => (l) => (f === 'all' ? true
-      : LEAD_STAGE_FILTERS.includes(f) ? l.work_stage === (f === 'finished' ? 'done' : f)
+      : LEAD_STAGE_FILTERS.includes(f) ? !!(l.stages && l.stages[f])
       : f === 'agreed' ? l.status === 'agreed' || (l.status === 'won' && !l.paid_full)
         : f === 'won' ? l.status === 'won' && !!l.paid_full : l.status === f);
     const base = mineOf(leads).filter(inPeriod(leadsView));
+    // Заказ остаётся во вкладке этапа и после него («Готово»); счётчик и красный значок — только по заказам, которые сейчас на этом этапе
+    const isNow = (f) => (l) => !LEAD_STAGE_FILTERS.includes(f) || f === 'finished' || l.stages[f] !== 'done' || l.work_stage === f;
+    const nowIn = (f) => base.filter(fits(f)).filter(isNow(f));
+    const countOf = (f) => base.filter(fits(f)).filter((l) => !LEAD_STAGE_FILTERS.includes(f) || f === 'finished' || l.stages[f] !== 'done').length;
     const won = base.filter((l) => l.status === 'won').length, lost = base.filter((l) => l.status === 'lost').length;
     const main = shell('leads', `
       <div class="page-head">
@@ -2247,7 +2340,7 @@
         <div class="actions">${has('callcenter') ? `<a class="btn-link primary" href="#/callcenter">+ ${t('newLeadTitle')}</a>` : ''}</div>
       </div>
       <nav class="tabs tabs-groups" role="tablist">
-        ${[['tabGroupStatus', LEAD_FILTERS.filter((f) => !LEAD_STAGE_FILTERS.includes(f))], ['tabGroupStage', LEAD_STAGE_FILTERS]].map(([g, list]) => `<div class="tab-group"><div class="tab-group-label">${t(g)}</div><div class="tab-group-items">${list.map((f) => { const n = base.filter(fits(f)).length; return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(base.filter(fits(f)).filter((l) => l.unseen_tab).length) : ''}</a>`; }).join('')}</div></div>`).join('')}
+        ${[['tabGroupStatus', LEAD_FILTERS.filter((f) => !LEAD_STAGE_FILTERS.includes(f))], ['tabGroupStage', LEAD_STAGE_FILTERS]].map(([g, list]) => `<div class="tab-group"><div class="tab-group-label">${t(g)}</div><div class="tab-group-items">${list.map((f) => { const n = countOf(f); return `<a role="tab" href="#/leads/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('flt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}${f !== 'all' ? hotCount(nowIn(f).filter((l) => l.unseen_tab).length) : ''}</a>`; }).join('')}</div></div>`).join('')}
       </nav>
       <div class="card">
         <div class="toolbar">
@@ -2279,14 +2372,19 @@
       else if (filter === 'all' && !leadsView.q) list = [...list].sort((a, b) => (isOverdue(b) - isOverdue(a)) || ((b.status === 'new') - (a.status === 'new')) || byDate(b, a));
       else list = [...list].sort((a, b) => byDate(b, a));
       const stageList = LEAD_STAGE_FILTERS.includes(filter);
+      // Сначала заказы в работе, ниже — готовые на этом этапе
+      if (stageList && filter !== 'finished') {
+        list = list.map((l) => (isNow(filter)(l) ? l : { ...l, unseen: 0 }));
+        list = [...list.filter((l) => l.stages[filter] !== 'done'), ...list.filter((l) => l.stages[filter] === 'done')];
+      }
       if (filter === 'install') { listEl.innerHTML = installListHtml(list); return; }
       listEl.innerHTML = (stageList ? `<p class="muted small stage-list-hint">${t(filter === 'finished' ? 'finishedListHint' : 'stageListHint')}</p>` : '')
-        + leadTable(list, leads.length ? (leadsView.period !== 'all' ? t('noLeadsPeriod') : t('noResults')) : t('noLeads'), { stage: stageList, finished: filter === 'finished', kp: filter === 'won' || filter === 'in_work' });
+        + leadTable(list, leads.length ? (leadsView.period !== 'all' ? t('noLeadsPeriod') : t('noResults')) : t('noLeads'), { stage: stageList ? filter : '', finished: filter === 'finished', kp: filter === 'won' || filter === 'in_work' });
     };
     draw();
     bindLeadRows(listEl);
     bindInstall(listEl);
-    if (filter !== 'all') markLeadsSeen('leads', base.filter(fits(filter)), (l) => canProcessLeads() && (!LEAD_STAGE_FILTERS.includes(filter) || filter === 'finished' || isAdmin()));
+    if (filter !== 'all') markLeadsSeen('leads', nowIn(filter), (l) => canProcessLeads() && (!LEAD_STAGE_FILTERS.includes(filter) || filter === 'finished' || isAdmin()));
     main.querySelector('#search').addEventListener('input', (e) => { leadsView.q = e.target.value; draw(); });
     main.querySelector('#mine')?.addEventListener('change', (e) => { leadsView.mine = e.target.checked; viewLeads(filter); });
     // Период меняет и счётчики на вкладках — перерисовываем страницу
@@ -2318,7 +2416,7 @@
     else if (e.kind === 'note_design') text = t('ev_note_design') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'note_prod') text = t('ev_note_prod', { s: t('target_' + (e.text === 'cutter' ? 'cutter' : 'printer')) });
     else if (e.kind === 'prod') text = t('ev_prod', { s: `<b>${t('pst_' + e.text)}</b>` });
-    else if (e.kind === 'design_meta') { const [tg, ...cm] = e.text.split('|'); text = t('ev_design_meta') + (tg ? ': <b>' + t('target_' + tg) + '</b>' : '') + (cm.join('|') ? '<div class="ev-note">' + esc(cm.join('|')) + '</div>' : ''); }
+    else if (e.kind === 'design_meta') { const [tg, ...cm] = e.text.split('|'), note = cm.filter((x) => x.trim()).join('\n'); text = t('ev_design_meta') + (tg ? ': <b>' + tg.split(',').map((x) => t('target_' + x)).join(', ') + '</b>' : '') + (note ? '<div class="ev-note">' + esc(note) + '</div>' : ''); }
     else if (e.kind === 'design') text = t('ev_design', { s: `<b>${t('dst_' + e.text)}</b>` });
     else if (e.kind === 'note_file') text = t('ev_note_file');
     else if (e.kind === 'design_kp_sent') text = t('ev_design_kp_sent', { n: esc(e.text) });
@@ -2414,20 +2512,21 @@
 
   // Детали заказа на печать и на резку (под карточкой клиента)
   const PRINT_MATERIALS = ['oracal', 'banner', 'vinyl', 'tumanka', 'mesh'];
-  const CUT_MATERIALS = ['acrylic', 'abs', 'foamex'];
+  const CUT_MATERIALS = ['acrylic', 'abs', 'foamex', 'alucobond'];
   const PRINT_WIDTHS = Array.from({ length: 22 }, (_, i) => Math.round((1.1 + i * 0.1) * 10) / 10);   // 1,1 … 3,2 м
   const ROLL_WIDTHS = [1.07, 1.27, 1.52];   // оракал и туманка
   const widthOptions = (list, cur) => `<option value="">${t('printWidthChoose')}</option>${list.map((w) => `<option value="${w}" ${Number(cur) === w ? 'selected' : ''}>${widthText(w)}</option>`).join('')}`;
   const PLOT_WIDTHS = [1.07, 1.27];   // плотерная резка — у всех материалов
   const printWidthsOf = (mat) => (['oracal', 'tumanka', 'mesh'].includes(mat) ? ROLL_WIDTHS : PRINT_WIDTHS);
   // Цвет акрила (резка) — ключ в cut_item; у старых заказов там название материала
+  const ALU_COLORS = ['white', 'silver', 'gold', 'black', 'gray', 'red', 'blue', 'lightblue', 'green', 'yellow', 'orange', 'pink', 'purple', 'brown'];   // алюкабонд
   const ACRYL_COLORS = ['clear', 'white', 'black', 'red', 'blue', 'lightblue', 'green', 'yellow', 'orange', 'pink', 'purple', 'brown', 'gray', 'milky'];
   const colorText = (v) => (ACRYL_COLORS.includes(v) ? t('acol_' + v) : v);
   // Толщина акрила: 0,1 … 0,9 мм, затем 1 … 20 мм
   const ACRYL_THICK = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, ...Array.from({ length: 20 }, (_, i) => i + 1)];
   const mmText = (n) => t('mmN', { n: String(n).replace('.', ',') });
   const PRINT_FEATURES = ['light', 'block'];
-  const cutItemText = (d) => (d.cut_material === 'acrylic' && ACRYL_COLORS.includes(d.cut_item) ? t('acol_' + d.cut_item) : d.cut_item);
+  const cutItemText = (d) => ((d.cut_material === 'acrylic' && ACRYL_COLORS.includes(d.cut_item)) || (d.cut_material === 'alucobond' && ALU_COLORS.includes(d.cut_item)) ? t('acol_' + d.cut_item) : d.cut_item);
   const ynHtml = (name, v, dis) => `<div class="segment yes-no" role="radiogroup" data-pyn="${name}">
       <label class="${v === 1 ? 'on' : ''}"><input type="radio" name="${name}" value="1" ${v === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
       <label class="${v === 0 ? 'on' : ''}"><input type="radio" name="${name}" value="0" ${v === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
@@ -2459,6 +2558,8 @@
     const kind = lead.cut_material;
     if (kind === 'foamex') return `<label for="p-thick">${t('cutThickness')} *</label><select id="p-thick" name="cut_thickness" ${dis}>
         <option value="">${t('cutThicknessChoose')}</option>${Array.from({ length: 20 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(lead.cut_thickness) === n ? 'selected' : ''}>${t('mmN', { n })}</option>`).join('')}</select>`;
+    if (kind === 'alucobond') return `<label for="p-item">${t('aluColor')} *</label><select id="p-item" name="cut_item" ${dis}><option value="">${t('acrylColorChoose')}</option>
+        ${ALU_COLORS.map((c) => `<option value="${c}" ${lead.cut_item === c ? 'selected' : ''}>${t('acol_' + c)}</option>`).join('')}</select>`;
     if (kind !== 'acrylic' && kind !== 'abs') return '';
     if (kind === 'acrylic') {
       return `<label for="p-item">${t('acrylColor')} *</label><select id="p-item" name="cut_item" ${dis}><option value="">${t('acrylColorChoose')}</option>
@@ -2539,7 +2640,7 @@
         + row('pdFeature', d.print_feature ? t('pfeat_' + d.print_feature) : '') + note(d.print_comment);
     }
     if (d.cut_need === 1 && d.cut_material) {
-      h += head('cutTitle') + row('cdMat', t('cmat_' + d.cut_material)) + row(d.cut_material === 'acrylic' ? 'cdColor' : 'cdItem', d.cut_item ? esc(cutItemText(d)) : '')
+      h += head('cutTitle') + row('cdMat', t('cmat_' + d.cut_material)) + row(d.cut_material === 'acrylic' ? 'cdColor' : d.cut_material === 'alucobond' ? 'cdAluColor' : 'cdItem', d.cut_item ? esc(cutItemText(d)) : '')
         + row('cdThick', d.cut_thickness ? mmText(d.cut_thickness) : '') + note(d.cut_comment);
     }
     if (d.plot_need === 1 && d.plot_material) {
@@ -2745,9 +2846,9 @@
                 ${(lead.prod_results || []).length ? `<div class="muted small" style="margin-top:10px">${t('resultTitle')}</div>${designFilesHtml(lead.prod_results, designFileUrl)}` : ''}
                 ${lead.design_comment ? `<div class="note"><div class="muted small">${t('designCommentFor_printer')}</div>${esc(lead.design_comment)}</div>` : ''}
                 ${lead.design_comment_cut ? `<div class="note"><div class="muted small">${t('designCommentFor_cutter')}</div>${esc(lead.design_comment_cut)}</div>` : ''}
-                ${(lead.design_kp || []).length || (lead.design_finals || []).length ? `<div class="muted small" style="margin-top:10px">${t('designFromDesigner')}</div>${designFilesHtml(lead.design_kp || [], leadPhotoUrl)}${designFilesHtml(lead.design_finals || [], designFileUrl)}` : ''}
+                ${(lead.design_kp || []).length || (lead.design_finals || []).length ? `<div class="muted small" style="margin-top:10px">${t('designFromDesigner')}</div>${designFilesHtml(lead.design_kp || [], leadPhotoUrl)}${finalGroups(lead).filter((g) => g.files.length).map((g) => `<div class="small" style="margin:10px 0 6px"><b>${g.title}</b></div>${designFilesHtml(g.files, designFileUrl)}`).join('')}` : ''}
                 ${notesHtml(lead.notes)}
-                ${can && lead.status !== 'lost' ? noteBoxHtml(false) : ''}`
+                ${can && lead.status !== 'lost' && !lead.project_done ? noteBoxHtml(false) : ''}`
                 : ''}
             </div>` : ''}
           </div>
@@ -2763,7 +2864,12 @@
     if (tab === 'main' && nextHtml) main.querySelector('.lead-grid')?.insertAdjacentHTML('afterend', nextHtml);
 
     let offerCtl = null;
-    if (tab === 'offer') {
+    if (tab === 'offer' && lead.project_done) {
+      // Заказ завершён: коммерческое предложение — только просмотр и PDF
+      const box = main.querySelector('#lead-offer');
+      if (lead.offer && lead.offer !== '{}') projectOfferView({ lead_offer: lead.offer, items: lead.items, margin: lead.margin, vat_on: lead.vat_on, lead_id: lead.id, client_name: lead.company || lead.client_name, name: lead.service, number: lead.project_number || leadNo(lead.id) }, box);
+      else box.innerHTML = `<div class="card empty-state no-offer"><h2>${t('noOfferTitle')}</h2><p class="muted">${t('noOfferText')}</p></div>`;
+    } else if (tab === 'offer') {
       // Исполнитель в КП — менеджер, принявший заказ (не меняется вручную)
       const mgr = lead.manager_id ? ([lead.manager_first, lead.manager_last].filter(Boolean).join(' ') || lead.manager_name || '') : '';
       const doc = { id: lead.id, name: lead.service, number: leadNo(lead.id), client_name: lead.company || lead.client_name, items: lead.items, margin: lead.margin, vat_on: lead.vat_on, offer: lead.offer,
@@ -2831,7 +2937,7 @@
       if (d.print_need === '1' && d.print_material === 'oracal' && !printBackShown(d.print_material, d.print_color) && !d.print_feature) return bad('err_print_feature_required', pForm.querySelector('#p-feat'));
       if (d.cut_need == null) return bad('err_cut_need_required', pForm.querySelector('[data-pyn="cut_need"]'));
       if (d.cut_need === '1' && !d.cut_material) return bad('err_cut_material_required', pForm.querySelector('#p-cutmat'));
-      if (d.cut_need === '1' && ['acrylic', 'abs'].includes(d.cut_material) && !d.cut_item.trim()) return bad(d.cut_material === 'acrylic' ? 'err_acryl_color_required' : 'err_cut_item_required', pForm.querySelector('#p-item'));
+      if (d.cut_need === '1' && ['acrylic', 'abs', 'alucobond'].includes(d.cut_material) && !d.cut_item.trim()) return bad(d.cut_material === 'acrylic' ? 'err_acryl_color_required' : d.cut_material === 'alucobond' ? 'err_alu_color_required' : 'err_cut_item_required', pForm.querySelector('#p-item'));
       if (d.cut_need === '1' && ['foamex', 'acrylic'].includes(d.cut_material) && !d.cut_thickness) return bad(d.cut_material === 'acrylic' ? 'err_acryl_thick_required' : 'err_cut_thickness_required', pForm.querySelector('#p-thick'));
       if (d.plot_need == null) return bad('err_plot_need_required', pForm.querySelector('[data-pyn="plot_need"]'));
       if (d.plot_need === '1' && !d.plot_material) return bad('err_plot_material_required', pForm.querySelector('#p-plotmat'));
@@ -3504,15 +3610,17 @@
     const companies = clients.filter((c) => c.type === 'company').length;
     const revenue = clients.reduce((s, c) => s + c.total, 0);
     const orders = clients.reduce((s, c) => s + c.orders, 0);
+    const avg = orders ? Math.round(revenue / orders) : 0;   // средний чек всех заказов
     const title = (c) => c.company || c.name || c.phone || '—';
     const tgUser = (v) => String(v || '').trim().replace(/^https?:\/\/t\.me\//i, '').replace(/^@/, '');
     const main = shell('clients', `
       <div class="page-head"><div><h1>${t('clientsTitle')}</h1><div class="muted">${t('clientsHint')}</div></div></div>
-      <div class="stats stats-4">
+      <div class="stats stats-5">
         <div class="stat"><span class="muted">${t('statClients')}</span><b>${clients.length}</b><span class="muted small">${t('statCompanies')}: ${companies} · ${t('statPrivate')}: ${clients.length - companies}</span></div>
         <div class="stat"><span class="muted">${t('statOrders')}</span><b>${orders}</b></div>
         <div class="stat"><span class="muted">${t('statRevenue')}</span><b class="stat-money">${money(revenue)}</b></div>
         <div class="stat"><span class="muted">${t('statPaid')}</span><b class="stat-money">${money(clients.reduce((s, c) => s + c.paid, 0))}</b></div>
+        <div class="stat"><span class="muted">${t('clientAvg')}</span><b class="stat-money">${money(avg)}</b></div>
       </div>
       <div class="card">
         <div class="toolbar">
@@ -4161,7 +4269,7 @@
       ${st === 'done' ? `<div class="card">
         ${d.notes.some((n) => n.kind === 'to_design') ? notesHtml(d.notes.filter((n) => n.kind === 'to_design')) : ''}
         ${notesHtml(d.notes.filter((n) => n.kind === 'to_prod'))}
-        ${d.lead_lost ? '' : noteBoxHtml(true, d.design_target)}
+        ${d.lead_lost || d.project_done ? '' : noteBoxHtml(true, d.design_target)}
       </div>` : ''}`;
     const tabs = [['info', true], ['kp', kpOpen], ['final', finalOpen]];
     const main = shell('design', `
@@ -4381,7 +4489,8 @@
     // Первый вход: сначала профиль
     if (!state.user.profile_done && h !== 'profile') { location.hash = '#/profile'; return; }
     const sec = sectionOf(h);
-    if ((sec && !has(sec)) || (h === 'new' && !canProcessLeads()) || (!sec && h !== 'profile')) {
+    const viewProjectOk = /^project\/\d+/.test(h) && has('leads') && canProcessLeads();   // менеджер смотрит проект своего заказа
+    if ((sec && !has(sec) && !viewProjectOk) || (h === 'new' && !canProcessLeads()) || (!sec && h !== 'profile')) {
       if (sec) toast(t('err_forbidden'), true);
       if (location.hash !== homeHash()) { location.hash = homeHash(); return; }
     }

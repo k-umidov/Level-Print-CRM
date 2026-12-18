@@ -388,18 +388,19 @@ db.exec(`
 `);
 // Этап проекта считается сам по заказу: дизайн → печать / резка → оплата → монтаж («Готово» — только кнопкой)
 function projectStageInfo(pr) {
-  const l = pr.lead_id ? db.prepare('SELECT id, design_status, design_target, prod_status FROM leads WHERE id = ?').get(pr.lead_id) : null;
-  const busy = l ? prodStates(l).find((x) => x.status !== 'done') : null;
-  const prodKind = (busy ? busy.kind : l && l.design_target) === 'cutter' ? 'cut' : 'print';
+  const l = pr.lead_id ? db.prepare('SELECT id, design_status, design_target, design_targets, prod_status FROM leads WHERE id = ?').get(pr.lead_id) : null;
+  // Печать и резка могут идти одновременно — этап производства, пока не закончили все получатели
+  const states = l ? prodStates(l) : [], busy = states.find((x) => x.status !== 'done');
+  const kinds = states.length ? states.map((x) => x.kind) : l ? targetsOf(l) : [];
   const path = [];
   if (l && l.design_status) path.push('design');
-  if (l && (l.prod_status || (l.design_status && l.design_target))) path.push(prodKind);
+  if (l && (l.prod_status || (l.design_status && l.design_target))) path.push(...kinds.map(stageOfKind));
   if (pr.lead_id) path.push('payment');
   path.push('install');
   let stage = 'install';
   if (pr.stage === 'done') stage = 'done';
   else if (l && ['new', 'kp', 'final'].includes(l.design_status)) stage = 'design';
-  else if (busy) stage = prodKind;
+  else if (busy) stage = stageOfKind(busy.kind);
   else if (pr.lead_id && !paidInFull(pr.lead_id)) stage = 'payment';
   return { stage, path };
 }
@@ -507,8 +508,14 @@ async function readBody(req) {
     chunks.push(chunk);
   }
   if (!chunks.length) return {};
-  try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'bad_json'); }
+  let data;
+  try { data = JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new HttpError(400, 'bad_json'); }
+  // Все запросы передают объект: null, число или список — ошибка запроса, а не сбой сервера
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new HttpError(400, 'bad_json');
+  return data;
 }
+// Отдать файл: если он пропал или занят во время чтения, обрывается только этот ответ, а не весь сайт
+const pipeFile = (file, res) => fs.createReadStream(file).on('error', (err) => { console.error('file:', err.message); res.destroy(); }).pipe(res);
 const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 function num(v, { min = 0 } = {}) {
   const n = Number(String(v ?? '').replace(/\s/g, '').replace(',', '.'));
@@ -723,10 +730,15 @@ route('GET', '/api/projects', (req) => {
 });
 // Проект создаётся только из одобренной заявки (статус «Ждёт оплаты»): POST /api/leads/:id/convert
 route('POST', '/api/projects', () => { throw new HttpError(403, 'project_from_lead_only'); });
+// Менеджер по продажам открывает проект только своего заказа и только для просмотра (все изменения — requireSection('projects'))
 route('GET', '/api/projects/:id', (req, p) => {
-  requireSection(req, 'projects');
+  const u = requireUser(req);
+  const viewer = !canSection(u, 'projects');
+  if (viewer && !(canSection(u, 'leads') && canProcessLeads(u))) throw new HttpError(403, 'forbidden');
   const project = db.prepare(`SELECT p.*, u.name AS author FROM projects p LEFT JOIN users u ON u.id = p.created_by WHERE p.id = ?`).get(p.id);
   if (!project) throw new HttpError(404, 'not_found');
+  if (viewer && !project.lead_id) throw new HttpError(403, 'forbidden');
+  if (project.lead_id) markSeenLeads(u, 'leads', [project.lead_id]);
   project.items = db.prepare('SELECT * FROM project_items WHERE project_id = ? ORDER BY id').all(p.id);
   project.photos = db.prepare('SELECT id, original_name, created_at, purpose, mime FROM project_photos WHERE project_id = ? ORDER BY id').all(p.id);
   project.receipts = project.lead_id ? receiptsOf(project.lead_id) : [];
@@ -747,7 +759,8 @@ route('GET', '/api/projects/:id', (req, p) => {
     const l = db.prepare(`SELECT l.design_status, l.design_target, l.design_targets, l.design_comment_cut, l.prod_status, l.design_comment, l.design_done_at, l.prod_done_at,
       d.name AS designer_name, w.name AS worker_name FROM leads l LEFT JOIN users d ON d.id = l.designer_id
       LEFT JOIN users w ON w.id = l.prod_user_id WHERE l.id = ?`).get(project.lead_id);
-    if (l) project.lead_design = { ...l, design_targets: targetsOf(l), ...designFilesOf(project.lead_id) };
+    if (l) project.lead_design = { ...l, design_targets: targetsOf(l), ...designFilesOf(project.lead_id),
+      confirmed: confirmedPhotos(project.lead_id) };
   }
   return project;
 });
@@ -905,16 +918,16 @@ route('GET', '/api/users/:id/avatar', (req, p, res) => {
   if (!full || !fs.existsSync(full)) throw new HttpError(404, 'not_found');
   const type = { '.jpg': 'image/jpeg', '.png': 'image/png', '.webp': 'image/webp' }[path.extname(full)] || 'application/octet-stream';
   res.writeHead(200, { 'Content-Type': type, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
-  fs.createReadStream(full).pipe(res);
+  pipeFile(full, res);
 });
 route('GET', '/api/photos/:id', (req, p, res) => {
   const u = requireUser(req);
   const ph = db.prepare('SELECT * FROM project_photos WHERE id = ?').get(p.id);
   if (!canSection(u, 'projects')) {
     const pr = ph && db.prepare('SELECT stage FROM projects WHERE id = ?').get(ph.project_id);
-    if (!(canSection(u, 'leads') && canProcessLeads(u) && ph && ph.purpose === 'result' && pr)) throw new HttpError(403, 'forbidden');
+    if (!(canSection(u, 'leads') && canProcessLeads(u) && ph && pr)) throw new HttpError(403, 'forbidden');
     const pl = db.prepare('SELECT manager_id FROM leads WHERE project_id = ?').get(ph.project_id);
-    if (pl && !ownLead(u, pl)) throw new HttpError(403, 'forbidden');
+    if (!pl || !ownLead(u, pl)) throw new HttpError(403, 'forbidden');
   }
   if (!ph) throw new HttpError(404, 'not_found');
   const full = path.join(UPLOADS, ph.file);
@@ -925,7 +938,7 @@ route('GET', '/api/photos/:id', (req, p, res) => {
     // CorelDRAW браузер не показывает — файл скачивается под исходным именем
     ...(DOWNLOAD_EXT[ph.mime] ? (() => { const e = DOWNLOAD_EXT[ph.mime]; return { 'Content-Type': 'application/octet-stream', 'Content-Security-Policy': "default-src 'none'; sandbox",
       'Content-Disposition': `attachment; filename="design-${ph.id}${e}"; filename*=UTF-8''${encodeURIComponent((ph.original_name || `design-${ph.id}`).replace(/\.(cdr|ai)$/i, '') + e)}` }; })() : {}) });
-  fs.createReadStream(full).pipe(res);
+  pipeFile(full, res);
 });
 route('DELETE', '/api/photos/:id', (req, p) => {
   const u = requireSection(req, 'projects');
@@ -1027,10 +1040,10 @@ const salesOnlyOwn = (u) => !!u && !isFull(u) && u.position === 'sales';
 const ownLead = (u, l) => !salesOnlyOwn(u) || l.manager_id == null || Number(l.manager_id) === Number(u.id);
 // К какому заказу относится запрос по адресу (заказ, позиция калькуляции, фото, чек, запись, файл дизайна, шаблон)
 function leadIdOfPath(pathname) {
-  const m = pathname.match(/^\/api\/(leads|templates|lead-items|lead-photos|receipts|lead-notes|design-files)\/(\d+)(?:\/|$)/);
+  const m = pathname.match(/^\/api\/(leads|templates|lead-items|lead-photos|receipts|lead-notes|design-files|projects)\/(\d+)(?:\/|$)/);
   if (!m) return null;
   const id = Number(m[2]);
-  const table = { 'lead-items': 'lead_items', 'lead-photos': 'lead_photos', receipts: 'lead_receipts', 'lead-notes': 'lead_notes', 'design-files': 'lead_design_files' }[m[1]];
+  const table = { 'lead-items': 'lead_items', 'lead-photos': 'lead_photos', receipts: 'lead_receipts', 'lead-notes': 'lead_notes', 'design-files': 'lead_design_files', projects: 'projects' }[m[1]];
   if (!table) return id;
   const r = db.prepare(`SELECT lead_id FROM ${table} WHERE id = ?`).get(id);
   return r ? r.lead_id : null;
@@ -1065,7 +1078,8 @@ route('GET', '/api/leads', (req) => {
     return list.map((l) => ({ id: l.id, created_at: l.created_at, client_name: l.client_name, company: l.company, client_type: l.client_type, phone: l.phone, service: l.service,
       source: l.source, status: l.status, manager_id: l.manager_id, manager_name: l.manager_name, created_by: l.created_by, limited: true, unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id), ...workStageOf(l) }));
   }
-  return list.map((l) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: l.status === 'won' && paidInFull(l.id), kp_images: kpImages(l.offer), unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id), ...withInstallPhotos(l) }));
+  // Сам документ КП в списке не нужен (он большой) — только число картинок
+  return list.map(({ offer, ...l }) => ({ ...l, total: calcTotals('leads', l.id, settings).total, paid_full: l.status === 'won' && paidInFull(l.id), kp_images: kpImages(offer), unseen: hot.get(l.id) || 0, unseen_tab: hotTab.has(l.id), ...withInstallPhotos(l) }));
 });
 // Состояние производства у всех получателей заказа: основной (leads.prod_status) и дополнительные (lead_prod)
 function prodStates(l) {
@@ -1075,8 +1089,14 @@ function prodStates(l) {
   return [main, ...extra];
 }
 const prodAllDone = (l) => prodStates(l).every((x) => x.status === 'done');
+const stageOfKind = (kind) => (kind === 'cutter' ? 'cut' : 'print');
 // На каком этапе заказ после отправки в работу: дизайн → печать / резка → монтаж → завершён (проект готов)
 function workStageOf(l) {
+  const r = currentStage(l);
+  return { ...r, stages: stagesOf(l, r) };
+}
+// Текущий этап заказа
+function currentStage(l) {
   if (l.status === 'lost') return { work_stage: '', work_sub: '' };
   if (l.project_stage === 'done') return { work_stage: 'done', work_sub: l.project_done_at || '' };
   if (['new', 'kp', 'final'].includes(l.design_status)) return { work_stage: 'design', work_sub: l.design_status };
@@ -1088,10 +1108,21 @@ function workStageOf(l) {
   if (l.project_id && l.project_stage != null) return { work_stage: 'install', work_sub: paidInFull(l.id) ? 'install' : 'payment' };
   return { work_stage: '', work_sub: '' };
 }
+// Все этапы, через которые заказ уже прошёл или проходит: заказ остаётся в каждой такой вкладке,
+// пройденный этап — done («Готово»); печать и резка могут идти одновременно
+function stagesOf(l, cur) {
+  const st = {};
+  if (l.status === 'lost') return st;
+  if (l.design_status) st.design = l.design_status;
+  for (const x of prodStates(l)) st[stageOfKind(x.kind)] = x.status;
+  if (cur.work_stage === 'install') st.install = cur.work_sub;
+  if (cur.work_stage === 'done') { st.install = 'done'; st.finished = cur.work_sub || 'done'; }
+  return st;
+}
 // Этап заказа + фото монтажа, если заказ на монтаже
 function withInstallPhotos(l) {
   const ws = workStageOf(l);
-  return { ...ws, install_photos: ws.work_stage === 'install' && l.project_id
+  return { ...ws, install_photos: ws.stages.install && l.project_id
     ? db.prepare("SELECT id FROM project_photos WHERE project_id = ? AND purpose = 'result' ORDER BY id").all(l.project_id).map((r) => r.id) : [] };
 }
 // Сколько картинок в КП заказа
@@ -1264,6 +1295,8 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   // Оператор может поправить свою заявку, пока менеджер её не взял
   const isOwnNew = cur.created_by === u.id && cur.status === 'new';
   if (!canProcessLeads(u) && !isOwnNew) throw new HttpError(403, 'forbidden');
+  // Принятый заказ и отказ не меняются (сначала «Вернуть в работу»)
+  if (cur.status === 'won' || cur.status === 'lost') throw new HttpError(409, 'lead_closed');
   const b = await readBody(req);
   const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
   // Заказ от call-центра: данные клиента и заказа менеджер по продажам не меняет (руководство — может)
@@ -1341,8 +1374,9 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     }
     if (has('cut_comment')) next.cut_comment = str(b.cut_comment, 2000);
     if (next.cut_need !== 1) { next.cut_material = ''; next.cut_item = ''; next.cut_thickness = null; next.cut_comment = ''; }
-    if (next.cut_material !== 'acrylic' && next.cut_material !== 'abs') next.cut_item = '';
+    if (!['acrylic', 'abs', 'alucobond'].includes(next.cut_material)) next.cut_item = '';
     // Акрил — только цвет из списка (старое название материала остаётся, пока его не поменяли)
+    if (has('cut_item') && next.cut_material === 'alucobond' && next.cut_item && !ALU_COLORS.includes(next.cut_item)) throw new HttpError(400, 'bad_request');
     if (has('cut_item') && next.cut_material === 'acrylic' && next.cut_item && !ACRYL_COLORS.includes(next.cut_item)) throw new HttpError(400, 'bad_request');
     // Толщина: фомекс 1–20 мм, акрил 0,1–0,9 и 1–20 мм
     if (next.cut_material !== 'foamex' && next.cut_material !== 'acrylic') next.cut_thickness = null;
@@ -1623,12 +1657,15 @@ function cleanOffer(offer) {
   }
   return o;
 }
+// Проект заказа завершён — заказ только для просмотра
+const projectDone = (leadId) => !!db.prepare("SELECT 1 FROM projects WHERE lead_id = ? AND stage = 'done'").get(leadId);
 // КП по заявке: готовит менеджер до оплаты
 function offerLead(req, leadId) {
   const u = requireSection(req, 'leads');
   if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
   const lead = getLead(leadId);
   if (lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  if (projectDone(lead.id)) throw new HttpError(409, 'project_done');
   return u;
 }
 route('POST', '/api/leads/:id/offer-sent', (req, p) => {
@@ -1682,7 +1719,7 @@ route('GET', '/api/lead-photos/:id', (req, p, res) => {
   const full = path.join(UPLOADS, ph.file);
   if (!fs.existsSync(full)) throw new HttpError(404, 'not_found');
   res.writeHead(200, { 'Content-Type': ph.mime, 'Cache-Control': 'private, max-age=86400', 'X-Content-Type-Options': 'nosniff' });
-  fs.createReadStream(full).pipe(res);
+  pipeFile(full, res);
 });
 route('DELETE', '/api/lead-photos/:id', (req, p) => {
   const ph = db.prepare('SELECT * FROM lead_photos WHERE id = ?').get(p.id);
@@ -1690,6 +1727,13 @@ route('DELETE', '/api/lead-photos/:id', (req, p) => {
   offerLead(req, ph.lead_id);
   // Дизайн для КП остаётся у дизайнера: менеджер только убирает его из КП
   if (ph.purpose === 'design_kp') return { ok: true, kept: true };
+  // Картинка есть в КП проекта (оно не меняется) — файл остаётся
+  const pr = db.prepare('SELECT offer FROM projects WHERE lead_id = ?').get(ph.lead_id);
+  if (pr && pr.offer) {
+    let images = [];
+    try { images = (JSON.parse(pr.offer) || {}).images || []; } catch {}
+    if (Array.isArray(images) && images.some((im) => Number(im && im.photo_id) === ph.id)) return { ok: true, kept: true };
+  }
   db.prepare('DELETE FROM lead_photos WHERE id = ?').run(p.id);
   fs.rm(path.join(UPLOADS, ph.file), { force: true }, () => {});
   return { ok: true };
@@ -1748,7 +1792,7 @@ route('GET', '/api/receipts/:id', (req, p, res) => {
   if (!fs.existsSync(full)) throw new HttpError(404, 'not_found');
   res.writeHead(200, { 'Content-Type': r.mime, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=86400',
     'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox" });
-  fs.createReadStream(full).pipe(res);
+  pipeFile(full, res);
 });
 route('DELETE', '/api/receipts/:id', (req, p) => {
   const r = db.prepare('SELECT * FROM lead_receipts WHERE id = ?').get(p.id);
@@ -1778,13 +1822,15 @@ const sqmFmt = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
 // Детали печати и резки
 const PRINT_MATERIALS = ['oracal', 'banner', 'vinyl', 'tumanka', 'mesh'];
 const PRINT_MAT_RU = { oracal: 'Оракал', banner: 'Баннер', vinyl: 'Винил', tumanka: 'Туманка', mesh: 'Сеточный оракал' };
-const CUT_MATERIALS = ['acrylic', 'abs', 'foamex'];
-const CUT_MAT_RU = { acrylic: 'Акрил', abs: 'ABS', foamex: 'Фомекс' };
+const CUT_MATERIALS = ['acrylic', 'abs', 'foamex', 'alucobond'];
+const CUT_MAT_RU = { acrylic: 'Акрил', abs: 'ABS', foamex: 'Фомекс', alucobond: 'Алюкабонд' };
 const PRINT_BACKS = ['white', 'black'];
 const PRINT_BACK_RU = { black: 'задняя часть чёрная', white: 'задняя часть белая' };
 // Цвет акрила (резка): ключ хранится в leads.cut_item
+// Алюкабонд — непрозрачный, есть серебро и золото
+const ALU_COLORS = ['white', 'silver', 'gold', 'black', 'gray', 'red', 'blue', 'lightblue', 'green', 'yellow', 'orange', 'pink', 'purple', 'brown'];
 const ACRYL_COLORS = ['clear', 'white', 'black', 'red', 'blue', 'lightblue', 'green', 'yellow', 'orange', 'pink', 'purple', 'brown', 'gray', 'milky'];
-const ACRYL_COLOR_RU = { clear: 'прозрачный', white: 'белый', black: 'чёрный', red: 'красный', blue: 'синий', lightblue: 'голубой', green: 'зелёный',
+const ACRYL_COLOR_RU = { silver: 'серебристый', gold: 'золотой', clear: 'прозрачный', white: 'белый', black: 'чёрный', red: 'красный', blue: 'синий', lightblue: 'голубой', green: 'зелёный',
   yellow: 'жёлтый', orange: 'оранжевый', pink: 'розовый', purple: 'фиолетовый', brown: 'коричневый', gray: 'серый', milky: 'молочный' };
 const PLOT_WIDTHS = [1.07, 1.27];   // плотерная резка — ширина рулона у всех материалов
 const ACRYL_THICK = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, ...Array.from({ length: 20 }, (_, i) => i + 1)];   // толщина акрила 0,1–0,9 и 1–20 мм
@@ -1801,7 +1847,7 @@ const ROLL_WIDTHS = [1.07, 1.27, 1.52];
 const ROLL_MATERIALS = ['oracal', 'tumanka', 'mesh'];   // в печати — рулоны 1,07 / 1,27 / 1,52 м
 // Текст для заметок проекта: «Печать: Баннер, ширина 3,2 м», «Резка: Акрил — …»
 const printText = (l) => (l.print_need === 1 && l.print_material ? `Печать: ${PRINT_MAT_RU[l.print_material] || l.print_material}${l.print_width ? `, ширина ${String(l.print_width).replace('.', ',')} м` : ''}${l.print_color ? `, цвет ${ACRYL_COLOR_RU[l.print_color] || l.print_color}` : ''}${l.print_back ? `, ${PRINT_BACK_RU[l.print_back]}` : ''}${l.print_feature ? `, ${PRINT_FEATURE_RU[l.print_feature]}` : ''}` : '');
-const cutText = (l) => (l.cut_need === 1 && l.cut_material ? `Резка: ${CUT_MAT_RU[l.cut_material] || l.cut_material}${l.cut_item ? ` — ${l.cut_material === 'acrylic' && ACRYL_COLOR_RU[l.cut_item] ? `цвет ${ACRYL_COLOR_RU[l.cut_item]}` : l.cut_item}` : ''}${l.cut_thickness ? `, ${String(l.cut_thickness).replace('.', ',')} мм` : ''}` : '');
+const cutText = (l) => (l.cut_need === 1 && l.cut_material ? `Резка: ${CUT_MAT_RU[l.cut_material] || l.cut_material}${l.cut_item ? ` — ${['acrylic', 'alucobond'].includes(l.cut_material) && ACRYL_COLOR_RU[l.cut_item] ? `цвет ${ACRYL_COLOR_RU[l.cut_item]}` : l.cut_item}` : ''}${l.cut_thickness ? `, ${String(l.cut_thickness).replace('.', ',')} мм` : ''}` : '');
 const plotText = (l) => (l.plot_need === 1 && l.plot_material ? `Плотерная резка: ${PLOT_MAT_RU[l.plot_material] || l.plot_material}${l.plot_item ? ` — ${ACRYL_COLOR_RU[l.plot_item] ? `цвет ${ACRYL_COLOR_RU[l.plot_item]}` : l.plot_item}` : ''}${l.plot_width ? `, ширина ${String(l.plot_width).replace('.', ',')} м` : ''}${l.plot_meters ? `, ${String(l.plot_meters).replace('.', ',')} м` : ''}` : '');
 // «2,2 × 2,8 м = 6,16 м²»; с дополнительным размером (см): «… + доп. 50 × 30 см = 0,15 м²; всего 6,31 м²»
 function sizesText(l) {
@@ -1952,7 +1998,7 @@ route('GET', '/api/design', (req) => {
 route('GET', '/api/design/:id', (req, p) => {
   const { u, lead } = designLead(req, p.id);
   markSeenLeads(u, 'design', [lead.id]);
-  return { ...designView(lead), ...designFilesOf(lead.id), ...payInfo(lead.id), confirmed: confirmedPhotos(lead.id), notes: notesOf(lead.id, ['to_design', 'to_prod']) };
+  return { ...designView(lead), project_done: projectDone(lead.id), ...designFilesOf(lead.id), ...payInfo(lead.id), confirmed: confirmedPhotos(lead.id), notes: notesOf(lead.id, ['to_design', 'to_prod']) };
 });
 // Переход по этапам: «Готов дизайн к КП» и «Готов финальный дизайн» требуют загруженных файлов
 route('POST', '/api/design/:id/stage', async (req, p) => {
@@ -2029,6 +2075,7 @@ route('POST', '/api/leads/:id/design-confirm', async (req, p) => {
   if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
   const lead = getLead(p.id);
   if (lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  if (projectDone(lead.id)) throw new HttpError(409, 'project_done');
   // Отправить дизайнеру утверждённые изображения можно на любом этапе дизайна (заказ уже у дизайнера)
   if (!lead.design_status) throw new HttpError(409, 'design_not_sent');
   const b = await readBody(req);
@@ -2229,7 +2276,7 @@ route('GET', '/api/design-files/:id', (req, p, res) => {
     'Content-Security-Policy': "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox",
     'Content-Disposition': inline ? 'inline' : `attachment; filename="design-${f.id}${ext}"; filename*=UTF-8''${encodeURIComponent(base)}`,
   });
-  fs.createReadStream(full).pipe(res);
+  pipeFile(full, res);
 });
 // Готовый PDF / картинка для сохранения на телефоне: файл ненадолго лежит в памяти и отдаётся обычной ссылкой
 // (Safari на iPhone и встроенные браузеры Telegram / Instagram не сохраняют файлы, созданные в странице)
@@ -2302,6 +2349,7 @@ route('POST', '/api/leads/:id/design-notes', async (req, p) => {
   const lead = getLead(p.id);
   if (!lead.design_status) throw new HttpError(409, 'design_not_sent');
   if (lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  if (projectDone(lead.id)) throw new HttpError(409, 'project_done');
   const b = await readBody(req);
   const text = str(b.text, 3000);
   if (!text && !(Number(b.files) > 0)) throw new HttpError(400, 'note_empty');
@@ -2313,6 +2361,7 @@ route('POST', '/api/leads/:id/design-notes', async (req, p) => {
 route('POST', '/api/design/:id/notes', async (req, p) => {
   const { u, lead } = designLead(req, p.id);
   if (lead.design_status !== 'done') throw new HttpError(409, 'bad_stage');
+  if (projectDone(lead.id)) throw new HttpError(409, 'project_done');
   const b = await readBody(req);
   if (!DESIGN_TARGETS.includes(b.target)) throw new HttpError(409, 'design_target_required');
   const text = str(b.text, 3000);
@@ -2400,7 +2449,7 @@ route('GET', '/api/client', (req) => {
   const settings = getSettings();
   const won = new Set(c.list.map((o) => o.lead_id).filter(Boolean));
   const pk = key.startsWith('p') ? key.slice(1) : '';
-  const other = pk ? db.prepare(`SELECT l.id, l.status, l.created_at, l.service, l.lost_reason, l.design_status, l.prod_status, l.design_target, l.phone,
+  const other = pk ? db.prepare(`SELECT l.id, l.status, l.created_at, l.service, l.lost_reason, l.design_status, l.prod_status, l.prod_sent_at, l.prod_done_at, l.design_target, l.design_targets, l.phone,
       p.id AS project_id, p.stage AS project_stage, p.done_at AS project_done_at, m.name AS manager_name
     FROM leads l LEFT JOIN projects p ON p.lead_id = l.id LEFT JOIN users m ON m.id = l.manager_id
     WHERE l.status != 'won' ORDER BY l.id DESC`).all()
@@ -2711,7 +2760,7 @@ function serveStatic(req, res) {
   };
   if (req.headers['if-none-match'] === etag) { res.writeHead(304, headers); return res.end(); }
   res.writeHead(200, headers);
-  fs.createReadStream(file).pipe(res);
+  pipeFile(file, res);
 }
 
 // ---------- Сервер ----------
@@ -2761,6 +2810,31 @@ async function handle(req, res) {
     console.error(err);
     if (!res.headersSent) send(res, 500, { error: 'server_error' }); else res.destroy();
   }
+}
+
+// Индексы: списки открываются быстро и при тысячах заказов (несколько сотрудников одновременно)
+db.exec(`
+  CREATE INDEX IF NOT EXISTS lead_items_lead ON lead_items(lead_id);
+  CREATE INDEX IF NOT EXISTS lead_photos_lead ON lead_photos(lead_id);
+  CREATE INDEX IF NOT EXISTS lead_design_files_lead ON lead_design_files(lead_id);
+  CREATE INDEX IF NOT EXISTS project_items_project ON project_items(project_id);
+  CREATE INDEX IF NOT EXISTS project_photos_project ON project_photos(project_id);
+  CREATE INDEX IF NOT EXISTS projects_lead ON projects(lead_id);
+  CREATE INDEX IF NOT EXISTS leads_project ON leads(project_id);
+`);
+
+// Разобранные запросы к базе запоминаются: списки из тысяч заказов строятся в несколько раз быстрее.
+// Включается после миграций — дальше структура таблиц не меняется
+{
+  const prepare = db.prepare.bind(db), cache = new Map();
+  db.prepare = (sql) => {
+    let st = cache.get(sql);
+    if (!st) {
+      if (cache.size >= 500) cache.clear();
+      cache.set(sql, st = prepare(sql));
+    }
+    return st;
+  };
 }
 
 // Просроченные входы удаляются при запуске и раз в час

@@ -1413,7 +1413,7 @@ tr.age-day .age-text { color: #a00000; }
 [data-theme="dark"] .st-payment { background: #3a2c17; color: #f0c07a; }
 .pj-prod { border-top: 1px solid var(--line); padding-top: 14px; margin-top: 4px; }
 .pj-prod h3 { margin: 0 0 10px; }
-.pj-prod-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+.pj-prod-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 18px 14px; }
 .pj-prod-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .pj-prod-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 @media (max-width: 800px) { .pj-prod-grid { grid-template-columns: 1fr; } }
@@ -1460,14 +1460,16 @@ tr.age-day .age-text { color: #a00000; }
 }
 /* Монтаж в списке заказов */
 .install-list { display: grid; gap: 10px; }
-.install-row { display: grid; grid-template-columns: 140px 1fr auto; gap: 14px; align-items: center; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
+.install-row { display: grid; grid-template-columns: 170px minmax(140px, 240px) minmax(0, 1fr) auto; gap: 14px; align-items: center; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; }
 .install-no { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; font-size: 18.5px; }
 .install-photos { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .install-photos figure { position: relative; margin: 0; }
 .install-photos img { width: 72px; height: 72px; object-fit: cover; border-radius: 8px; display: block; }
 .install-photos .ph-del { position: absolute; top: 2px; right: 2px; }
 .install-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: flex-end; }
-@media (max-width: 800px) { .install-row { grid-template-columns: 1fr; } .install-actions { justify-content: flex-start; } }
+@media (max-width: 1100px) { .install-row { grid-template-columns: 120px minmax(110px, 170px) minmax(0, 1fr); } .install-actions { grid-column: 1 / -1; } }
+/* Телефон: номер и клиент рядом, ниже — фото монтажа и кнопки */
+@media (max-width: 800px) { .install-row { grid-template-columns: 140px minmax(0, 1fr); } .install-photos { grid-column: 1 / -1; } .install-actions { justify-content: flex-start; } }
 @media (min-width: 801px) {
   .tabs:not(.tabs-big) a { padding: 9px 10px; }
   .tabs a.tab-sep { margin-left: 6px; }
@@ -1719,8 +1721,14 @@ td.m-no { white-space: nowrap; }
 button.save-ready { background: #1f7a4d; border-color: #1f7a4d; color: #fff; animation: save-pulse 1.2s ease-in-out infinite; }
 @keyframes save-pulse { 50% { box-shadow: 0 0 0 6px rgba(31, 122, 77, .25); } }
 /* Монтаж: дата и клиент под номером заказа */
-.install-meta { display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; width: 100%; font-size: 16px; }
-.install-client { font-weight: 500; }
+.install-date { width: 100%; }
+.install-status:empty { display: none; }
+.install-client { font-weight: 600; font-size: 17px; overflow-wrap: anywhere; }
 /* Бланк заказа: подсказка про повторную загрузку чека */
 .tpl-receipt-note { font-weight: 700; font-size: 18px; margin: 4px 0 12px; }
 .tpl-receipt-note a { color: inherit; }
+.pj-prod .design-files { grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); align-items: start; }
+.pj-prod .design-files .receipt { max-width: 200px; }
+/* Вкладка «Заказ» в проекте: карточки рядом, на узком экране — одна под другой */
+.order-view { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; margin-bottom: 16px; }
+.order-view > .card { margin: 0; min-width: 0; }
