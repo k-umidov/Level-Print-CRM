@@ -2418,6 +2418,7 @@
     else if (e.kind === 'prod') text = t('ev_prod', { s: `<b>${t('pst_' + e.text)}</b>` });
     else if (e.kind === 'design_meta') { const [tg, ...cm] = e.text.split('|'), note = cm.filter((x) => x.trim()).join('\n'); text = t('ev_design_meta') + (tg ? ': <b>' + tg.split(',').map((x) => t('target_' + x)).join(', ') + '</b>' : '') + (note ? '<div class="ev-note">' + esc(note) + '</div>' : ''); }
     else if (e.kind === 'design') text = t('ev_design', { s: `<b>${t('dst_' + e.text)}</b>` });
+    else if (e.kind === 'note_prod_m') text = t('ev_note_prod_m', { s: t('target_' + (e.text === 'cutter' ? 'cutter' : 'printer')) });
     else if (e.kind === 'note_file') text = t('ev_note_file');
     else if (e.kind === 'design_kp_sent') text = t('ev_design_kp_sent', { n: esc(e.text) });
     else if (e.kind === 'kp_confirmed') text = t('ev_kp_confirmed', { n: esc(e.text) });
@@ -2576,11 +2577,8 @@
   const widthText = (v) => t('widthM', { n: String(v).replace('.', ',') });
   // Задняя часть: у всех, кроме туманки; у оракала — только у белого (у цветного вместо неё свойство)
   const printBackShown = (mat, color) => mat !== 'tumanka' && (mat !== 'oracal' || (color || 'white') === 'white');
-  const prodFormHtml = (lead, dis) => `<form id="prod-form" class="prod-form" novalidate>
-      <div class="card">
-        <h2 class="prod-q">${t('printNeed')} *</h2>${ynHtml('print_need', lead.print_need, dis)}
-        <div class="print-more" ${lead.print_need === 1 ? '' : 'hidden'}>
-          <label for="p-mat">${t('printMaterial')} *</label>${selectHtml('print_material', 'p-mat', PRINT_MATERIALS, lead.print_material, dis, 'pmat_', 'printMaterialChoose')}
+  // Поля печати, резки и плотерной резки — в заказе и в форме «Отправить дополнительную информацию»
+  const printFieldsHtml = (lead, dis) => `          <label for="p-mat">${t('printMaterial')} *</label>${selectHtml('print_material', 'p-mat', PRINT_MATERIALS, lead.print_material, dis, 'pmat_', 'printMaterialChoose')}
           <div class="print-width" ${lead.print_material ? '' : 'hidden'}>
             <label for="p-width" id="p-width-label">${t('printWidth', { m: lead.print_material ? t('pmat_' + lead.print_material) : '' })} *</label>
             <select id="p-width" name="print_width" ${dis}>${widthOptions(printWidthsOf(lead.print_material), lead.print_width)}</select>
@@ -2596,32 +2594,164 @@
             </div>
           </div>
           <label for="p-print_comment">${t('prodComment')}</label>
-          <textarea id="p-print_comment" name="print_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.print_comment || '')}</textarea>
-          ${lead.design_status && !dis ? `<div class="form-actions extra-send"><button type="button" data-extra-send>${t('sendExtraDesign')}</button></div>` : ''}
+          <textarea id="p-print_comment" name="print_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.print_comment || '')}</textarea>`;
+  const cutFieldsHtml = (lead, dis) => `          <label for="p-cutmat">${t('cutMaterial')} *</label>${selectHtml('cut_material', 'p-cutmat', CUT_MATERIALS, lead.cut_material, dis, 'cmat_', 'cutMaterialChoose')}
+          <div class="cut-item">${cutItemHtml(lead, null, dis)}</div>
+          <label for="p-cut_comment">${t('prodComment')}</label>
+          <textarea id="p-cut_comment" name="cut_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.cut_comment || '')}</textarea>`;
+  const plotFieldsHtml = (lead, dis) => `          <label for="p-plotmat">${t('plotMaterial')} *</label>${selectHtml('plot_material', 'p-plotmat', PLOT_MATERIALS, lead.plot_material, dis, 'plmat_', 'cutMaterialChoose')}
+          <div class="plot-item">${plotItemHtml(lead, null, dis)}</div>
+          <label for="p-plot_comment">${t('prodComment')}</label>
+          <textarea id="p-plot_comment" name="plot_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.plot_comment || '')}</textarea>`;
+  const prodFormHtml = (lead, dis) => {
+    const extra = (sec) => (lead.design_status && lead.status !== 'lost' && !lead.project_done
+      ? `<div class="extra-send" data-extra="${sec}"><button type="button" data-extra-send="${sec}">${t('sendExtraDesign')}</button></div>` : '');
+    return `<form id="prod-form" class="prod-form" novalidate>
+      <div class="card">
+        <h2 class="prod-q">${t('printNeed')} *</h2>${ynHtml('print_need', lead.print_need, dis)}
+        <div class="print-more" ${lead.print_need === 1 ? '' : 'hidden'}>
+${printFieldsHtml(lead, dis)}
+          ${extra('print')}
         </div>
       </div>
       <div class="card">
         <h2 class="prod-q">${t('cutNeed')} *</h2>${ynHtml('cut_need', lead.cut_need, dis)}
         <div class="cut-more" ${lead.cut_need === 1 ? '' : 'hidden'}>
-          <label for="p-cutmat">${t('cutMaterial')} *</label>${selectHtml('cut_material', 'p-cutmat', CUT_MATERIALS, lead.cut_material, dis, 'cmat_', 'cutMaterialChoose')}
-          <div class="cut-item">${cutItemHtml(lead, null, dis)}</div>
-          <label for="p-cut_comment">${t('prodComment')}</label>
-          <textarea id="p-cut_comment" name="cut_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.cut_comment || '')}</textarea>
-          ${lead.design_status && !dis ? `<div class="form-actions extra-send"><button type="button" data-extra-send>${t('sendExtraDesign')}</button></div>` : ''}
+${cutFieldsHtml(lead, dis)}
+          ${extra('cut')}
         </div>
       </div>
       <div class="card">
         <h2 class="prod-q">${t('plotNeed')} *</h2>${ynHtml('plot_need', lead.plot_need, dis)}
         <div class="plot-more" ${lead.plot_need === 1 ? '' : 'hidden'}>
-          <label for="p-plotmat">${t('plotMaterial')} *</label>${selectHtml('plot_material', 'p-plotmat', PLOT_MATERIALS, lead.plot_material, dis, 'plmat_', 'cutMaterialChoose')}
-          <div class="plot-item">${plotItemHtml(lead, null, dis)}</div>
-          <label for="p-plot_comment">${t('prodComment')}</label>
-          <textarea id="p-plot_comment" name="plot_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.plot_comment || '')}</textarea>
-          ${lead.design_status && !dis ? `<div class="form-actions extra-send"><button type="button" data-extra-send>${t('sendExtraDesign')}</button></div>` : ''}
+${plotFieldsHtml(lead, dis)}
+          ${extra('plot')}
         </div>
       </div>
       <div class="error" id="prod-error"></div>
     </form>`;
+  };
+  // Ответы формы печати / резки: лишнее для выбранного материала убирается
+  function prodClean(d) {
+    const out = { print_need: d.print_need ?? null, print_material: d.print_material || '', print_width: d.print_width || '', print_back: d.print_back || '',
+      print_color: d.print_color || '', print_feature: d.print_feature || '',
+      cut_need: d.cut_need ?? null, cut_material: d.cut_material || '', cut_item: d.cut_item || '', cut_thickness: d.cut_thickness || '',
+      plot_need: d.plot_need ?? null, plot_material: d.plot_material || '', plot_item: d.plot_item || '', plot_width: d.plot_width || '',
+      print_comment: d.print_comment || '', cut_comment: d.cut_comment || '', plot_comment: d.plot_comment || '' };
+    if (out.print_material !== 'oracal') { out.print_color = ''; out.print_feature = ''; }
+    if (!printBackShown(out.print_material, out.print_color)) out.print_back = '';
+    if (out.print_material === 'oracal' && printBackShown(out.print_material, out.print_color)) out.print_feature = '';
+    if (out.print_need !== '1') { out.print_material = ''; out.print_width = ''; out.print_back = ''; out.print_color = ''; out.print_feature = ''; }
+    if (out.cut_need !== '1') { out.cut_material = ''; out.cut_item = ''; out.cut_thickness = ''; }
+    if (out.plot_need !== '1') { out.plot_material = ''; out.plot_item = ''; out.plot_width = ''; }
+    if (out.plot_material !== 'oracal') out.plot_item = '';
+    return out;
+  }
+  // Первый незаполненный обязательный ответ: [ключ ошибки, поле] или null
+  function prodMissing(d, sections = ['print', 'cut', 'plot']) {
+    if (sections.includes('print')) {
+      if (d.print_need == null) return ['err_print_need_required', '[data-pyn="print_need"]'];
+      if (d.print_need === '1') {
+        const back = printBackShown(d.print_material, d.print_color);
+        if (!d.print_material) return ['err_print_material_required', '[name="print_material"]'];
+        if (!d.print_width) return ['err_print_width_required', '[name="print_width"]'];
+        if (d.print_material === 'oracal' && !d.print_color) return ['err_print_color_required', '[name="print_color"]'];
+        if (back && !d.print_back) return ['err_print_back_required', '[name="print_back"]'];
+        if (d.print_material === 'oracal' && !back && !d.print_feature) return ['err_print_feature_required', '[name="print_feature"]'];
+      }
+    }
+    if (sections.includes('cut')) {
+      if (d.cut_need == null) return ['err_cut_need_required', '[data-pyn="cut_need"]'];
+      if (d.cut_need === '1') {
+        if (!d.cut_material) return ['err_cut_material_required', '[name="cut_material"]'];
+        if (['acrylic', 'abs', 'alucobond'].includes(d.cut_material) && !d.cut_item.trim()) return [d.cut_material === 'acrylic' ? 'err_acryl_color_required' : d.cut_material === 'alucobond' ? 'err_alu_color_required' : 'err_cut_item_required', '[name="cut_item"]'];
+        if (['foamex', 'acrylic'].includes(d.cut_material) && !d.cut_thickness) return [d.cut_material === 'acrylic' ? 'err_acryl_thick_required' : 'err_cut_thickness_required', '[name="cut_thickness"]'];
+      }
+    }
+    if (sections.includes('plot')) {
+      if (d.plot_need == null) return ['err_plot_need_required', '[data-pyn="plot_need"]'];
+      if (d.plot_need === '1') {
+        if (!d.plot_material) return ['err_plot_material_required', '[name="plot_material"]'];
+        if (d.plot_material === 'oracal' && !d.plot_item.trim()) return ['err_oracal_color_required', '[name="plot_item"]'];
+        if (!d.plot_width) return ['err_print_width_required', '[name="plot_width"]'];
+      }
+    }
+    return null;
+  }
+  // Выбрали материал или цвет — остальные поля формы меняются под него
+  function syncProdSelect(form, el, mats, dis = '', fixIds = (h) => h) {
+    const v = el.value, q = (x) => form.querySelector(x);
+    // Цвет оракала: белый — задняя часть (белая / чёрная), цветной — свойство (светопропускающий или нет)
+    const syncPrintBack = () => {
+      const mat = q('[name="print_material"]').value, color = q('[name="print_color"]').value;
+      q('.print-color').hidden = mat !== 'oracal';
+      q('.print-back').hidden = !printBackShown(mat, color);
+      q('.print-feature').hidden = mat !== 'oracal' || printBackShown(mat, color);
+    };
+    if (el.dataset.sel === 'print_material') {
+      q('.print-width').hidden = !v;
+      q('.print-width > label').textContent = `${t('printWidth', { m: v ? t('pmat_' + v) : '' })} *`;
+      const ws = q('[name="print_width"]'), keep = printWidthsOf(v).includes(Number(ws.value)) ? ws.value : '';
+      ws.innerHTML = widthOptions(printWidthsOf(v), keep);
+      syncPrintBack();
+    } else if (el.dataset.sel === 'print_color') {
+      syncPrintBack();
+    } else if (el.dataset.sel === 'cut_material') {
+      q('.cut-item').innerHTML = fixIds(cutItemHtml({ cut_material: v, cut_item: '', cut_thickness: null }, mats, dis));
+    } else if (el.dataset.sel === 'plot_material') {
+      q('.plot-item').innerHTML = fixIds(plotItemHtml({ plot_material: v, plot_item: '', plot_width: null }, mats, dis));
+    }
+  }
+  // Форма дополнительной информации под кнопкой: такие же поля, «Отправить» — печатнику (печать, плотер) или фрезеровщику (резка)
+  function openExtraForm(box, leadId, mats, beforeReload) {
+    const sec = box.dataset.extra, btn = box.querySelector('[data-extra-send]');
+    const fixIds = (h) => h.replace(/(id|for)="p-/g, `$1="x-${sec}-`);
+    const form = document.createElement('form');   // отдельная форма: её поля не попадают в детали заказа
+    form.className = 'extra-form';
+    form.noValidate = true;
+    form.innerHTML = `<h3>${t('sendExtraDesign')}</h3>
+      <div class="muted small">${t('extraTo_' + (sec === 'cut' ? 'cutter' : 'printer'))}</div>
+      ${fixIds({ print: printFieldsHtml, cut: cutFieldsHtml, plot: plotFieldsHtml }[sec]({}, ''))}
+      <div class="error extra-error"></div>
+      <div class="form-actions"><button type="button" data-extra-cancel>${t('cancel')}</button><button type="submit" class="primary">${t('noteSend')}</button></div>`;
+    box.append(form);
+    btn.hidden = true;
+    const err = form.querySelector('.extra-error');
+    form.addEventListener('click', (ev) => {
+      ev.stopPropagation();
+      if (ev.target.closest('[data-extra-cancel]')) { form.remove(); btn.hidden = false; }
+    });
+    form.addEventListener('change', (ev) => {
+      ev.stopPropagation();
+      ev.target.classList.remove('invalid');
+      err.textContent = '';
+      syncProdSelect(form, ev.target, mats, '', fixIds);
+    });
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      ev.stopPropagation();
+      const d = prodClean({ ...Object.fromEntries(new FormData(form)), [sec + '_need']: '1' });
+      const miss = prodMissing(d, [sec]);
+      if (miss) {
+        const el = form.querySelector(miss[1]);
+        err.textContent = t(miss[0]);
+        el?.classList.add('invalid');
+        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return;
+      }
+      const send = form.querySelector('[type="submit"]');
+      send.disabled = true;
+      try {
+        const r = await api('POST', `/api/leads/${leadId}/prod-notes`, { section: sec, ...Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith(sec + '_'))) });
+        form.remove();
+        btn.hidden = false;
+        toast(t((r.waiting ? 'extraWait_' : 'extraSent_') + r.target));
+        refreshBadge();
+        if (await beforeReload()) route();
+      } catch (ex) { send.disabled = false; err.textContent = errText(ex); }
+    });
+    form.querySelector('select')?.focus();
+  }
   // Детали этапа одной строкой: «Баннер · 3,2 м» / «Акрил — Акрил 3 мм» / «Фомекс · 10 мм»
   const workDetailText = (sec, d) => (sec === 'cut'
     ? (d.cut_need === 1 && d.cut_material ? `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${cutItemText(d)}` : ''}${d.cut_thickness ? ` · ${mmText(d.cut_thickness)}` : ''}` : '')
@@ -2909,66 +3039,33 @@
     const pForm = main.querySelector('#prod-form');
     const prodData = () => {
       if (!pForm) return {};
-      const d = Object.fromEntries(new FormData(pForm));
-      const out = { print_need: d.print_need ?? null, print_material: d.print_material || '', print_width: d.print_width || '', print_back: d.print_back || '',
-        print_color: d.print_color || '', print_feature: d.print_feature || '',
-        cut_need: d.cut_need ?? null, cut_material: d.cut_material || '', cut_item: d.cut_item || '', cut_thickness: d.cut_thickness || '',
-        plot_need: d.plot_need ?? null, plot_material: d.plot_material || '', plot_item: d.plot_item || '', plot_width: d.plot_width || '',
-        print_comment: d.print_comment || '', cut_comment: d.cut_comment || '', plot_comment: d.plot_comment || '' };
-      if (out.print_material !== 'oracal') { out.print_color = ''; out.print_feature = ''; }
-      if (!printBackShown(out.print_material, out.print_color)) out.print_back = '';
-      if (out.print_material === 'oracal' && printBackShown(out.print_material, out.print_color)) out.print_feature = '';
-      if (out.print_need !== '1') { out.print_material = ''; out.print_width = ''; out.print_back = ''; out.print_color = ''; out.print_feature = ''; }
-      if (out.cut_need !== '1') { out.cut_material = ''; out.cut_item = ''; out.cut_thickness = ''; }
-      if (out.plot_need !== '1') { out.plot_material = ''; out.plot_item = ''; out.plot_width = ''; }
-      if (out.plot_material !== 'oracal') out.plot_item = '';
-      return out;
+      return prodClean(Object.fromEntries(new FormData(pForm)));
     };
     // Обязательные ответы: нужна ли печать / резка и, при «Да», материал, ширина, материал резки, толщина
     const prodCheck = () => {
-      const d = prodData(), errEl = main.querySelector('#prod-error');
-      const bad = (key, el) => { errEl.textContent = t(key); el?.classList.add('invalid'); el?.scrollIntoView({ behavior: 'smooth', block: 'center' }); return false; };
+      const errEl = main.querySelector('#prod-error'), miss = prodMissing(prodData());
       errEl.textContent = '';
-      if (d.print_need == null) return bad('err_print_need_required', pForm.querySelector('[data-pyn="print_need"]'));
-      if (d.print_need === '1' && !d.print_material) return bad('err_print_material_required', pForm.querySelector('#p-mat'));
-      if (d.print_need === '1' && !d.print_width) return bad('err_print_width_required', pForm.querySelector('#p-width'));
-      if (d.print_need === '1' && d.print_material === 'oracal' && !d.print_color) return bad('err_print_color_required', pForm.querySelector('#p-color'));
-      if (d.print_need === '1' && printBackShown(d.print_material, d.print_color) && !d.print_back) return bad('err_print_back_required', pForm.querySelector('#p-back'));
-      if (d.print_need === '1' && d.print_material === 'oracal' && !printBackShown(d.print_material, d.print_color) && !d.print_feature) return bad('err_print_feature_required', pForm.querySelector('#p-feat'));
-      if (d.cut_need == null) return bad('err_cut_need_required', pForm.querySelector('[data-pyn="cut_need"]'));
-      if (d.cut_need === '1' && !d.cut_material) return bad('err_cut_material_required', pForm.querySelector('#p-cutmat'));
-      if (d.cut_need === '1' && ['acrylic', 'abs', 'alucobond'].includes(d.cut_material) && !d.cut_item.trim()) return bad(d.cut_material === 'acrylic' ? 'err_acryl_color_required' : d.cut_material === 'alucobond' ? 'err_alu_color_required' : 'err_cut_item_required', pForm.querySelector('#p-item'));
-      if (d.cut_need === '1' && ['foamex', 'acrylic'].includes(d.cut_material) && !d.cut_thickness) return bad(d.cut_material === 'acrylic' ? 'err_acryl_thick_required' : 'err_cut_thickness_required', pForm.querySelector('#p-thick'));
-      if (d.plot_need == null) return bad('err_plot_need_required', pForm.querySelector('[data-pyn="plot_need"]'));
-      if (d.plot_need === '1' && !d.plot_material) return bad('err_plot_material_required', pForm.querySelector('#p-plotmat'));
-      if (d.plot_need === '1' && d.plot_material === 'oracal' && !d.plot_item.trim()) return bad('err_oracal_color_required', pForm.querySelector('#p-plotitem'));
-      if (d.plot_need === '1' && d.plot_material && !d.plot_width) return bad('err_print_width_required', pForm.querySelector('#p-plotw'));
-      return true;
+      if (!miss) return true;
+      const el = pForm.querySelector(miss[1]);
+      errEl.textContent = t(miss[0]);
+      el?.classList.add('invalid');
+      el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      return false;
     };
     if (pForm) {
       pForm.querySelector('.cut-item').innerHTML = cutItemHtml(lead, mats, pdis);
       pForm.querySelector('.plot-item').innerHTML = plotItemHtml(lead, mats, pdis);
-      pForm.addEventListener('click', async (ev) => {
+      pForm.addEventListener('click', (ev) => {
         const btn = ev.target.closest('[data-extra-send]');
-        if (!btn) return;
-        btn.disabled = true;
-        const ok = await saveWork(true, true);
-        btn.disabled = false;
-        if (ok) { toast(t('extraSentDesign')); route(); }
+        // Перед обновлением страницы сохраняются и правки самого заказа (если он ещё открыт)
+        if (btn) openExtraForm(btn.closest('[data-extra]'), id, mats, () => (work ? saveWork(true, false) : true));
       });
-      // Цвет оракала: белый — задняя часть (белая / чёрная), цветной — свойство (светопропускающий или нет)
-      const syncPrintBack = () => {
-        const mat = pForm.querySelector('#p-mat').value, color = pForm.querySelector('#p-color').value;
-        pForm.querySelector('.print-color').hidden = mat !== 'oracal';
-        pForm.querySelector('.print-back').hidden = !printBackShown(mat, color);
-        pForm.querySelector('.print-feature').hidden = mat !== 'oracal' || printBackShown(mat, color);
-      };
       pForm.addEventListener('change', (ev) => {
         ev.target.closest('.invalid')?.classList.remove('invalid');
         main.querySelector('#prod-error').textContent = '';
         const g = ev.target.closest('[data-pyn]');
-        const v = ev.target.value;
         if (g) {
+          const v = ev.target.value;
           g.querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
           g.classList.remove('invalid');
           if (g.dataset.pyn === 'print_need') pForm.querySelector('.print-more').hidden = v !== '1';
@@ -2976,19 +3073,7 @@
           else if (g.dataset.pyn === 'plot_need') pForm.querySelector('.plot-more').hidden = v !== '1';
           return;
         }
-        if (ev.target.dataset.sel === 'print_material') {
-          pForm.querySelector('.print-width').hidden = !v;
-          pForm.querySelector('#p-width-label').textContent = `${t('printWidth', { m: v ? t('pmat_' + v) : '' })} *`;
-          const ws = pForm.querySelector('#p-width'), keep = printWidthsOf(v).includes(Number(ws.value)) ? ws.value : '';
-          ws.innerHTML = widthOptions(printWidthsOf(v), keep);
-          syncPrintBack();
-        } else if (ev.target.dataset.sel === 'print_color') {
-          syncPrintBack();
-        } else if (ev.target.dataset.sel === 'cut_material') {
-          pForm.querySelector('.cut-item').innerHTML = cutItemHtml({ cut_material: v, cut_item: '', cut_thickness: null }, mats, pdis);
-        } else if (ev.target.dataset.sel === 'plot_material') {
-          pForm.querySelector('.plot-item').innerHTML = plotItemHtml({ plot_material: v, plot_item: '', plot_width: null }, mats, pdis);
-        }
+        syncProdSelect(pForm, ev.target, mats, pdis);
       });
     }
     const workData = () => {
@@ -4030,8 +4115,9 @@
     if (!notes || !notes.length) return '';
     return `<div class="notes-list"><div class="muted small">${t('notesTitle')}</div>${notes.map((n) => `
       <div class="note-item">
-        <div class="note-head"><b>${n.kind === 'to_design' ? t('noteToDesign') : t('noteToTarget_' + (n.target === 'cutter' ? 'cutter' : 'printer'))}</b>
+        <div class="note-head"><b>${n.kind === 'to_design' ? t('noteToDesign') : t((n.data ? 'noteMgrTo_' : 'noteToTarget_') + (n.target === 'cutter' ? 'cutter' : 'printer'))}</b>
           <span class="muted small">${esc(n.user_name || '—')} · ${when(n.created_at)}</span></div>
+        ${n.data ? `<dl class="kv">${prodDetailsKv(n.data)}</dl>` : ''}
         ${n.text ? `<div class="pre">${esc(n.text)}</div>` : ''}
         ${designFilesHtml(n.files || [], designFileUrl)}
       </div>`).join('')}</div>`;
@@ -4196,7 +4282,7 @@
         <h2>${t('designSampleTitle')}</h2>
         ${d.design_samples.length ? designFilesHtml(d.design_samples, designFileUrl) : `<div class="receipt-empty">${t('designNoSample')}</div>`}
       </div>
-      ${d.notes.some((n) => n.kind === 'to_design') ? `<div class="card">${notesHtml(d.notes.filter((n) => n.kind === 'to_design'))}</div>` : ''}`;
+      ${d.notes.some((n) => n.kind === 'to_design' || n.data) ? `<div class="card">${notesHtml(d.notes.filter((n) => n.kind === 'to_design' || n.data))}</div>` : ''}`;
     // Дизайн для КП: большой «+» → загрузка, «Отправить изображения для КП» → в КП менеджера; ниже — подтверждённые клиентом
     const kpUnsent = d.design_kp.filter((f) => f.kp_sent === 0).length;
     // Варианты 1–3 (последняя картинка каждого); старые картинки без варианта — списком выше

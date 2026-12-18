@@ -276,6 +276,8 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS lead_notes_lead ON lead_notes(lead_id);
 `);
+// Дополнительные детали печати / резки от менеджера производству (JSON: section и поля формы)
+if (!hasColumn('lead_notes', 'data')) db.exec("ALTER TABLE lead_notes ADD COLUMN data TEXT NOT NULL DEFAULT ''");
 // Файлы дополнительной информации — lead_design_files kind 'extra' со ссылкой на запись
 if (!hasColumn('lead_design_files', 'note_id')) db.exec('ALTER TABLE lead_design_files ADD COLUMN note_id INTEGER');
 // Своё состояние производства у дополнительного получателя (печатник / фрезеровщик, которому дизайнер прислал доп. файл,
@@ -1154,8 +1156,8 @@ route('GET', '/api/leads/counts', (req) => {
 const ACT_SQL = {
   leads: '1 = 1',
   design: "(e.kind IN ('design_sent', 'note_design', 'kp_confirmed', 'details_edited', 'receipt', 'receipt_final', 'lost') OR (e.kind = 'note_file' AND e.text = 'design'))",
-  print: "((e.kind = 'design' AND e.text = 'done') OR (e.kind IN ('note_prod', 'note_file') AND e.text = 'printer') OR e.kind = 'lost')",
-  cut: "((e.kind = 'design' AND e.text = 'done') OR (e.kind IN ('note_prod', 'note_file') AND e.text = 'cutter') OR e.kind = 'lost')",
+  print: "((e.kind = 'design' AND e.text = 'done') OR (e.kind IN ('note_prod', 'note_prod_m', 'note_file') AND e.text = 'printer') OR e.kind = 'lost')",
+  cut: "((e.kind = 'design' AND e.text = 'done') OR (e.kind IN ('note_prod', 'note_prod_m', 'note_file') AND e.text = 'cutter') OR e.kind = 'lost')",
 };
 // Из какого раздела пришло событие: своё действие в том же разделе — не новое, а в другом разделе — новое
 // (один человек может работать и менеджером, и дизайнером — например, руководство)
@@ -1282,7 +1284,7 @@ route('GET', '/api/leads/:id', (req, p) => {
   Object.assign(lead, designFilesOf(lead.id));
   lead.notes = notesOf(lead.id, ['to_design', 'to_prod']);
   // Дополнительные получатели производства (доп. файл от дизайнера) — у каждого своё состояние
-  lead.prod_extra = db.prepare("SELECT kind, status FROM lead_prod WHERE lead_id = ? AND status <> '' AND kind <> ?").all(lead.id, lead.design_target || '');
+  lead.prod_extra = !lead.prod_status ? [] : db.prepare("SELECT kind, status FROM lead_prod WHERE lead_id = ? AND status <> '' AND kind <> ?").all(lead.id, lead.design_target || '');
   lead.worker_name = lead.prod_user_id ? (db.prepare('SELECT name FROM users WHERE id = ?').get(lead.prod_user_id)?.name || '') : '';
   lead.designer_name = lead.designer_id ? (db.prepare('SELECT name FROM users WHERE id = ?').get(lead.designer_id)?.name || '') : '';
   lead.events = db.prepare(`SELECT e.*, u.name AS user_name FROM lead_events e LEFT JOIN users u ON u.id = e.user_id
@@ -1325,90 +1327,7 @@ route('PUT', '/api/leads/:id', async (req, p) => {
       else { const v = num(b[k]); if (v <= 0 || v > 100000) throw new HttpError(400, 'bad_number'); next[k] = Math.round(v * 10) / 10; }
     }
     if (next.size_extra !== 1) { next.size2_w = null; next.size2_h = null; }
-    // Печать: материал и ширина (1,1–3,2 м); резка: акрил / ABS (название материала) или фомекс (толщина 1–20 мм)
-    const yn = (v) => (v === '' || v === null ? null : (v === true || v === 1 || v === '1' ? 1 : 0));
-    if (has('print_need')) next.print_need = yn(b.print_need);
-    if (has('print_material')) {
-      if (b.print_material && !PRINT_MATERIALS.includes(b.print_material)) throw new HttpError(400, 'bad_request');
-      next.print_material = b.print_material || '';
-    }
-    if (has('print_width')) {
-      if (b.print_width === '' || b.print_width === null) next.print_width = null;
-      else next.print_width = Math.round(num(b.print_width) * 100) / 100;
-    }
-    // Оракал — только 1,07 / 1,27 / 1,52 м, остальные материалы — 1,1 … 3,2 м
-    if (next.print_width != null && next.print_material && !(ROLL_MATERIALS.includes(next.print_material) ? ROLL_WIDTHS : PRINT_WIDTHS).includes(next.print_width)) {
-      if (has('print_width')) throw new HttpError(400, 'bad_number');
-      next.print_width = null;
-    }
-    // Задняя часть материала: чёрная или белая подложка
-    if (has('print_back')) {
-      if (b.print_back && !PRINT_BACKS.includes(b.print_back)) throw new HttpError(400, 'bad_request');
-      next.print_back = b.print_back || '';
-    }
-    if (has('print_comment')) next.print_comment = str(b.print_comment, 2000);
-    if (has('print_color')) {
-      if (b.print_color && !ACRYL_COLORS.includes(b.print_color)) throw new HttpError(400, 'bad_request');
-      next.print_color = b.print_color || '';
-    }
-    if (has('print_feature')) {
-      if (b.print_feature && !PRINT_FEATURES.includes(b.print_feature)) throw new HttpError(400, 'bad_request');
-      next.print_feature = b.print_feature || '';
-    }
-    if (next.print_need !== 1) { next.print_material = ''; next.print_width = null; next.print_back = ''; next.print_comment = ''; }
-    // Цвет — только у оракала; у цветного оракала вместо задней части — свойство (светопропускающий или нет)
-    if (next.print_material !== 'oracal') { next.print_color = ''; next.print_feature = ''; }
-    else if (next.print_color && next.print_color !== 'white') next.print_back = '';
-    else next.print_feature = '';
-    // У туманки задней части (подложки) нет
-    if (next.print_material === 'tumanka') next.print_back = '';
-    if (has('cut_need')) next.cut_need = yn(b.cut_need);
-    if (has('cut_material')) {
-      if (b.cut_material && !CUT_MATERIALS.includes(b.cut_material)) throw new HttpError(400, 'bad_request');
-      next.cut_material = b.cut_material || '';
-    }
-    if (has('cut_item')) next.cut_item = str(b.cut_item, 200);
-    if (has('cut_thickness')) {
-      if (b.cut_thickness === '' || b.cut_thickness === null) next.cut_thickness = null;
-      else { const v = Math.round(Number(b.cut_thickness) * 10) / 10; if (!(v >= 0.1 && v <= 20)) throw new HttpError(400, 'bad_number'); next.cut_thickness = v; }
-    }
-    if (has('cut_comment')) next.cut_comment = str(b.cut_comment, 2000);
-    if (next.cut_need !== 1) { next.cut_material = ''; next.cut_item = ''; next.cut_thickness = null; next.cut_comment = ''; }
-    if (!['acrylic', 'abs', 'alucobond'].includes(next.cut_material)) next.cut_item = '';
-    // Акрил — только цвет из списка (старое название материала остаётся, пока его не поменяли)
-    if (has('cut_item') && next.cut_material === 'alucobond' && next.cut_item && !ALU_COLORS.includes(next.cut_item)) throw new HttpError(400, 'bad_request');
-    if (has('cut_item') && next.cut_material === 'acrylic' && next.cut_item && !ACRYL_COLORS.includes(next.cut_item)) throw new HttpError(400, 'bad_request');
-    // Толщина: фомекс 1–20 мм, акрил 0,1–0,9 и 1–20 мм
-    if (next.cut_material !== 'foamex' && next.cut_material !== 'acrylic') next.cut_thickness = null;
-    if (next.cut_material === 'foamex' && next.cut_thickness != null && !Number.isInteger(next.cut_thickness)) {
-      if (has('cut_thickness')) throw new HttpError(400, 'bad_number');
-      next.cut_thickness = null;
-    }
-    if (next.cut_material === 'acrylic' && next.cut_thickness != null && !ACRYL_THICK.includes(next.cut_thickness)) {
-      if (has('cut_thickness')) throw new HttpError(400, 'bad_number');
-      next.cut_thickness = null;
-    }
-    // Плотерная резка
-    if (has('plot_need')) next.plot_need = yn(b.plot_need);
-    if (has('plot_material')) {
-      if (b.plot_material && !PLOT_MATERIALS.includes(b.plot_material)) throw new HttpError(400, 'bad_request');
-      next.plot_material = b.plot_material || '';
-    }
-    if (has('plot_item')) next.plot_item = str(b.plot_item, 200);
-    if (has('plot_meters')) {
-      if (b.plot_meters === '' || b.plot_meters === null) next.plot_meters = null;
-      else { const v = Math.round(num(b.plot_meters) * 100) / 100; if (!(v > 0 && v <= 100000)) throw new HttpError(400, 'bad_number'); next.plot_meters = v; }
-    }
-    if (has('plot_width')) {
-      if (b.plot_width === '' || b.plot_width === null) next.plot_width = null;
-      else { const v = Math.round(num(b.plot_width) * 100) / 100; if (!PLOT_WIDTHS.includes(v)) throw new HttpError(400, 'bad_number'); next.plot_width = v; }
-    }
-    if (has('plot_comment')) next.plot_comment = str(b.plot_comment, 2000);
-    if (next.plot_need !== 1) { next.plot_material = ''; next.plot_item = ''; next.plot_meters = null; next.plot_comment = ''; }
-    if (next.plot_material !== 'oracal') next.plot_item = '';
-    if (!next.plot_material) next.plot_width = null;
-    // Оракал в плотерной резке — цвет из того же списка, что у акрила
-    if (has('plot_item') && next.plot_item && !ACRYL_COLORS.includes(next.plot_item)) throw new HttpError(400, 'bad_request');
+    applyProdFields(next, b);
     // Ширина × высота — текст размеров с площадью (его видят дизайнер, шаблон и проект)
     if (['size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h'].some(has) && next.size_w && next.size_h) next.sizes = sizesText(next);
     if (has('budget')) next.budget = b.budget === '' || b.budget === null ? null : num(b.budget);
@@ -1845,6 +1764,121 @@ const PRINT_WIDTHS = Array.from({ length: 22 }, (_, i) => Math.round((1.1 + i * 
 // Рулоны оракала и туманки — 1,07 / 1,27 / 1,52 м
 const ROLL_WIDTHS = [1.07, 1.27, 1.52];
 const ROLL_MATERIALS = ['oracal', 'tumanka', 'mesh'];   // в печати — рулоны 1,07 / 1,27 / 1,52 м
+// Детали печати, резки и плотерной резки из запроса b → next (с проверкой); лишнее для выбранного материала очищается
+function applyProdFields(next, b) {
+  const has = (k) => Object.prototype.hasOwnProperty.call(b, k);
+  // Печать: материал и ширина (1,1–3,2 м); резка: акрил / ABS (название материала) или фомекс (толщина 1–20 мм)
+  const yn = (v) => (v === '' || v === null ? null : (v === true || v === 1 || v === '1' ? 1 : 0));
+  if (has('print_need')) next.print_need = yn(b.print_need);
+  if (has('print_material')) {
+    if (b.print_material && !PRINT_MATERIALS.includes(b.print_material)) throw new HttpError(400, 'bad_request');
+    next.print_material = b.print_material || '';
+  }
+  if (has('print_width')) {
+    if (b.print_width === '' || b.print_width === null) next.print_width = null;
+    else next.print_width = Math.round(num(b.print_width) * 100) / 100;
+  }
+  // Оракал — только 1,07 / 1,27 / 1,52 м, остальные материалы — 1,1 … 3,2 м
+  if (next.print_width != null && next.print_material && !(ROLL_MATERIALS.includes(next.print_material) ? ROLL_WIDTHS : PRINT_WIDTHS).includes(next.print_width)) {
+    if (has('print_width')) throw new HttpError(400, 'bad_number');
+    next.print_width = null;
+  }
+  // Задняя часть материала: чёрная или белая подложка
+  if (has('print_back')) {
+    if (b.print_back && !PRINT_BACKS.includes(b.print_back)) throw new HttpError(400, 'bad_request');
+    next.print_back = b.print_back || '';
+  }
+  if (has('print_comment')) next.print_comment = str(b.print_comment, 2000);
+  if (has('print_color')) {
+    if (b.print_color && !ACRYL_COLORS.includes(b.print_color)) throw new HttpError(400, 'bad_request');
+    next.print_color = b.print_color || '';
+  }
+  if (has('print_feature')) {
+    if (b.print_feature && !PRINT_FEATURES.includes(b.print_feature)) throw new HttpError(400, 'bad_request');
+    next.print_feature = b.print_feature || '';
+  }
+  if (next.print_need !== 1) { next.print_material = ''; next.print_width = null; next.print_back = ''; next.print_comment = ''; }
+  // Цвет — только у оракала; у цветного оракала вместо задней части — свойство (светопропускающий или нет)
+  if (next.print_material !== 'oracal') { next.print_color = ''; next.print_feature = ''; }
+  else if (next.print_color && next.print_color !== 'white') next.print_back = '';
+  else next.print_feature = '';
+  // У туманки задней части (подложки) нет
+  if (next.print_material === 'tumanka') next.print_back = '';
+  if (has('cut_need')) next.cut_need = yn(b.cut_need);
+  if (has('cut_material')) {
+    if (b.cut_material && !CUT_MATERIALS.includes(b.cut_material)) throw new HttpError(400, 'bad_request');
+    next.cut_material = b.cut_material || '';
+  }
+  if (has('cut_item')) next.cut_item = str(b.cut_item, 200);
+  if (has('cut_thickness')) {
+    if (b.cut_thickness === '' || b.cut_thickness === null) next.cut_thickness = null;
+    else { const v = Math.round(Number(b.cut_thickness) * 10) / 10; if (!(v >= 0.1 && v <= 20)) throw new HttpError(400, 'bad_number'); next.cut_thickness = v; }
+  }
+  if (has('cut_comment')) next.cut_comment = str(b.cut_comment, 2000);
+  if (next.cut_need !== 1) { next.cut_material = ''; next.cut_item = ''; next.cut_thickness = null; next.cut_comment = ''; }
+  if (!['acrylic', 'abs', 'alucobond'].includes(next.cut_material)) next.cut_item = '';
+  // Акрил — только цвет из списка (старое название материала остаётся, пока его не поменяли)
+  if (has('cut_item') && next.cut_material === 'alucobond' && next.cut_item && !ALU_COLORS.includes(next.cut_item)) throw new HttpError(400, 'bad_request');
+  if (has('cut_item') && next.cut_material === 'acrylic' && next.cut_item && !ACRYL_COLORS.includes(next.cut_item)) throw new HttpError(400, 'bad_request');
+  // Толщина: фомекс 1–20 мм, акрил 0,1–0,9 и 1–20 мм
+  if (next.cut_material !== 'foamex' && next.cut_material !== 'acrylic') next.cut_thickness = null;
+  if (next.cut_material === 'foamex' && next.cut_thickness != null && !Number.isInteger(next.cut_thickness)) {
+    if (has('cut_thickness')) throw new HttpError(400, 'bad_number');
+    next.cut_thickness = null;
+  }
+  if (next.cut_material === 'acrylic' && next.cut_thickness != null && !ACRYL_THICK.includes(next.cut_thickness)) {
+    if (has('cut_thickness')) throw new HttpError(400, 'bad_number');
+    next.cut_thickness = null;
+  }
+  // Плотерная резка
+  if (has('plot_need')) next.plot_need = yn(b.plot_need);
+  if (has('plot_material')) {
+    if (b.plot_material && !PLOT_MATERIALS.includes(b.plot_material)) throw new HttpError(400, 'bad_request');
+    next.plot_material = b.plot_material || '';
+  }
+  if (has('plot_item')) next.plot_item = str(b.plot_item, 200);
+  if (has('plot_meters')) {
+    if (b.plot_meters === '' || b.plot_meters === null) next.plot_meters = null;
+    else { const v = Math.round(num(b.plot_meters) * 100) / 100; if (!(v > 0 && v <= 100000)) throw new HttpError(400, 'bad_number'); next.plot_meters = v; }
+  }
+  if (has('plot_width')) {
+    if (b.plot_width === '' || b.plot_width === null) next.plot_width = null;
+    else { const v = Math.round(num(b.plot_width) * 100) / 100; if (!PLOT_WIDTHS.includes(v)) throw new HttpError(400, 'bad_number'); next.plot_width = v; }
+  }
+  if (has('plot_comment')) next.plot_comment = str(b.plot_comment, 2000);
+  if (next.plot_need !== 1) { next.plot_material = ''; next.plot_item = ''; next.plot_meters = null; next.plot_comment = ''; }
+  if (next.plot_material !== 'oracal') next.plot_item = '';
+  if (!next.plot_material) next.plot_width = null;
+  // Оракал в плотерной резке — цвет из того же списка, что у акрила
+  if (has('plot_item') && next.plot_item && !ACRYL_COLORS.includes(next.plot_item)) throw new HttpError(400, 'bad_request');
+}
+// Дополнительная информация менеджера: section → поля формы и получатель (печать и плотерная резка — печатнику, резка — фрезеровщику / лазерщику)
+const EXTRA_SECTIONS = {
+  print: { target: 'printer', keys: ['print_need', 'print_material', 'print_width', 'print_color', 'print_back', 'print_feature', 'print_comment'] },
+  plot: { target: 'printer', keys: ['plot_need', 'plot_material', 'plot_item', 'plot_width', 'plot_comment'] },
+  cut: { target: 'cutter', keys: ['cut_need', 'cut_material', 'cut_item', 'cut_thickness', 'cut_comment'] },
+};
+function extraProdData(section, b) {
+  const d = {};
+  applyProdFields(d, { ...Object.fromEntries(EXTRA_SECTIONS[section].keys.filter((k) => k in b).map((k) => [k, b[k]])), [section + '_need']: 1 });
+  const need = (ok, code) => { if (!ok) throw new HttpError(400, code); };
+  if (section === 'print') {
+    need(d.print_material, 'print_material_required');
+    need(d.print_width, 'print_width_required');
+    if (d.print_material === 'oracal') need(d.print_color, 'print_color_required');
+    if (d.print_material === 'oracal' && d.print_color !== 'white') need(d.print_feature, 'print_feature_required');
+    else if (d.print_material !== 'tumanka') need(d.print_back, 'print_back_required');
+  } else if (section === 'cut') {
+    need(d.cut_material, 'cut_material_required');
+    if (d.cut_material !== 'foamex') need(d.cut_item, 'cut_item_required');
+    if (['foamex', 'acrylic'].includes(d.cut_material)) need(d.cut_thickness, 'cut_thickness_required');
+  } else {
+    need(d.plot_material, 'plot_material_required');
+    if (d.plot_material === 'oracal') need(d.plot_item, 'oracal_color_required');
+    need(d.plot_width, 'print_width_required');
+  }
+  return { section, ...Object.fromEntries(EXTRA_SECTIONS[section].keys.filter((k) => d[k] !== '' && d[k] != null).map((k) => [k, d[k]])) };
+}
 // Текст для заметок проекта: «Печать: Баннер, ширина 3,2 м», «Резка: Акрил — …»
 const printText = (l) => (l.print_need === 1 && l.print_material ? `Печать: ${PRINT_MAT_RU[l.print_material] || l.print_material}${l.print_width ? `, ширина ${String(l.print_width).replace('.', ',')} м` : ''}${l.print_color ? `, цвет ${ACRYL_COLOR_RU[l.print_color] || l.print_color}` : ''}${l.print_back ? `, ${PRINT_BACK_RU[l.print_back]}` : ''}${l.print_feature ? `, ${PRINT_FEATURE_RU[l.print_feature]}` : ''}` : '');
 const cutText = (l) => (l.cut_need === 1 && l.cut_material ? `Резка: ${CUT_MAT_RU[l.cut_material] || l.cut_material}${l.cut_item ? ` — ${['acrylic', 'alucobond'].includes(l.cut_material) && ACRYL_COLOR_RU[l.cut_item] ? `цвет ${ACRYL_COLOR_RU[l.cut_item]}` : l.cut_item}` : ''}${l.cut_thickness ? `, ${String(l.cut_thickness).replace('.', ',')} мм` : ''}` : '');
@@ -1936,10 +1970,10 @@ function notesOf(leadId, kinds, targets = null) {
   const files = db.prepare("SELECT id, note_id, mime, original_name, created_at FROM lead_design_files WHERE lead_id = ? AND kind = 'extra' ORDER BY id").all(leadId);
   return db.prepare('SELECT n.*, u.name AS user_name FROM lead_notes n LEFT JOIN users u ON u.id = n.user_id WHERE n.lead_id = ? ORDER BY n.id').all(leadId)
     .filter((n) => kinds.includes(n.kind) && (!targets || targets.includes(n.target)))
-    .map((n) => ({ id: n.id, kind: n.kind, target: n.target, text: n.text, user_name: n.user_name || '', created_at: n.created_at, files: files.filter((f) => f.note_id === n.id) }));
+    .map((n) => ({ id: n.id, kind: n.kind, target: n.target, text: n.text, data: n.data ? JSON.parse(n.data) : null, user_name: n.user_name || '', created_at: n.created_at, files: files.filter((f) => f.note_id === n.id) }));
 }
-function addNote(leadId, kind, target, text, u) {
-  return Number(db.prepare('INSERT INTO lead_notes (lead_id, kind, target, text, user_id) VALUES (?, ?, ?, ?, ?)').run(leadId, kind, target, text, u.id).lastInsertRowid);
+function addNote(leadId, kind, target, text, u, data = '') {
+  return Number(db.prepare('INSERT INTO lead_notes (lead_id, kind, target, text, user_id, data) VALUES (?, ?, ?, ?, ?, ?)').run(leadId, kind, target, text, u.id, data).lastInsertRowid);
 }
 function designFilesOf(leadId) {
   const files = db.prepare('SELECT id, kind, mime, original_name, created_at, target FROM lead_design_files WHERE lead_id = ? ORDER BY id').all(leadId);
@@ -1955,7 +1989,7 @@ const DESIGN_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.i
     l.design_done_at, l.status, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.print_color, l.print_feature, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.plot_width, l.print_comment, l.cut_comment, l.plot_comment, l.design_target, l.design_targets, l.design_comment, l.design_comment_cut, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_design') AS note_in_at,
     (SELECT COUNT(*) FROM lead_photos ph WHERE ph.lead_id = l.id AND ph.purpose = 'design_kp' AND ph.kp_sent = 1) AS kp_sent_n, l.design_confirmed_at AS confirmed_at,
-    (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_prod') AS note_out_at
+    (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_prod' AND n.data = '') AS note_out_at
   FROM leads l LEFT JOIN users m ON m.id = l.manager_id LEFT JOIN users d ON d.id = l.designer_id`;
 // Детали печати и резки (без данных клиента) — дизайнеру и производству
 const prodDetails = (l) => ({ print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back, print_color: l.print_color, print_feature: l.print_feature,
@@ -2203,7 +2237,7 @@ route('GET', '/api/work/:id', (req, p) => {
   const worker = kind === lead.design_target ? lead.worker_name
     : (db.prepare('SELECT u.name FROM lead_prod p JOIN users u ON u.id = p.user_id WHERE p.lead_id = ? AND p.kind = ?').get(lead.id, kind)?.name || '');
   return { ...workView(lead), worker_name: worker || '', design_comment: commentFor(lead, kind), ...workDetails(lead, kind), ...prod, kind, kinds: leadWorkKinds(lead),
-    design_finals: f.design_finals.filter((x) => !x.target || x.target === kind), prod_results: f.prod_results, notes: notesOf(lead.id, ['to_prod'], isFull(u) ? null : workKinds(u)) };
+    design_finals: f.design_finals.filter((x) => !x.target || x.target === kind), prod_results: f.prod_results, notes: notesOf(lead.id, ['to_prod'], [kind]) };
 });
 route('POST', '/api/work/:id/stage', async (req, p) => {
   const { u, lead, kind, prod } = workLead(req, p.id);
@@ -2357,6 +2391,32 @@ route('POST', '/api/leads/:id/design-notes', async (req, p) => {
   leadEvent(lead.id, u.id, 'note_design', text);
   return { id };
 });
+// Получатель дополнения снова получает заказ как новый, если уже закончил; у другого получателя состояние не меняется.
+// Дизайн ещё не готов (prod_status пустой) — получатель запоминается и увидит заказ, когда дизайнер отправит файл
+function renewProd(lead, target) {
+  if (lead.prod_status && target === lead.design_target) {
+    db.prepare("UPDATE leads SET prod_status = 'new', prod_sent_at = datetime('now'), prod_done_at = '' WHERE id = ? AND prod_status = 'done'").run(lead.id);
+  } else {
+    db.prepare(`INSERT INTO lead_prod (lead_id, kind, status, sent_at) VALUES (?, ?, 'new', datetime('now'))
+      ON CONFLICT(lead_id, kind) DO UPDATE SET status = 'new', sent_at = excluded.sent_at, done_at = '' WHERE status IN ('', 'done')`).run(lead.id, target);
+  }
+}
+// Менеджер → производству: дополнительные детали печати / плотерной резки (печатнику) или резки (фрезеровщику / лазерщику)
+route('POST', '/api/leads/:id/prod-notes', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const b = await readBody(req);
+  const lead = getLead(p.id);
+  if (!lead.design_status) throw new HttpError(409, 'design_not_sent');
+  if (lead.status === 'lost') throw new HttpError(409, 'lead_closed');
+  if (projectDone(lead.id)) throw new HttpError(409, 'project_done');
+  if (!Object.hasOwn(EXTRA_SECTIONS, b.section)) throw new HttpError(400, 'bad_request');
+  const { target } = EXTRA_SECTIONS[b.section];
+  const id = addNote(lead.id, 'to_prod', target, '', u, JSON.stringify(extraProdData(b.section, b)));
+  renewProd(lead, target);
+  leadEvent(lead.id, u.id, 'note_prod_m', target);
+  return { id, target, waiting: !lead.prod_status };
+});
 // Дизайнер → печатнику или фрезеровщику / лазерщику (после отправки финального дизайна)
 route('POST', '/api/design/:id/notes', async (req, p) => {
   const { u, lead } = designLead(req, p.id);
@@ -2367,13 +2427,7 @@ route('POST', '/api/design/:id/notes', async (req, p) => {
   const text = str(b.text, 3000);
   if (!text && !(Number(b.files) > 0)) throw new HttpError(400, 'note_empty');
   const id = addNote(lead.id, 'to_prod', b.target, text, u);
-  // Получатель снова получает заказ как новый, если уже закончил; у другого получателя состояние не меняется
-  if (b.target === lead.design_target) {
-    db.prepare("UPDATE leads SET prod_status = 'new', prod_sent_at = datetime('now'), prod_done_at = '' WHERE id = ? AND prod_status IN ('', 'done')").run(lead.id);
-  } else {
-    db.prepare(`INSERT INTO lead_prod (lead_id, kind, status, sent_at) VALUES (?, ?, 'new', datetime('now'))
-      ON CONFLICT(lead_id, kind) DO UPDATE SET status = 'new', sent_at = excluded.sent_at, done_at = '' WHERE status IN ('', 'done')`).run(lead.id, b.target);
-  }
+  renewProd(lead, b.target);
   leadEvent(lead.id, u.id, 'note_prod', b.target);
   return { id };
 });
