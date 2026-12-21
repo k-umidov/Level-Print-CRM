@@ -66,7 +66,18 @@
     }));
   }
 
-  async function api(method, url, body) {
+  // Двойное нажатие: точно такой же POST, пока первый не закончился (и ещё 0,6 с), не отправляется второй раз — берём тот же ответ
+  const sentPosts = new Map();
+  function api(method, url, body) {
+    if (method !== 'POST') return request(method, url, body);
+    const key = url + ' ' + JSON.stringify(body ?? {});
+    if (sentPosts.has(key)) return sentPosts.get(key);
+    const p = request(method, url, body);
+    sentPosts.set(key, p);
+    p.then(() => setTimeout(() => sentPosts.delete(key), 600), () => sentPosts.delete(key));
+    return p;
+  }
+  async function request(method, url, body) {
     const res = await fetch(url, {
       method,
       headers: body !== undefined || method !== 'GET' ? { 'Content-Type': 'application/json' } : {},
@@ -886,8 +897,13 @@
     resetMargins: () => api('POST', `/api/projects/${id}/reset-margins`),
     readOnly: false,
   });
+  // Позиция в м²: ширина × высота × штуки (как sqmSize на сервере); null — заполнено не всё
+  const isSqm = (u) => /^(м²|m²|м2|m2)$/i.test(String(u || '').trim());
+  const sqmQty = (x) => (x.size_w > 0 && x.size_h > 0 && x.pcs > 0 ? Math.round(x.size_w * x.size_h * x.pcs * 10000) / 10000 : null);
   async function tabCalc(project, body, cfg = projectCalc(project.id)) {
     const ro = !!cfg.readOnly;
+    // Материалы из блоков печати, резки и плотерной резки с количеством — чтобы посчитать их здесь
+    const orderMats = cfg.orderMats ? offerMats(cfg.orderMats, state.lang) : [];
     const [materials, prices] = await Promise.all([api('GET', '/api/materials'), api('GET', '/api/pricelist')]);
     const vatRate = state.settings.vat;
     let m = Number(project.margin) || state.settings.margin;
@@ -901,6 +917,9 @@
     body.innerHTML = `
       ${project.client_name || project.client_phone ? `<div class="print-only print-client">${t('client')}: ${esc([project.client_name, project.client_phone].filter(Boolean).join(', '))}</div>` : ''}
       ${ro && project.lead_id ? `<div class="calc-lock no-print">🔒 ${t('calcFromLead', { n: leadNo(project.lead_id) })}</div>` : ''}
+      ${orderMats.length ? `<div class="card calc-mats"><h2>${t('calcMats')}</h2>
+        <table class="table"><thead><tr><th>#</th><th>${t('colPosition')}</th><th class="num">${t('matQty')}</th></tr></thead>
+        <tbody>${orderMats.map((m, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(m.text)}</td><td class="num"><b>${m.qty != null ? fmt(m.qty) : '—'}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
       <div class="card calc-card">
         <!-- Сверху рамки: НДС и итог к оплате (обновляется при каждом изменении) -->
         <div class="calc-head">
@@ -951,13 +970,17 @@
       cfg.onTotal?.(noVat + vat);
     };
     const sourceTag = (it) => (it.source === 'price' ? `<span class="tag red">${t('priceMark')}</span>` : it.source === 'manual' ? `<span class="tag">${t('manualMark')}</span>` : '');
+    const num4 = (v) => (v != null ? esc(qtyText(v)) : '');
     const drawItems = () => {
       tbody.innerHTML = project.items.length ? project.items.map((it, n) => `
         <tr data-id="${it.id}">
           <td class="muted c-n">${n + 1}</td>
-          <td class="c-name"><input data-f="name" value="${esc(it.name)}" aria-label="${esc(t('colPosition'))}" ${ro ? 'disabled' : ''}>${sourceTag(it)}</td>
+          <td class="c-name"><input data-f="name" value="${esc(it.name)}" aria-label="${esc(t('colPosition'))}" ${ro ? 'disabled' : ''}>${sourceTag(it)}${isSqm(it.unit) && (!ro || it.pcs) ? `<div class="sqm-row"><span class="sqm-g">
+            <input data-f="size_w" inputmode="decimal" maxlength="10" placeholder="${esc(t('sqmW'))}" aria-label="${esc(t('sizeW'))}" value="${num4(it.size_w)}" ${ro ? 'disabled' : ''}><span>×</span>
+            <input data-f="size_h" inputmode="decimal" maxlength="10" placeholder="${esc(t('sqmH'))}" aria-label="${esc(t('sizeH'))}" value="${num4(it.size_h)}" ${ro ? 'disabled' : ''}><span>${t('sqmM')}</span></span>
+            <span class="sqm-g"><span>×</span><input data-f="pcs" class="sqm-pcs" inputmode="numeric" maxlength="6" placeholder="${esc(t('sqmPcs'))}" aria-label="${esc(t('sqmPcsLabel'))}" value="${num4(it.pcs)}" ${ro ? 'disabled' : ''}><span>${t('sqmPcs')}</span></span></div>` : ''}</td>
           <td class="c-unit" data-label="${esc(t('colUnit'))}">${unitSelect(`data-f="unit" aria-label="${esc(t('colUnit'))}" ${ro ? 'disabled' : ''}`, it.unit, true)}</td>
-          <td class="c-qty" data-label="${esc(t('colQty'))}"><input data-f="qty" class="num" inputmode="decimal" value="${fmt(it.qty)}" aria-label="${esc(t('colQty'))}" ${ro ? 'disabled' : ''}></td>
+          <td class="c-qty" data-label="${esc(t('colQty'))}"><input data-f="qty" class="num" inputmode="decimal" value="${fmt4(it.qty)}" ${isSqm(it.unit) && sqmQty(it) ? `readonly title="${esc(t('sqmAuto'))}"` : ''} aria-label="${esc(t('colQty'))}" ${ro ? 'disabled' : ''}></td>
           <td class="c-price" data-label="${esc(t('colPrice'))}"><input data-f="price" class="num" inputmode="decimal" value="${fmt(it.price)}" aria-label="${esc(t('colPrice'))}" ${ro ? 'disabled' : ''}></td>
           <td class="num c-sum" data-label="${esc(t('colSum'))}" data-sum>${fmt(it.qty * it.price)}</td>
           <td class="num c-imargin" data-label="${esc(t('colItemMargin'))}">${it.source === 'price' ? '<span class="muted">—</span>' : `<div class="item-margin ${it.margin != null ? 'own' : ''}"><span>×</span><input data-f="margin" class="num" inputmode="decimal" value="${fmt(itemM(it))}" aria-label="${esc(t('colItemMargin'))}" title="${esc(t(it.margin != null ? 'itemMarginOwn' : 'itemMarginDefault'))}" ${ro ? 'disabled' : ''}></div>`}</td>
@@ -1010,6 +1033,15 @@
       const item = project.items.find((i) => i.id === Number(tr.dataset.id));
       const get = (f) => tr.querySelector(`[data-f="${f}"]`).value;
       const next = { name: get('name').trim(), unit: get('unit').trim(), qty: parseNum(get('qty')), price: parseNum(get('price')) };
+      const unitChanged = isSqm(next.unit) !== isSqm(item.unit);
+      if (isSqm(next.unit)) {
+        for (const k of ['size_w', 'size_h', 'pcs']) {
+          const el = tr.querySelector(`[data-f="${k}"]`), v = el ? el.value.trim() : '';
+          next[k] = v === '' ? null : parseNum(v);
+          if (next[k] !== null && (!(next[k] > 0) || !Number.isFinite(next[k]) || (k === 'pcs' && !Number.isInteger(next[k])))) { toast(t(k === 'pcs' ? 'err_sqm_pcs' : 'err_bad_number'), true); return drawItems(); }
+        }
+        next.qty = sqmQty(next) ?? next.qty;
+      } else Object.assign(next, { size_w: null, size_h: null, pcs: null });
       const mEl = tr.querySelector('[data-f="margin"]');
       if (mEl && e.target === mEl) {
         const mv = mEl.value.trim() === '' ? null : parseNum(mEl.value);
@@ -1024,10 +1056,12 @@
         await (cfg.updateItem ? cfg.updateItem(item.id, next) : api('PUT', cfg.itemUrl(item.id), next));
         Object.assign(item, next);
         cfg.onItems?.(project.items);
-        if ('margin' in next) return drawItems(), toast(t('saved'));
+        if ('margin' in next || unitChanged) return drawItems(), toast(t('saved'));
         tr.querySelector('[data-sum]').textContent = fmt(item.qty * item.price);
         tr.querySelector('[data-margin] b').textContent = fmt(marginOf(item));
-        tr.querySelector('[data-f="qty"]').value = fmt(item.qty);
+        const qEl = tr.querySelector('[data-f="qty"]');
+        qEl.value = fmt4(item.qty);
+        qEl.readOnly = isSqm(item.unit) && !!sqmQty(item);
         tr.querySelector('[data-f="price"]').value = fmt(item.price);
         drawTotals();
         toast(t('saved'));
@@ -1051,7 +1085,11 @@
     const area = body.querySelector('#add-area');
     const errEl = body.querySelector('#add-error');
     let picker = null;
+    let lastAdd = '';   // двойное нажатие «Добавить» не создаёт вторую такую же позицию
     const addItem = async (payload) => {
+      const key = JSON.stringify(payload);
+      if (key === lastAdd) return false;
+      lastAdd = key;
       errEl.textContent = '';
       try {
         if (cfg.addItem) project.items = await cfg.addItem(payload);
@@ -1060,6 +1098,31 @@
         toast(t('added'));
         return true;
       } catch (err) { errEl.textContent = errText(err); return false; }
+      finally { setTimeout(() => { if (lastAdd === key) lastAdd = ''; }, 600); }
+    };
+    // Поле количества в форме добавления. Для м² его нет: размер и штуки меняются в строке таблицы (сначала — из заказа)
+    const only = orderMats.length === 1 ? orderMats[0].qty : null;   // в заказе один материал — его количество подставляется
+    const drawQty = (unit) => {
+      const box = area.querySelector('#qty-box');
+      box.hidden = isSqm(unit);
+      box.innerHTML = isSqm(unit) ? '' : `<div class="add-qty"><label for="q-n">${t('matQty')} *</label><input id="q-n" inputmode="decimal" maxlength="12" autocomplete="off" value="1"></div>`;
+    };
+    const readQty = (unit) => {
+      if (isSqm(unit)) {
+        const l = cfg.orderMats || {}, o = { size_w: l.size_w || null, size_h: l.size_h || null, pcs: Number.isInteger(only) && only > 0 ? only : 1 };
+        return { ...o, qty: sqmQty(o) ?? 1 };
+      }
+      const el = area.querySelector('#q-n'), qty = parseNum(el.value), good = qty > 0 && Number.isFinite(qty);
+      el.classList.toggle('invalid', !good);
+      if (!good) { errEl.textContent = t('err_mat_qty_required'); el.focus(); return null; }
+      return { qty };
+    };
+    // Позиция в м² добавлена — курсор в её «штуки» (или в ширину, если размера нет)
+    const focusSqm = () => {
+      const tr = tbody.querySelector('tr:last-child'), w = tr && tr.querySelector('[data-f="size_w"]');
+      if (!w) return;
+      const el = w.value ? tr.querySelector('[data-f="pcs"]') : w;
+      el.focus(); el.select();
     };
     const drawAdd = () => {
       body.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
@@ -1070,13 +1133,19 @@
           <form id="manual-form" class="row" novalidate>
             <div><label for="a-name">${t('materialName')}</label><input id="a-name" name="name" placeholder="${esc(t('materialNamePh'))}"></div>
             <div><label for="a-unit">${t('unit')}</label>${unitSelect('id="a-unit" name="unit"', 'шт')}</div>
+            <div id="qty-box"></div>
             <div><label for="a-price">${t('price')}</label><input id="a-price" name="price" inputmode="decimal"></div>
             <button class="primary" type="submit">${t('add')}</button>
           </form>`;
         const f = area.querySelector('#manual-form');
+        drawQty(f.unit.value);
+        f.unit.addEventListener('change', () => drawQty(f.unit.value));
+        f.addEventListener('input', (e) => { e.target.classList.remove('invalid'); errEl.textContent = ''; });
         f.addEventListener('submit', async (ev) => {
           ev.preventDefault();
-          if (await addItem(Object.fromEntries(new FormData(f)))) { f.reset(); f.querySelector('#a-name').focus(); }
+          const sqm = isSqm(f.unit.value), q = readQty(f.unit.value);
+          if (!q) return;
+          if (await addItem({ ...Object.fromEntries(new FormData(f)), ...q })) { f.reset(); drawQty(f.unit.value); if (sqm) focusSqm(); else f.querySelector('#a-name').focus(); }
         });
         return;
       }
@@ -1085,14 +1154,17 @@
         <div id="pk"></div>
         <form id="pick-form" class="row pick-row" novalidate>
           <div class="pick-chosen"><span class="muted small">${t('selected')}</span><div id="chosen-name" class="muted">${t('nothingSelected')}</div></div>
+          <div id="qty-box"></div>
           <button class="primary" type="submit">${t('add')}</button>
         </form>`;
+      drawQty('');
+      area.querySelector('#qty-box').addEventListener('input', (e) => { e.target.classList.remove('invalid'); errEl.textContent = ''; });
       const chosenEl = area.querySelector('#chosen-name');
       const submit = async () => {
         if (!chosen) { errEl.textContent = t('nothingSelected'); return; }
-        // Количество — 1, меняется в таблице позиций
-        const payload = isBase ? { material_id: chosen.id, qty: 1 } : { price_id: chosen.id, qty: 1 };
-        if (await addItem(payload)) picker.focus();
+        const { id, unit } = chosen, q = readQty(unit);
+        if (!q) return;
+        if (await addItem({ [isBase ? 'material_id' : 'price_id']: id, ...q })) { drawQty(chosen && chosen.unit); if (isSqm(unit)) focusSqm(); else picker.focus(); }
       };
       picker = mountPicker(area.querySelector('#pk'), {
         items: isBase ? materials : prices,
@@ -1103,6 +1175,8 @@
           chosen = x;
           chosenEl.className = x ? '' : 'muted';
           chosenEl.textContent = x ? `${titleWithSize(x)} — ${priceText(x)} / ${x.unit}` : t('nothingSelected');
+          drawQty(x && x.unit);
+          errEl.textContent = '';
           if (go) submit();
         },
       });
@@ -1371,7 +1445,7 @@
   // Строки раздела «Стоимость»: текст + необязательная сумма (старые КП — из текста priceText)
   const priceRowsOf = (s) => {
     const src = Array.isArray(s.priceRows) ? s.priceRows : lines(s.priceText).map((text) => ({ text, sum: null }));
-    const rows = src.map((x) => ({ text: String((x && x.text) ?? ''), unit: String((x && x.unit) || PRICE_UNIT), qty: x && x.qty !== undefined ? numOrNull(x.qty) : 1, price: numOrNull(x && x.price), sum: numOrNull(x && x.sum) }));
+    const rows = src.map((x) => ({ text: String((x && x.text) ?? ''), unit: String((x && x.unit) || PRICE_UNIT), qty: x && x.qty !== undefined ? numOrNull(x.qty) : 1, price: numOrNull(x && x.price), sum: numOrNull(x && x.sum), ...(x && x.mat ? { mat: String(x.mat) } : {}) }));
     return rows.length ? rows : [newPriceRow()];
   };
   // Суммы строк должны совпадать с «Итого» калькуляции (без НДС); если сумм нет — проверять нечего
@@ -1696,6 +1770,19 @@
     // (у закрытой отказом заявки КП только просматривается — сервер не даст его сохранить)
     if (!cfg.closed && (!project.offer || !saved.date || !saved.regNo)) saveSoon();
 
+    // Материалы заказа с количеством — строками «Стоимости», по кнопке. Повторное нажатие обновляет количество и добавляет новые;
+    // строку, которую менеджер изменил сам (название или количество), кнопка не трогает
+    const addMats = () => {
+      const before = JSON.stringify(o.priceRows), list = offerMats(cfg.orderMats, o.lang);
+      for (const x of o.priceRows) {
+        const m = x.mat && list.find((y) => y.key === x.mat);
+        if (m) { x.text = m.text; x.qty = m.qty; }
+      }
+      const fresh = list.filter((m) => !o.priceRows.some((x) => x.mat === m.key || x.text.trim() === m.text));
+      if (fresh.length) o.priceRows = [...o.priceRows.filter((x) => x.text.trim() || x.sum != null || x.price != null), ...fresh.map((m) => ({ text: m.text, unit: PRICE_UNIT, qty: m.qty, price: null, sum: null, mat: m.key }))].slice(0, 50);
+      return JSON.stringify(o.priceRows) !== before;
+    };
+
     // Смена языка документа: «что изготовить», подписи к изображениям и названия позиций переводятся через Google.
     // Для каждого языка запоминается своя версия — если текст не меняли, при возврате вернётся прежний вариант.
     let switching = false;
@@ -1714,7 +1801,12 @@
         next = { what: cur.what, prices: [...cur.prices], term: cur.term, caps: cur.caps.map((c) => { const i = defFrom.indexOf(c); return i >= 0 ? defTo[i] : c; }) };
         if (cur.what) need.push(['what', cur.what]);
         if (cur.term) need.push(['term', cur.term]);
-        cur.prices.forEach((p, i) => { if (p.trim()) need.push(['price' + i, p]); });
+        const own = cfg.orderMats ? new Map(offerMats(cfg.orderMats, lang).map((m) => [m.key, m.text])) : new Map();
+        cur.prices.forEach((p, i) => {
+          const mat = own.get(o.priceRows[i].mat);
+          if (mat) next.prices[i] = mat;
+          else if (p.trim()) need.push(['price' + i, p]);
+        });
         cur.caps.forEach((c, i) => { if (c && defFrom.indexOf(c) < 0) need.push(['cap' + i, c]); });
       }
       // Названия позиций из калькуляции — перевод хранится отдельно (сама калькуляция не меняется)
@@ -1779,6 +1871,7 @@
             ${[['showUnit', 'unit'], ['showQty', 'colQty'], ['showPrice', 'ofUnitPrice']].map(([k, label]) => `<label class="check"><input type="checkbox" data-col="${k}" ${o[k] ? 'checked' : ''}> ${t(label)}</label>`).join('')}</div>
           <div class="of-prices" id="of-prices"></div>
           <button type="button" class="ghost" id="of-price-add" style="margin-top:8px">+ ${t('ofPriceAdd')}</button>
+          ${cfg.orderMats && offerMats(cfg.orderMats, o.lang).length ? `<button type="button" class="ghost" id="of-mats-add" style="margin-top:8px">+ ${t('ofMatsAdd')}</button>` : ''}
           <div class="of-price-check" id="of-price-check"></div>
           <div class="totals" style="margin-top:12px">
             <div><span>${t('ofItogo')}</span><span>${money(tt.sum)}</span></div>
@@ -1836,6 +1929,7 @@
       pricesEl.addEventListener('input', (e) => {
         const row = e.target.closest('.of-price-row'); if (!row) return;
         const x = o.priceRows[Number(row.dataset.i)];
+        if (['text', 'qty'].includes(e.target.dataset.k)) delete x.mat;   // дальше строку ведёт менеджер
         if (e.target.dataset.k === 'text') x.text = e.target.value;
         else if (e.target.dataset.k === 'unit') x.unit = e.target.value;
         else {
@@ -1862,6 +1956,9 @@
         if (o.priceRows.length >= 50) return;
         o.priceRows.push(newPriceRow()); drawPrices(); saveSoon();
         pricesEl.querySelector('.of-price-row:last-child textarea')?.focus();
+      });
+      area.querySelector('#of-mats-add')?.addEventListener('click', () => {
+        if (addMats()) { drawPrices(); saveSoon(); toast(t('ofMatsAdded')); } else toast(t('ofMatsNone'));
       });
       area.querySelector('#of-exec')?.addEventListener('input', (e) => { o.executor = e.target.value; saveSoon(); });
       area.querySelector('#of-exec-phone')?.addEventListener('input', (e) => { o.executorPhone = e.target.value; saveSoon(); });
@@ -2418,6 +2515,7 @@
     else if (e.kind === 'prod') text = t('ev_prod', { s: `<b>${t('pst_' + e.text)}</b>` });
     else if (e.kind === 'design_meta') { const [tg, ...cm] = e.text.split('|'), note = cm.filter((x) => x.trim()).join('\n'); text = t('ev_design_meta') + (tg ? ': <b>' + tg.split(',').map((x) => t('target_' + x)).join(', ') + '</b>' : '') + (note ? '<div class="ev-note">' + esc(note) + '</div>' : ''); }
     else if (e.kind === 'design') text = t('ev_design', { s: `<b>${t('dst_' + e.text)}</b>` });
+    else if (e.kind === 'prod_edited') text = t('ev_prod_edited', { s: t('target_' + (e.text === 'cutter' ? 'cutter' : 'printer')) });
     else if (e.kind === 'note_prod_m') text = t('ev_note_prod_m', { s: t('target_' + (e.text === 'cutter' ? 'cutter' : 'printer')) });
     else if (e.kind === 'note_file') text = t('ev_note_file');
     else if (e.kind === 'design_kp_sent') text = t('ev_design_kp_sent', { n: esc(e.text) });
@@ -2577,6 +2675,23 @@
   const widthText = (v) => t('widthM', { n: String(v).replace('.', ',') });
   // Задняя часть: у всех, кроме туманки; у оракала — только у белого (у цветного вместо неё свойство)
   const printBackShown = (mat, color) => mat !== 'tumanka' && (mat !== 'oracal' || (color || 'white') === 'white');
+  // Количество — у каждого материала
+  const qtyText = (v) => String(v).replace('.', ',');
+  // Список 1 … 100; прежнее значение не из списка остаётся в нём
+  const qtyList = (cur) => { const l = Array.from({ length: 100 }, (_, i) => i + 1), c = Number(cur); return c > 0 && !l.includes(c) ? [c, ...l] : l; };
+  const qtyHtml = (sec, d, dis) => `<label for="p-${sec}_qty">${t('matQty')} *</label>
+          <select id="p-${sec}_qty" name="${sec}_qty" ${dis}><option value="">${t('matQtyPh')}</option>${qtyList(d[sec + '_qty']).map((n) => `<option value="${n}" ${Number(d[sec + '_qty']) === n ? 'selected' : ''}>${qtyText(n)}</option>`).join('')}</select>`;
+  const commentHtml = (sec, lead, dis) => `<label for="p-${sec}_comment">${t('prodComment')}</label>
+          <textarea id="p-${sec}_comment" name="${sec}_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead[sec + '_comment'] || '')}</textarea>`;
+  // Дополнительные материалы заказа: {print: [...], cut: [...], plot: [...]}
+  const PROD_SECS = ['print', 'cut', 'plot'];
+  function moreOf(d) {
+    let v = d && d.prod_more;
+    if (typeof v === 'string') { try { v = JSON.parse(v || '{}'); } catch { v = {}; } }
+    return Object.fromEntries(PROD_SECS.map((sec) => [sec, v && Array.isArray(v[sec]) ? v[sec] : []]));
+  }
+  // Все материалы раздела: основной и дополнительные
+  const matsOf = (sec, d) => (d[sec + '_need'] === 1 ? [d, ...moreOf(d)[sec].map((x) => ({ ...x, [sec + '_need']: 1 }))].filter((x) => x[sec + '_material']) : []);
   // Поля печати, резки и плотерной резки — в заказе и в форме «Отправить дополнительную информацию»
   const printFieldsHtml = (lead, dis) => `          <label for="p-mat">${t('printMaterial')} *</label>${selectHtml('print_material', 'p-mat', PRINT_MATERIALS, lead.print_material, dis, 'pmat_', 'printMaterialChoose')}
           <div class="print-width" ${lead.print_material ? '' : 'hidden'}>
@@ -2593,19 +2708,20 @@
               <label for="p-feat">${t('printFeature')} *</label>${selectHtml('print_feature', 'p-feat', PRINT_FEATURES, lead.print_feature, dis, 'pfeat_', 'printBackChoose')}
             </div>
           </div>
-          <label for="p-print_comment">${t('prodComment')}</label>
-          <textarea id="p-print_comment" name="print_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.print_comment || '')}</textarea>`;
+          ${qtyHtml('print', lead, dis)}`;
   const cutFieldsHtml = (lead, dis) => `          <label for="p-cutmat">${t('cutMaterial')} *</label>${selectHtml('cut_material', 'p-cutmat', CUT_MATERIALS, lead.cut_material, dis, 'cmat_', 'cutMaterialChoose')}
           <div class="cut-item">${cutItemHtml(lead, null, dis)}</div>
-          <label for="p-cut_comment">${t('prodComment')}</label>
-          <textarea id="p-cut_comment" name="cut_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.cut_comment || '')}</textarea>`;
+          ${qtyHtml('cut', lead, dis)}`;
   const plotFieldsHtml = (lead, dis) => `          <label for="p-plotmat">${t('plotMaterial')} *</label>${selectHtml('plot_material', 'p-plotmat', PLOT_MATERIALS, lead.plot_material, dis, 'plmat_', 'cutMaterialChoose')}
           <div class="plot-item">${plotItemHtml(lead, null, dis)}</div>
-          <label for="p-plot_comment">${t('prodComment')}</label>
-          <textarea id="p-plot_comment" name="plot_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead.plot_comment || '')}</textarea>`;
+          ${qtyHtml('plot', lead, dis)}`;
   const prodFormHtml = (lead, dis) => {
-    const extra = (sec) => (lead.design_status && lead.status !== 'lost' && !lead.project_done
-      ? `<div class="extra-send" data-extra="${sec}"><button type="button" data-extra-send="${sec}">${t('sendExtraDesign')}</button></div>` : '');
+    // «Добавить материал»: пока заказ меняется — ещё один материал в самом заказе;
+    // после оплаты — форма, которая сразу уходит печатнику / фрезеровщику
+    const editable = !dis, canSend = !editable && lead.design_status && lead.status === 'won' && !lead.project_done;
+    const extra = (sec) => `<div class="mat-list" data-mats="${sec}"></div>
+          ${editable || canSend ? `<div class="extra-send" data-extra="${sec}"><button type="button" class="mat-add" ${editable ? 'data-mat-add' : 'data-extra-send'}="${sec}">+ ${t('matAdd')}</button></div>` : ''}
+          ${commentHtml(sec, lead, dis)}`;
     return `<form id="prod-form" class="prod-form" novalidate>
       <div class="card">
         <h2 class="prod-q">${t('printNeed')} *</h2>${ynHtml('print_need', lead.print_need, dis)}
@@ -2637,7 +2753,9 @@ ${plotFieldsHtml(lead, dis)}
       print_color: d.print_color || '', print_feature: d.print_feature || '',
       cut_need: d.cut_need ?? null, cut_material: d.cut_material || '', cut_item: d.cut_item || '', cut_thickness: d.cut_thickness || '',
       plot_need: d.plot_need ?? null, plot_material: d.plot_material || '', plot_item: d.plot_item || '', plot_width: d.plot_width || '',
-      print_comment: d.print_comment || '', cut_comment: d.cut_comment || '', plot_comment: d.plot_comment || '' };
+      print_comment: d.print_comment || '', cut_comment: d.cut_comment || '', plot_comment: d.plot_comment || '',
+      print_qty: d.print_qty || '', cut_qty: d.cut_qty || '', plot_qty: d.plot_qty || '' };
+    for (const sec of PROD_SECS) if (out[sec + '_need'] !== '1') out[sec + '_qty'] = '';
     if (out.print_material !== 'oracal') { out.print_color = ''; out.print_feature = ''; }
     if (!printBackShown(out.print_material, out.print_color)) out.print_back = '';
     if (out.print_material === 'oracal' && printBackShown(out.print_material, out.print_color)) out.print_feature = '';
@@ -2648,6 +2766,7 @@ ${plotFieldsHtml(lead, dis)}
     return out;
   }
   // Первый незаполненный обязательный ответ: [ключ ошибки, поле] или null
+  const qtyMissing = (sec, d) => (parseNum(d[sec + '_qty']) > 0 && parseNum(d[sec + '_qty']) <= 100000 ? null : ['err_mat_qty_required', `[name="${sec}_qty"]`]);
   function prodMissing(d, sections = ['print', 'cut', 'plot']) {
     if (sections.includes('print')) {
       if (d.print_need == null) return ['err_print_need_required', '[data-pyn="print_need"]'];
@@ -2658,6 +2777,7 @@ ${plotFieldsHtml(lead, dis)}
         if (d.print_material === 'oracal' && !d.print_color) return ['err_print_color_required', '[name="print_color"]'];
         if (back && !d.print_back) return ['err_print_back_required', '[name="print_back"]'];
         if (d.print_material === 'oracal' && !back && !d.print_feature) return ['err_print_feature_required', '[name="print_feature"]'];
+        const q = qtyMissing('print', d); if (q) return q;
       }
     }
     if (sections.includes('cut')) {
@@ -2666,6 +2786,7 @@ ${plotFieldsHtml(lead, dis)}
         if (!d.cut_material) return ['err_cut_material_required', '[name="cut_material"]'];
         if (['acrylic', 'abs', 'alucobond'].includes(d.cut_material) && !d.cut_item.trim()) return [d.cut_material === 'acrylic' ? 'err_acryl_color_required' : d.cut_material === 'alucobond' ? 'err_alu_color_required' : 'err_cut_item_required', '[name="cut_item"]'];
         if (['foamex', 'acrylic'].includes(d.cut_material) && !d.cut_thickness) return [d.cut_material === 'acrylic' ? 'err_acryl_thick_required' : 'err_cut_thickness_required', '[name="cut_thickness"]'];
+        const q = qtyMissing('cut', d); if (q) return q;
       }
     }
     if (sections.includes('plot')) {
@@ -2674,6 +2795,7 @@ ${plotFieldsHtml(lead, dis)}
         if (!d.plot_material) return ['err_plot_material_required', '[name="plot_material"]'];
         if (d.plot_material === 'oracal' && !d.plot_item.trim()) return ['err_oracal_color_required', '[name="plot_item"]'];
         if (!d.plot_width) return ['err_print_width_required', '[name="plot_width"]'];
+        const q = qtyMissing('plot', d); if (q) return q;
       }
     }
     return null;
@@ -2702,6 +2824,29 @@ ${plotFieldsHtml(lead, dis)}
       q('.plot-item').innerHTML = fixIds(plotItemHtml({ plot_material: v, plot_item: '', plot_width: null }, mats, dis));
     }
   }
+  // Ещё один материал раздела: те же поля в отдельной форме (не смешиваются с основным материалом), ✕ — убрать
+  let matBlockNo = 0;
+  function addMatBlock(list, sec, data, mats, dis) {
+    const pre = `m${++matBlockNo}-`, fixIds = (h) => h.replace(/(id|for)="p-/g, `$1="${pre}`);
+    const form = document.createElement('form');
+    form.className = 'extra-form mat-block';
+    form.noValidate = true;
+    form.dataset.sec = sec;
+    form.innerHTML = `<div class="mat-head"><h3></h3>${dis ? '' : `<button type="button" class="icon" data-mat-del title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>`}</div>
+      ${fixIds({ print: printFieldsHtml, cut: cutFieldsHtml, plot: plotFieldsHtml }[sec](data, dis))}
+      <div class="error extra-error"></div>`;
+    if (sec === 'cut') form.querySelector('.cut-item').innerHTML = fixIds(cutItemHtml(data, mats, dis));
+    const renumber = () => list.querySelectorAll('.mat-head h3').forEach((h, i) => { h.textContent = t('matN', { n: i + 2 }); });
+    form.addEventListener('submit', (ev) => { ev.preventDefault(); ev.stopPropagation(); });
+    form.addEventListener('click', (ev) => { if (ev.target.closest('[data-mat-del]')) { form.remove(); renumber(); } });
+    form.addEventListener('input', (ev) => { ev.target.classList.remove('invalid'); form.querySelector('.extra-error').textContent = ''; });
+    form.addEventListener('change', (ev) => { ev.stopPropagation(); syncProdSelect(form, ev.target, mats, dis, fixIds); });
+    list.append(form);
+    renumber();
+    return form;
+  }
+  const matBlockData = (form) => prodClean({ ...Object.fromEntries(new FormData(form)), [form.dataset.sec + '_need']: '1' });
+  const secOnly = (sec, d) => Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith(sec + '_') && k !== sec + '_need'));
   // Форма дополнительной информации под кнопкой: такие же поля, «Отправить» — печатнику (печать, плотер) или фрезеровщику (резка)
   function openExtraForm(box, leadId, mats, beforeReload) {
     const sec = box.dataset.extra, btn = box.querySelector('[data-extra-send]');
@@ -2709,9 +2854,10 @@ ${plotFieldsHtml(lead, dis)}
     const form = document.createElement('form');   // отдельная форма: её поля не попадают в детали заказа
     form.className = 'extra-form';
     form.noValidate = true;
-    form.innerHTML = `<h3>${t('sendExtraDesign')}</h3>
+    form.innerHTML = `<h3>${t('matAdd')}</h3>
       <div class="muted small">${t('extraTo_' + (sec === 'cut' ? 'cutter' : 'printer'))}</div>
       ${fixIds({ print: printFieldsHtml, cut: cutFieldsHtml, plot: plotFieldsHtml }[sec]({}, ''))}
+      ${fixIds(commentHtml(sec, {}, ''))}
       <div class="error extra-error"></div>
       <div class="form-actions"><button type="button" data-extra-cancel>${t('cancel')}</button><button type="submit" class="primary">${t('noteSend')}</button></div>`;
     box.append(form);
@@ -2753,29 +2899,51 @@ ${plotFieldsHtml(lead, dis)}
     form.querySelector('select')?.focus();
   }
   // Детали этапа одной строкой: «Баннер · 3,2 м» / «Акрил — Акрил 3 мм» / «Фомекс · 10 мм»
-  const workDetailText = (sec, d) => (sec === 'cut'
-    ? (d.cut_need === 1 && d.cut_material ? `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${cutItemText(d)}` : ''}${d.cut_thickness ? ` · ${mmText(d.cut_thickness)}` : ''}` : '')
-    : [d.print_need === 1 && d.print_material ? `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_color ? ` · ${colorText(d.print_color)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}${d.print_feature ? ` · ${t('pfeat_' + d.print_feature)}` : ''}` : '',
-      d.plot_need === 1 && d.plot_material ? `${t('plotShort')}: ${t('plmat_' + d.plot_material)}${d.plot_item ? ` — ${colorText(d.plot_item)}` : ''}${d.plot_width ? ` · ${widthText(d.plot_width)}` : ''}` : ''].filter(Boolean).join(' · '));
-  // Строки для дизайнера и производства: «Печать: Баннер, 3,2 м», «Резка: Акрил — …»
+  const qtyTail = (sec, d) => (d[sec + '_qty'] ? ` × ${qtyText(d[sec + '_qty'])}` : '');
+  const matText = {
+    print: (d) => `${t('pmat_' + d.print_material)}${d.print_width ? ` · ${widthText(d.print_width)}` : ''}${d.print_color ? ` · ${colorText(d.print_color)}` : ''}${d.print_back ? ` · ${t('pback_' + d.print_back)}` : ''}${d.print_feature ? ` · ${t('pfeat_' + d.print_feature)}` : ''}`,
+    cut: (d) => `${t('cmat_' + d.cut_material)}${d.cut_item ? ` — ${cutItemText(d)}` : ''}${d.cut_thickness ? ` · ${mmText(d.cut_thickness)}` : ''}`,
+    plot: (d) => `${t('plotShort')}: ${t('plmat_' + d.plot_material)}${d.plot_item ? ` — ${colorText(d.plot_item)}` : ''}${d.plot_width ? ` · ${widthText(d.plot_width)}` : ''}`,
+  };
+  const workDetailText = (sec, d) => (sec === 'cut' ? ['cut'] : ['print', 'plot'])
+    .flatMap((x) => matsOf(x, d).map((m) => matText[x](m) + qtyTail(x, m))).join('; ');
+  // Материалы заказа для коммерческого предложения: название на языке документа и количество.
+  // key — сам материал без количества: по нему строка находит свой материал; одинаковые материалы складываются
+  function offerMats(lead, L) {
+    const keep = state.lang, out = new Map();
+    state.lang = L;
+    try {
+      for (const sec of PROD_SECS) for (const m of matsOf(sec, lead)) {
+        const key = [sec, ...['material', 'item', 'width', 'color', 'thickness', 'back', 'feature'].map((k) => m[sec + '_' + k] ?? '')].join('|');
+        const text = sec === 'print' ? `${t('printShort')}: ${matText.print({ ...m, print_back: '' })}` : sec === 'cut' ? `${t('cutShort')}: ${matText.cut(m)}` : matText.plot(m);
+        const was = out.get(key), qty = Number(m[sec + '_qty']) || null;
+        if (was) was.qty = was.qty != null || qty != null ? round2((was.qty || 0) + (qty || 0)) : null;
+        else out.set(key, { key, text, qty });
+      }
+    } finally { state.lang = keep; }
+    return [...out.values()];
+  }
+  // Строки для производства, проекта и профиля клиента: «Печать: Баннер, 3,2 м», «Резка: Акрил — …»
   // heads — заголовки «Детали заказа на печать / резку / плотерную резку» (у дизайнера все три в одном списке)
   function prodDetailsKv(d, heads = true) {
     const row = (k, v) => (v ? `<dt>${t(k)}</dt><dd>${v}</dd>` : '');
     const head = (k) => (heads ? `<dt class="kv-sec">${t(k)}</dt>` : '');
     const note = (v) => (v ? `<dt>${t('prodComment')}</dt><dd class="pre">${esc(v)}</dd>` : '');
+    const rows = {
+      print: (x) => row('pdMat', t('pmat_' + x.print_material)) + row('pdWidth', x.print_width ? widthText(x.print_width) : '')
+        + row('pdColor', x.print_color ? esc(colorText(x.print_color)) : '') + row('pdBack', x.print_back ? t('pback_' + x.print_back) : '')
+        + row('pdFeature', x.print_feature ? t('pfeat_' + x.print_feature) : ''),
+      cut: (x) => row('cdMat', t('cmat_' + x.cut_material)) + row(x.cut_material === 'acrylic' ? 'cdColor' : x.cut_material === 'alucobond' ? 'cdAluColor' : 'cdItem', x.cut_item ? esc(cutItemText(x)) : '')
+        + row('cdThick', x.cut_thickness ? mmText(x.cut_thickness) : ''),
+      plot: (x) => row('plMatRow', t('plmat_' + x.plot_material)) + row('oracalColorRow', x.plot_item ? esc(colorText(x.plot_item)) : '')
+        + row('pdWidth', x.plot_width ? widthText(x.plot_width) : '') + row('plMetersRow', x.plot_meters ? metersText(x.plot_meters) : ''),
+    };
     let h = '';
-    if (d.print_need === 1 && d.print_material) {
-      h += head('printTitle') + row('pdMat', t('pmat_' + d.print_material)) + row('pdWidth', d.print_width ? widthText(d.print_width) : '')
-        + row('pdColor', d.print_color ? esc(colorText(d.print_color)) : '') + row('pdBack', d.print_back ? t('pback_' + d.print_back) : '')
-        + row('pdFeature', d.print_feature ? t('pfeat_' + d.print_feature) : '') + note(d.print_comment);
-    }
-    if (d.cut_need === 1 && d.cut_material) {
-      h += head('cutTitle') + row('cdMat', t('cmat_' + d.cut_material)) + row(d.cut_material === 'acrylic' ? 'cdColor' : d.cut_material === 'alucobond' ? 'cdAluColor' : 'cdItem', d.cut_item ? esc(cutItemText(d)) : '')
-        + row('cdThick', d.cut_thickness ? mmText(d.cut_thickness) : '') + note(d.cut_comment);
-    }
-    if (d.plot_need === 1 && d.plot_material) {
-      h += head('plotTitle') + row('plMatRow', t('plmat_' + d.plot_material)) + row('oracalColorRow', d.plot_item ? esc(colorText(d.plot_item)) : '')
-        + row('pdWidth', d.plot_width ? widthText(d.plot_width) : '') + row('plMetersRow', d.plot_meters ? metersText(d.plot_meters) : '') + note(d.plot_comment);
+    for (const sec of PROD_SECS) {
+      const list = matsOf(sec, d);
+      if (!list.length) continue;
+      h += head(sec + 'Title') + list.map((x, i) => (i ? `<dt class="kv-sub">${t('matN', { n: i + 1 })}</dt>` : '')
+        + rows[sec](x) + row('matQty', x[sec + '_qty'] ? `<b>${qtyText(x[sec + '_qty'])}</b>` : '')).join('') + note(d[sec + '_comment']);
     }
     return h;
   }
@@ -3012,6 +3180,7 @@ ${plotFieldsHtml(lead, dis)}
         reload: () => api('GET', `/api/leads/${id}`),
         markSent: () => api('POST', `/api/leads/${id}/offer-sent`),
         closed: lead.status === 'lost',
+        orderMats: lead,
         canUpload: lead.design_need === 1 ? false : lead.design_need === 0 ? true : null,
         designConfirm: lead.design_status && lead.status !== 'lost' ? { at: lead.design_confirmed_at, ids: (() => { try { const v = JSON.parse(lead.design_confirmed || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } })(),
           variants: Object.fromEntries((lead.design_kp || []).filter((f) => f.variant).map((f) => [f.id, f.variant])), send: (ids) => api('POST', `/api/leads/${id}/design-confirm`, { ids }) } : null,
@@ -3031,22 +3200,36 @@ ${plotFieldsHtml(lead, dis)}
         reload: async () => (await api('GET', `/api/leads/${id}`)).items,
         resetMargins: () => api('POST', `/api/leads/${id}/reset-margins`),
         readOnly: !work,
+        orderMats: lead,
         onTotal: (sum) => { totalEl.textContent = money(sum); },
       });
     }
 
     const wForm = main.querySelector('#work-form');
     const pForm = main.querySelector('#prod-form');
+    const matBlocks = (sec) => [...pForm.querySelectorAll(`[data-mats="${sec}"] > .mat-block`)];
     const prodData = () => {
       if (!pForm) return {};
-      return prodClean(Object.fromEntries(new FormData(pForm)));
+      const d = prodClean(Object.fromEntries(new FormData(pForm)));
+      d.prod_more = Object.fromEntries(PROD_SECS.map((sec) => [sec, d[sec + '_need'] === '1' ? matBlocks(sec).map((f) => secOnly(sec, matBlockData(f))) : []]));
+      return d;
     };
     // Обязательные ответы: нужна ли печать / резка и, при «Да», материал, ширина, материал резки, толщина
     const prodCheck = () => {
-      const errEl = main.querySelector('#prod-error'), miss = prodMissing(prodData());
+      const data = prodData();
+      let errEl = main.querySelector('#prod-error'), miss = null, box = pForm;
       errEl.textContent = '';
+      // По разделам: сначала основной материал, затем дополнительные
+      for (const sec of PROD_SECS) {
+        miss = prodMissing(data, [sec]);
+        if (!miss && data[sec + '_need'] === '1') for (const f of matBlocks(sec)) {
+          miss = prodMissing(matBlockData(f), [sec]);
+          if (miss) { box = f; errEl = f.querySelector('.extra-error'); break; }
+        }
+        if (miss) break;
+      }
       if (!miss) return true;
-      const el = pForm.querySelector(miss[1]);
+      const el = box.querySelector(miss[1]);
       errEl.textContent = t(miss[0]);
       el?.classList.add('invalid');
       el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -3055,7 +3238,17 @@ ${plotFieldsHtml(lead, dis)}
     if (pForm) {
       pForm.querySelector('.cut-item').innerHTML = cutItemHtml(lead, mats, pdis);
       pForm.querySelector('.plot-item').innerHTML = plotItemHtml(lead, mats, pdis);
+      for (const [sec, list] of Object.entries(moreOf(lead))) for (const d of list) addMatBlock(pForm.querySelector(`[data-mats="${sec}"]`), sec, d, mats, pdis);
+      pForm.addEventListener('submit', (ev) => ev.preventDefault());   // Enter в поле количества не перезагружает страницу
+      pForm.addEventListener('input', (ev) => ev.target.classList.remove('invalid'));
       pForm.addEventListener('click', (ev) => {
+        const add = ev.target.closest('[data-mat-add]');
+        if (add) {
+          const sec = add.dataset.matAdd, list = pForm.querySelector(`[data-mats="${sec}"]`);
+          if (list.children.length >= 20) return;
+          addMatBlock(list, sec, {}, mats, '').querySelector('select')?.focus();
+          return;
+        }
         const btn = ev.target.closest('[data-extra-send]');
         // Перед обновлением страницы сохраняются и правки самого заказа (если он ещё открыт)
         if (btn) openExtraForm(btn.closest('[data-extra]'), id, mats, () => (work ? saveWork(true, false) : true));
@@ -3520,22 +3713,23 @@ ${plotFieldsHtml(lead, dis)}
     let nextId = data.items.reduce((m, i) => Math.max(m, Number(i.id) || 0), 0) + 1;
     // Позиция из базы, прайс-листа или вручную — так же, как на сервере
     const itemFrom = (b) => {
+      const size = b.pcs ? { size_w: b.size_w, size_h: b.size_h, pcs: b.pcs } : {};
       const qty = parseNum(b.qty ?? 1);
       if (!Number.isFinite(qty) || qty < 0) throw Object.assign(new Error('bad_number'), { code: 'bad_number' });
       if (b.material_id) {
         const x = materials.find((m) => m.id === Number(b.material_id));
         if (!x) throw Object.assign(new Error('not_found'), { code: 'not_found' });
-        return { source: 'base', name: x.name, unit: x.unit, price: x.price, qty, margin: null };
+        return { source: 'base', name: x.name, unit: x.unit, price: x.price, qty, margin: null, ...size };
       }
       if (b.price_id) {
         const x = prices.find((m) => m.id === Number(b.price_id));
         if (!x) throw Object.assign(new Error('not_found'), { code: 'not_found' });
-        return { source: 'price', name: [x.name, x.size && `(${x.size})`].filter(Boolean).join(' '), unit: x.unit, price: x.price, qty, margin: null };
+        return { source: 'price', name: [x.name, x.size && `(${x.size})`].filter(Boolean).join(' '), unit: x.unit, price: x.price, qty, margin: null, ...size };
       }
       const name = String(b.name || '').trim(), price = parseNum(b.price);
       if (!name) throw Object.assign(new Error('required'), { code: 'required' });
       if (!Number.isFinite(price) || price < 0) throw Object.assign(new Error('bad_number'), { code: 'bad_number' });
-      return { source: 'manual', name: name.slice(0, 200), unit: b.unit || 'шт', price, qty, margin: null };
+      return { source: 'manual', name: name.slice(0, 200), unit: b.unit || 'шт', price, qty, margin: null, ...size };
     };
     await tabCalc(data, main.querySelector('#calc-body'), {
       save: async (d) => { if ('margin' in d) data.margin = d.margin; if ('vat_on' in d) data.vat_on = d.vat_on ? 1 : 0; persist(); },
@@ -3594,9 +3788,9 @@ ${plotFieldsHtml(lead, dis)}
     const shownReceipts = [...d.receipts.filter((r) => r.kind !== 'final').slice(0, 1), ...d.receipts.filter((r) => r.kind === 'final')];
     const rcLabel = (i) => `${i + 1}. ${t(i ? 'receiptShort2' : 'receiptShort')}`;
     const paidP = paidPercent(d);
-    // Материал: названия из калькуляции; размер: количество и ед. изм. каждой позиции
+    // Материал: названия из калькуляции; размер: количество и ед. изм., для м² — «1 × 6 м × 41 шт = 246 м²»
     const names = d.items.map((it) => it.name).filter(Boolean);
-    const sizes = d.items.map((it) => `${fmt(it.qty)} ${it.unit}`);
+    const sizes = d.items.map((it) => (isSqm(it.unit) && sqmQty(it) ? `${fmt4(it.size_w)} × ${fmt4(it.size_h)} ${t('sqmM')} × ${fmt(it.pcs)} ${t('sqmPcs')} = ` : '') + `${fmt4(it.qty)} ${it.unit}`);
     const who = d.client_type === 'company' && d.company
       ? `<div class="os-big"><b>${esc(d.company)}</b></div>${d.client_name ? `<div>${esc(d.client_name)}</div>` : ''}`
       : `<div class="os-big">${esc(d.client_name || d.company || '—')}</div>`;
@@ -3623,7 +3817,7 @@ ${plotFieldsHtml(lead, dis)}
         <tr><th>${t('osMaterial')}</th>
           <td class="os-list">${names.length ? names.map((x) => `<div>${esc(x)}</div>`).join('') : `<div>${esc(d.service || '—')}</div>`}</td>
           <td class="os-side os-list">${sizes.map((x) => `<div>${esc(x)}</div>`).join('')}</td></tr>
-        <tr><th>${t('osCalc')}</th><td class="os-items">${d.items.length ? d.items.map((it) => `<div class="os-calc-row"><span class="os-calc-name">${esc(it.name)}</span><span>${money(it.unit_price)} × ${fmt(it.qty)} ${esc(it.unit)}</span><b>${money(it.sum)}</b></div>`).join('') : '—'}
+        <tr><th>${t('osCalc')}</th><td class="os-items">${d.items.length ? d.items.map((it) => `<div class="os-calc-row"><span class="os-calc-name">${esc(it.name)}</span><span>${money(it.unit_price)} × ${fmt4(it.qty)} ${esc(it.unit)}</span><b>${money(it.sum)}</b></div>`).join('') : '—'}
           ${d.items.length ? `<div class="os-calc-total">
             ${d.vat_on ? `<div><span>${t('osSubtotal')}</span><b>${money(d.subtotal)}</b></div><div><span>${t('totalVat', { v: fmt(d.vat_rate) })}</span><b>${money(d.vat)}</b></div>` : ''}
             <div class="os-calc-grand"><span>${t(d.vat_on ? 'totalAll' : 'totalAllNoVat')}</span><b>${money(d.total)}</b></div>
@@ -4275,14 +4469,13 @@ ${plotFieldsHtml(lead, dis)}
           <dt>${t('installNeeded')}</dt><dd>${d.install === 1 ? t('yes') : d.install === 0 ? t('no') : '—'}</dd>
           <dt>${t('manager')}</dt><dd>${esc(d.manager_name || '—')}</dd>
           ${d.designer_name ? `<dt>${t('designer')}</dt><dd>${esc(d.designer_name)}</dd>` : ''}
-          ${prodDetailsKv(d)}
         </dl>
       </div>
       <div class="card">
         <h2>${t('designSampleTitle')}</h2>
         ${d.design_samples.length ? designFilesHtml(d.design_samples, designFileUrl) : `<div class="receipt-empty">${t('designNoSample')}</div>`}
       </div>
-      ${d.notes.some((n) => n.kind === 'to_design' || n.data) ? `<div class="card">${notesHtml(d.notes.filter((n) => n.kind === 'to_design' || n.data))}</div>` : ''}`;
+      ${d.notes.some((n) => n.kind === 'to_design') ? `<div class="card">${notesHtml(d.notes.filter((n) => n.kind === 'to_design'))}</div>` : ''}`;
     // Дизайн для КП: большой «+» → загрузка, «Отправить изображения для КП» → в КП менеджера; ниже — подтверждённые клиентом
     const kpUnsent = d.design_kp.filter((f) => f.kp_sent === 0).length;
     // Варианты 1–3 (последняя картинка каждого); старые картинки без варианта — списком выше

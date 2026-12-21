@@ -1554,6 +1554,15 @@ td.m-no { white-space: nowrap; }
 .prod-form .extra-send { margin-top: 10px; }
 .extra-form { margin-top: 4px; padding: 14px; border: 1px dashed var(--line); border-radius: 10px; }
 .extra-form h3 { margin: 0 0 4px; }
+.mat-list:empty { display: none; }
+.mat-list { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; }
+.mat-list .extra-form { margin-top: 0; }
+.mat-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.mat-head h3 { margin: 0; }
+.prod-form .plot-more { margin-top: 14px; }
+.prod-form .plot-more > label, .prod-form .plot-item label { display: block; margin: 12px 0 6px; }
+.prod-form input.invalid { outline: 2px solid var(--red); outline-offset: 2px; }
+.kv dt.kv-sub { grid-column: 1 / -1; color: var(--text); font-weight: 600; margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); }
 .extra-form label { display: block; margin: 12px 0 6px; }
 .extra-form .form-actions { margin-top: 12px; }
 
@@ -1736,3 +1745,11 @@ button.save-ready { background: #1f7a4d; border-color: #1f7a4d; color: #fff; ani
 /* Вкладка «Заказ» в проекте: карточки рядом, на узком экране — одна под другой */
 .order-view { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); gap: 16px; align-items: start; margin-bottom: 16px; }
 .order-view > .card { margin: 0; min-width: 0; }
+
+/* Калькуляция: количество при добавлении и материалы заказа */
+.add-qty { max-width: 130px; }
+.add-qty input.invalid { outline: 2px solid var(--red); outline-offset: 2px; }
+@media (max-width: 640px) { .add-qty { max-width: none; } }
+.sqm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-2); }
+.sqm-g { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+#items .sqm-row input { width: 54px; text-align: center; padding: 6px; }
