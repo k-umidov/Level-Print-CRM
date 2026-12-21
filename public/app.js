@@ -633,7 +633,7 @@
           <h2>${t('details')}</h2>
           <dl class="kv">
             ${row('clientOrderDetails', l.details ? `<span class="pre">${esc(l.details)}</span>` : '—')}
-            ${l.size_w > 0 || l.sizes ? sizesKv(l) : ''}
+            ${hasSizes(l) ? sizesKv(l) : ''}
             ${row('prodDays', l.prod_days ? t('prodDaysN', { n: l.prod_days }) : '')}
             ${row('installNeeded', yn(l.install))}
             ${row('installLocation', l.install === 1 ? esc(l.install_location) : '')}
@@ -1107,9 +1107,16 @@
       box.hidden = isSqm(unit);
       box.innerHTML = isSqm(unit) ? '' : `<div class="add-qty"><label for="q-n">${t('matQty')} *</label><input id="q-n" inputmode="decimal" maxlength="12" autocomplete="off" value="1"></div>`;
     };
-    const readQty = (unit) => {
+    // Размер для новой позиции: у заказа с несколькими материалами — по названию; не совпало — поля пустые
+    const sizeFor = (name) => {
+      const l = cfg.orderMats, list = l ? [l, ...sizeMoreOf(l)] : [], n = String(name || '').trim().toLowerCase();
+      if (list.length < 2) return list[0] || {};
+      const same = list.filter((x) => { const m = String(x.size_name || '').trim().toLowerCase(); return m && n && (n.includes(m) || m.includes(n)); });
+      return same.length === 1 ? same[0] : {};
+    };
+    const readQty = (unit, name) => {
       if (isSqm(unit)) {
-        const l = cfg.orderMats || {}, o = { size_w: l.size_w || null, size_h: l.size_h || null, pcs: Number.isInteger(only) && only > 0 ? only : 1 };
+        const l = sizeFor(name), o = { size_w: l.size_w || null, size_h: l.size_h || null, pcs: Number.isInteger(only) && only > 0 ? only : 1 };
         return { ...o, qty: sqmQty(o) ?? 1 };
       }
       const el = area.querySelector('#q-n'), qty = parseNum(el.value), good = qty > 0 && Number.isFinite(qty);
@@ -1143,7 +1150,7 @@
         f.addEventListener('input', (e) => { e.target.classList.remove('invalid'); errEl.textContent = ''; });
         f.addEventListener('submit', async (ev) => {
           ev.preventDefault();
-          const sqm = isSqm(f.unit.value), q = readQty(f.unit.value);
+          const sqm = isSqm(f.unit.value), q = readQty(f.unit.value, f.querySelector('#a-name').value);
           if (!q) return;
           if (await addItem({ ...Object.fromEntries(new FormData(f)), ...q })) { f.reset(); drawQty(f.unit.value); if (sqm) focusSqm(); else f.querySelector('#a-name').focus(); }
         });
@@ -1162,7 +1169,7 @@
       const chosenEl = area.querySelector('#chosen-name');
       const submit = async () => {
         if (!chosen) { errEl.textContent = t('nothingSelected'); return; }
-        const { id, unit } = chosen, q = readQty(unit);
+        const { id, unit, name } = chosen, q = readQty(unit, name);
         if (!q) return;
         if (await addItem({ [isBase ? 'material_id' : 'price_id']: id, ...q })) { drawQty(chosen && chosen.unit); if (isSqm(unit)) focusSqm(); else picker.focus(); }
       };
@@ -3086,31 +3093,8 @@ ${plotFieldsHtml(lead, dis)}
           ${!can ? `<p class="muted small">${t('managerOnly')}</p>` : ''}
           <div class="form-grid">
             <div class="wide"><label for="w-details">${t('detailsAgreed')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
-            <div class="size-box"><span class="label">${t('sizesMain')}</span>
-              <div class="size-row">
-                <label class="size-in"><span class="muted small">${t('sizeW')}</span><input id="w-size-w" name="size_w" inputmode="decimal" value="${lead.size_w != null ? esc(String(lead.size_w).replace('.', ',')) : ''}" placeholder="2,2" ${dis}></label>
-                <span class="size-x">×</span>
-                <label class="size-in"><span class="muted small">${t('sizeH')}</span><input id="w-size-h" name="size_h" inputmode="decimal" value="${lead.size_h != null ? esc(String(lead.size_h).replace('.', ',')) : ''}" placeholder="2,8" ${dis}></label>
-                <span class="size-x">=</span>
-                <div class="size-area"><span class="muted small">${t('sizeArea')}</span><b id="w-area">—</b></div>
-              </div>
-              ${lead.sizes && lead.size_w == null ? `<div class="muted small">${t('sizesOld', { s: esc(lead.sizes) })}</div>` : ''}
-            </div>
-            <div class="wide"><span class="label">${t('sizeExtraQ')}</span>
-              <div class="segment yes-no" role="radiogroup" data-yn="size_extra">
-                <label class="${lead.size_extra === 1 ? 'on' : ''}"><input type="radio" name="size_extra" value="1" ${lead.size_extra === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
-                <label class="${lead.size_extra === 0 ? 'on' : ''}"><input type="radio" name="size_extra" value="0" ${lead.size_extra === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
-              </div></div>
-            <div class="size-box size-extra" ${lead.size_extra === 1 ? '' : 'hidden'}><span class="label">${t('sizesExtra')}</span>
-              <div class="size-row">
-                <label class="size-in"><span class="muted small">${t('sizeWcm')}</span><input id="w-size2-w" name="size2_w" inputmode="decimal" value="${lead.size2_w != null ? esc(String(lead.size2_w).replace('.', ',')) : ''}" placeholder="50" ${dis}></label>
-                <span class="size-x">×</span>
-                <label class="size-in"><span class="muted small">${t('sizeHcm')}</span><input id="w-size2-h" name="size2_h" inputmode="decimal" value="${lead.size2_h != null ? esc(String(lead.size2_h).replace('.', ',')) : ''}" placeholder="30" ${dis}></label>
-                <span class="size-x">=</span>
-                <div class="size-area"><span class="muted small">${t('sizeArea')}</span><b id="w-area2">—</b></div>
-              </div>
-              <div class="size-total"><span>${t('sizesTotal')}</span><b id="w-area-total">—</b></div>
-            </div>
+            <div class="wide" id="size-mats">${sizeMatHtml(lead, '', dis)}</div>
+            ${dis ? '' : `<div class="wide"><button type="button" class="mat-add" id="size-add">+ ${t('matAdd')}</button></div>`}
             <div><label for="w-days">${t('prodDays')}</label><select id="w-days" name="prod_days" ${dis}>
               <option value="" ${lead.prod_days ? '' : 'selected'}>${t('prodDaysChoose')}</option>
               ${Array.from({ length: 30 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(lead.prod_days) === n ? 'selected' : ''}>${t('prodDaysN', { n })}</option>`).join('')}
@@ -3273,8 +3257,16 @@ ${plotFieldsHtml(lead, dis)}
       if (!wForm) return {};
       const d = Object.fromEntries(new FormData(wForm));
       if (!('install' in d)) d.install = null;          // «Да/Нет» ещё не выбрано
-      for (const k of ['design_need', 'design_sample', 'size_extra']) if (!(k in d)) d[k] = null;
-      if (d.size_extra !== '1') { d.size2_w = ''; d.size2_h = ''; }
+      for (const k of ['design_need', 'design_sample']) if (!(k in d)) d[k] = null;
+      for (const k of Object.keys(d)) if (/^sz\d+_/.test(k)) delete d[k];
+      // Материалы с размерами: первый — в самом заказе, остальные — списком
+      const [first, ...more] = [...wForm.querySelectorAll('.size-mat')].map((box) => {
+        const x = Object.fromEntries(['size_name', 'size_w', 'size_h', 'size2_w', 'size2_h'].map((k) => [k, sizeField(box, k).value.trim()]));
+        x.size_extra = box.querySelector('.size-extra-q input:checked')?.value ?? null;
+        if (x.size_extra !== '1') { x.size2_w = ''; x.size2_h = ''; }
+        return x;
+      });
+      Object.assign(d, first, { size_more: more });
       if (d.install !== '1') d.install_location = '';
       return d;
     };
@@ -3298,32 +3290,41 @@ ${plotFieldsHtml(lead, dis)}
       } catch (err) { main.querySelector('#work-error').textContent = errText(err); return false; }
     };
     wForm?.addEventListener('submit', (ev) => { ev.preventDefault(); saveWork(false, true); });
-    // Площадь: ширина × высота (в метрах) — считается сразу при вводе
-    // Дополнительный размер — в сантиметрах; «Общая площадь» = основная + дополнительная (м²)
-    const drawArea = () => {
-      const el = wForm?.querySelector('#w-area'); if (!el) return;
-      const w = parseNum(wForm.size_w.value), h = parseNum(wForm.size_h.value);
-      const a1 = w > 0 && h > 0 ? w * h : 0;
-      el.textContent = a1 ? `${fmt(a1)} ${t('sqm')}` : '—';
-      // Дополнительная площадь — в см² (15 × 5 см = 75 см²), в общей площади переводится в м² (75 см² = 0,0075 м²)
-      const w2 = parseNum(wForm.size2_w.value), h2 = parseNum(wForm.size2_h.value);
-      const cm2 = w2 > 0 && h2 > 0 ? w2 * h2 : 0;
-      const a2 = cm2 / 10000;
-      wForm.querySelector('#w-area2').textContent = cm2 ? `${fmt(cm2)} ${t('sqcm')} = ${fmt4(a2)} ${t('sqm')}` : '—';
-      wForm.querySelector('#w-area-total').textContent = a1 + a2 ? `${fmt4(a1 + a2)} ${t('sqm')}` : '—';
-    };
-    drawArea();
-    wForm?.querySelectorAll('#w-size-w, #w-size-h, #w-size2-w, #w-size2-h').forEach((x) => x.addEventListener('input', drawArea));
+    // Материалы с размерами: «+ Добавить материал» — ещё одна такая же форма
+    const sizeMats = wForm?.querySelector('#size-mats');
+    if (sizeMats) {
+      let sizeNo = 0;
+      const renumber = () => sizeMats.querySelectorAll('.mat-head h3').forEach((h, i) => { h.textContent = t('matN', { n: i + 2 }); });
+      const addSize = (v) => {
+        sizeMats.insertAdjacentHTML('beforeend', sizeMatHtml(v, `sz${++sizeNo}_`, dis));
+        drawSizeArea(sizeMats.lastElementChild);
+        renumber();
+        return sizeMats.lastElementChild;
+      };
+      sizeMoreOf(lead).forEach(addSize);
+      drawSizeArea(sizeMats.firstElementChild);
+      sizeMats.addEventListener('input', (ev) => drawSizeArea(ev.target.closest('.size-mat')));
+      sizeMats.addEventListener('change', (ev) => {
+        const g = ev.target.closest('.size-extra-q'), box = ev.target.closest('.size-mat');
+        if (!g) return;
+        g.querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+        const yes = ev.target.value === '1';
+        box.querySelector('.size-extra').hidden = !yes;
+        if (yes) sizeField(box, 'size2_w').focus();
+      });
+      sizeMats.addEventListener('click', (ev) => { if (ev.target.closest('[data-size-del]')) { ev.target.closest('.size-mat').remove(); renumber(); } });
+      wForm.querySelector('#size-add')?.addEventListener('click', () => {
+        if (sizeMats.children.length > 20) return;
+        sizeField(addSize({}), 'size_name').focus();
+      });
+    }
     // Дизайн: «Да/Нет» — показать загрузку примера и кнопку «Отправить дизайнеру»
     wForm?.addEventListener('change', (ev) => {
       const g = ev.target.closest('[data-yn]');
-      if (!g || !['design_need', 'design_sample', 'size_extra'].includes(g.dataset.yn)) return;
+      if (!g || !['design_need', 'design_sample'].includes(g.dataset.yn)) return;
       g.querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
       const yes = ev.target.value === '1';
-      if (g.dataset.yn === 'size_extra') {
-        wForm.querySelector('.size-extra').hidden = !yes;
-        if (yes) wForm.size2_w.focus();
-      } else if (g.dataset.yn === 'design_need') {
+      if (g.dataset.yn === 'design_need') {
         // Сначала «Нужна дизайнерская услуга?», после ответа — «Есть пример или готовый дизайн?»
         wForm.querySelector('.design-sample-q').hidden = false;
         wForm.querySelector('.design-samples').hidden = wForm.querySelector('input[name="design_sample"]:checked')?.value !== '1';
@@ -3981,7 +3982,7 @@ ${plotFieldsHtml(lead, dis)}
           ${o.image ? `<a class="co-img" href="/api/lead-photos/${Number(o.image)}" target="_blank" rel="noopener"><img src="/api/lead-photos/${Number(o.image)}" alt="" loading="lazy"></a>` : ''}
           <dl class="kv co-kv">
             ${row('clientOrderDetails', o.details ? `<span class="pre">${esc(o.details)}</span>` : '')}
-            ${o.size_w > 0 || o.sizes ? sizesKv(o) : ''}
+            ${hasSizes(o) ? sizesKv(o) : ''}
             ${row('prodDays', o.prod_days ? t('prodDaysN', { n: o.prod_days }) : '')}
             ${row('installNeeded', install)}
             ${prodDetailsKv(o)}
@@ -4425,8 +4426,46 @@ ${plotFieldsHtml(lead, dis)}
     });
   }
 
-  // Размеры заказа: основные (м) и дополнительный (см) — ширина и высота отдельно
+  const sizeMoreOf = (d) => { try { const v = typeof d.size_more === 'string' ? JSON.parse(d.size_more || '[]') : d.size_more; return Array.isArray(v) ? v : []; } catch { return []; } };
+  const hasSizes = (d) => d.size_w > 0 || !!d.sizes || !!d.size_name || sizeMoreOf(d).length > 0;
+  // Материал с размерами в деталях заказа; pre — приставка имён полей ('' — основной, 'sz1_' … — добавленные кнопкой)
+  function sizeMatHtml(v, pre, dis) {
+    const num = (x) => (x != null ? esc(String(x).replace('.', ',')) : '');
+    const inp = (k, label, ph) => `<label class="size-in"><span class="muted small">${t(label)}</span><input name="${pre + k}" inputmode="decimal" value="${num(v[k])}" placeholder="${ph}" ${dis}></label>`;
+    const radio = (val, label) => `<label class="${v.size_extra === val ? 'on' : ''}"><input type="radio" name="${pre}size_extra" value="${val}" ${v.size_extra === val ? 'checked' : ''} ${dis}> ${t(label)}</label>`;
+    const area = (cls) => `<span class="size-x">=</span><div class="size-area"><span class="muted small">${t('sizeArea')}</span><b class="${cls}">—</b></div>`;
+    return `<div class="size-mat ${pre ? 'extra-form' : ''}" data-pre="${pre}">
+      ${pre ? `<div class="mat-head"><h3></h3>${dis ? '' : `<button type="button" class="icon" data-size-del title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>`}</div>` : ''}
+      <div class="form-grid">
+        <div class="wide"><label for="w-${pre}size-name">${t('sizeMat')}</label><input id="w-${pre}size-name" name="${pre}size_name" value="${esc(v.size_name || '')}" placeholder="${esc(t('sizeMatPh'))}" maxlength="200" autocomplete="off" ${dis}></div>
+        <div class="size-box"><span class="label">${t('sizesMain')}</span>
+          <div class="size-row">${inp('size_w', 'sizeW', '2,2')}<span class="size-x">×</span>${inp('size_h', 'sizeH', '2,8')}${area('area-1')}</div>
+          ${!pre && v.sizes && v.size_w == null && !sizeMoreOf(v).length ? `<div class="muted small">${t('sizesOld', { s: esc(v.sizes) })}</div>` : ''}
+        </div>
+        <div class="wide"><span class="label">${t('sizeExtraQ')}</span>
+          <div class="segment yes-no size-extra-q" role="radiogroup">${radio(1, 'yes')}${radio(0, 'no')}</div></div>
+        <div class="size-box size-extra" ${v.size_extra === 1 ? '' : 'hidden'}><span class="label">${t('sizesExtra')}</span>
+          <div class="size-row">${inp('size2_w', 'sizeWcm', '50')}<span class="size-x">×</span>${inp('size2_h', 'sizeHcm', '30')}${area('area-2')}</div>
+          <div class="size-total"><span>${t('sizesTotal')}</span><b class="area-total">—</b></div>
+        </div>
+      </div></div>`;
+  }
+  const sizeField = (box, k) => box.querySelector(`[name="${box.dataset.pre}${k}"]`);
+  // Площадь: ширина × высота (м) сразу при вводе; дополнительный размер в см (15 × 5 см = 75 см² = 0,0075 м²); общая — в м²
+  function drawSizeArea(box) {
+    const v = (k) => parseNum(sizeField(box, k).value), mul = (a, b) => (a > 0 && b > 0 ? a * b : 0);
+    const a1 = mul(v('size_w'), v('size_h')), cm2 = mul(v('size2_w'), v('size2_h')), a2 = cm2 / 10000;
+    box.querySelector('.area-1').textContent = a1 ? `${fmt(a1)} ${t('sqm')}` : '—';
+    box.querySelector('.area-2').textContent = cm2 ? `${fmt(cm2)} ${t('sqcm')} = ${fmt4(a2)} ${t('sqm')}` : '—';
+    box.querySelector('.area-total').textContent = a1 + a2 ? `${fmt4(a1 + a2)} ${t('sqm')}` : '—';
+  }
+  // Размеры заказа: у каждого материала — название, основной размер (м) и дополнительный (см)
   function sizesKv(d) {
+    const list = [d, ...sizeMoreOf(d)];
+    if (list.length === 1 && !d.size_name) return sizesKv1(d);
+    return list.map((x, i) => `<dt>${list.length > 1 ? t('matN', { n: i + 1 }) : t('sizeMat')}</dt><dd><b>${esc(x.size_name || '—')}</b></dd>` + sizesKv1({ ...x, sizes: '' })).join('');
+  }
+  function sizesKv1(d) {
     if (!(d.size_w > 0 && d.size_h > 0)) return `<dt>${t('sizes')}</dt><dd>${esc(d.sizes || '—')}</dd>`;
     let h = `<dt>${t('sizesMain')}</dt><dd class="size-kv">${t('sizeW')}: <b>${fmt(d.size_w)}</b><br>${t('sizeH')}: <b>${fmt(d.size_h)}</b></dd>`;
     if (d.size_extra === 1 && d.size2_w > 0 && d.size2_h > 0) {

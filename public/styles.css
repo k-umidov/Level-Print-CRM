@@ -1753,3 +1753,4 @@ button.save-ready { background: #1f7a4d; border-color: #1f7a4d; color: #fff; ani
 .sqm-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; color: var(--text-2); }
 .sqm-g { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 #items .sqm-row input { width: 54px; text-align: center; padding: 6px; }
+#size-mats { display: grid; gap: 14px; }
