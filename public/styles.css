@@ -1129,6 +1129,7 @@ button.primary.step-next-btn:hover { background: var(--ok); }
 .os-calc-total { margin-top: 6px; padding-top: 6px; border-top: 2px solid #c9c4e0; }
 .os-calc-total > div { display: flex; justify-content: space-between; gap: 14px; padding: 2px 0; }
 .os-calc-grand { font-size: 18px; }
+.os-disc { color: #c62828; font-weight: 700; }
 /* КП: подпись под изображениями («Визуализация») */
 .of-visual { text-align: center; font-size: 10pt; color: #555; margin: -2mm 0 4mm; }
 /* КП: текст стоимости и итоговая сумма */

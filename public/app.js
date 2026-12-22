@@ -3989,7 +3989,7 @@ ${plotFieldsHtml(lead, dis)}
         <tr><th>${t('osCounterparty')}</th><td>${who}</td><td class="os-side"><span class="os-big">${esc(d.phone || '—')}</span></td></tr>
         <tr><th>${t('osCalc')}</th><td class="os-items ${asked ? '' : 'os-side'}"${asked ? '' : ' colspan="2"'}>${d.items.length ? d.items.map((it) => `<div class="os-calc-row"><span class="os-calc-name">${esc(it.name)}</span><span>${money(it.unit_price)} × ${fmt4(it.qty)} ${esc(it.unit)}</span><b>${money(it.sum)}</b>${osSize(it)}</div>`).join('') : esc(d.service || '—')}
           ${d.items.length ? `<div class="os-calc-total">
-            ${d.vat_on || d.discount ? `<div><span>${t('osSubtotal')}</span><b>${money(d.subtotal)}</b></div>` : ''}${d.vat_on ? `<div><span>${t('totalVat', { v: fmt(d.vat_rate) })}</span><b>${money(d.vat)}</b></div>` : ''}${d.discount ? `<div><span>${t('discount')}</span><b>−${money(d.discount)}</b></div>` : ''}
+            ${d.vat_on || d.discount ? `<div><span>${t('osSubtotal')}</span><b>${money(d.subtotal)}</b></div>` : ''}${d.discount ? `<div class="os-disc"><span>${t('discount')}</span><b>−${money(d.discount)}</b></div>` : ''}${d.vat_on ? `<div><span>${t('totalVat', { v: fmt(d.vat_rate) })}</span><b>${money(d.vat)}</b></div>` : ''}
             <div class="os-calc-grand"><span>${t(d.vat_on ? 'totalAll' : 'totalAllNoVat')}</span><b>${money(d.total)}</b></div>
           </div>` : ''}</td>
           ${asked ? `<td class="os-side os-prod-cell"><div class="os-prod">${PROD_SECS.map(prodCol).join('')}</div></td>` : ''}</tr>
