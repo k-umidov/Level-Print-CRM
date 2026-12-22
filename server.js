@@ -1300,7 +1300,8 @@ route('GET', '/api/leads/:id', (req, p) => {
   const lead = db.prepare(`${LEAD_LIST_SQL} WHERE l.id = ?`).get(p.id);
   if (!lead) throw new HttpError(404, 'not_found');
   markSeenLeads(u, 'leads', [lead.id]);
-  lead.items = db.prepare('SELECT * FROM lead_items WHERE lead_id = ? ORDER BY id').all(p.id);
+  const mats = calcMats(lead);
+  lead.items = leadItems(p.id).map((it) => ({ ...it, mat_state: itemMatState(it, mats) }));
   if (lead.margin == null) lead.margin = getSettings().margin;
   lead.total = calcTotals('leads', lead.id).total;
   lead.receipts = receiptsOf(lead.id);
@@ -1365,6 +1366,7 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
     if (has('margin')) { next.margin = num(b.margin); if (next.margin <= 0 || next.margin > 100) throw new HttpError(400, 'bad_number'); }
     if (has('vat_on')) next.vat_on = b.vat_on ? 1 : 0;
+    if (b.offer_open) requireCalc(cur);
     if (b.offer_open) db.prepare('UPDATE leads SET offer_open = 1 WHERE id = ?').run(p.id);
   } else if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
   if (phoneKey(next.phone).length < 7) throw new HttpError(400, 'bad_phone');
@@ -1381,6 +1383,7 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     next.plot_need ?? null, next.plot_material || '', next.plot_item || '', next.plot_meters ?? null, next.plot_width ?? null, next.print_comment || '', next.cut_comment || '', next.plot_comment || '', next.print_color || '', next.print_feature || '',
     next.print_qty ?? null, next.cut_qty ?? null, next.plot_qty ?? null, next.prod_more || '', next.size_name || '', next.size_more || '', p.id);
   syncSampleToOffer(p.id);
+  const recalc = syncCalc(p.id);
   if (next.manager_id !== cur.manager_id) {
     const m = next.manager_id && db.prepare('SELECT name FROM users WHERE id = ?').get(next.manager_id);
     leadEvent(p.id, u.id, 'assigned', m ? m.name : '');
@@ -1398,7 +1401,7 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     }
     if (designChanged || !prodTargets.length) leadEvent(p.id, u.id, designChanged ? 'details_edited' : 'edited');
   }
-  return { ok: true };
+  return { ok: true, recalc };
 });
 // Смена статуса. В «Принят» заявка переходит только через создание проекта (POST /convert).
 route('POST', '/api/leads/:id/status', async (req, p) => {
@@ -1418,6 +1421,7 @@ route('POST', '/api/leads/:id/status', async (req, p) => {
     leadEvent(p.id, u.id, 'lost', `${reason}|${comment}`);
     return { ok: true };
   }
+  if (status === 'agreed') requireCalc(cur);
   // КП необязательно: клиент может согласиться и без коммерческого предложения
   // Взял в работу и менеджер не назначен — заявка становится его
   const manager = cur.manager_id ?? (status !== 'new' ? u.id : null);
@@ -1448,6 +1452,7 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   if (!PAY_METHODS.includes(lead.pay_method)) throw new HttpError(409, 'pay_method_required');
   if (!(lead.pay_percent > 0)) throw new HttpError(409, 'pay_percent_required');
   if (!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(lead.id)) throw new HttpError(409, 'receipt_required');
+  requireCalc(lead);
   // Проект создаётся автоматически: код = номер заявки (0001), название = услуга и клиент.
   // Если такой код уже занят (например, старый проект), добавляется -2, -3…
   const client = lead.company && lead.client_name ? `${lead.company} (${lead.client_name})` : (lead.company || lead.client_name);
@@ -1485,9 +1490,21 @@ const leadOfItem = (id) => {
 };
 route('POST', '/api/leads/:id/items', async (req, p) => {
   editableLead(req, p.id);
-  const item = itemFrom(await readBody(req));
-  const { lastInsertRowid } = db.prepare('INSERT INTO lead_items (lead_id, material_id, price_id, source, name, unit, qty, price, size_w, size_h, pcs) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
-    .run(p.id, item.material_id, item.price_id, item.source, item.name, item.unit, item.qty, item.price, item.size_w, item.size_h, item.pcs);
+  const b = await readBody(req);
+  const item = itemFrom(b);
+  // «Рассчитать» у материала заказа: штуки берутся из заказа, сайт умножает сам
+  let key = '', sig = '';
+  if (b.mat_key) {
+    const m = calcMats(getLead(p.id)).get(String(b.mat_key));
+    if (!m) throw new HttpError(409, 'mat_gone');
+    if (!m.qty) throw new HttpError(409, 'mat_qty_required');
+    key = String(b.mat_key); sig = m.sig;
+    Object.assign(item, matCalc(b, item.unit, m.qty));
+    // Материал в заказе поменяли — старый расчёт этого материала заменяется новым
+    db.prepare('DELETE FROM lead_items WHERE lead_id = ? AND mat_key = ? AND mat_sig <> ?').run(p.id, key, sig);
+  }
+  const { lastInsertRowid } = db.prepare('INSERT INTO lead_items (lead_id, material_id, price_id, source, name, unit, qty, price, size_w, size_h, pcs, mat_key, mat_sig, per_unit) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)')
+    .run(p.id, item.material_id, item.price_id, item.source, item.name, item.unit, item.qty, item.price, item.size_w, item.size_h, item.pcs, key, sig, item.per_unit ?? null);
   return { id: Number(lastInsertRowid) };
 });
 route('PUT', '/api/lead-items/:id', async (req, p) => {
@@ -1495,11 +1512,18 @@ route('PUT', '/api/lead-items/:id', async (req, p) => {
   const b = await readBody(req);
   const name = str(b.name);
   if (!name) throw new HttpError(400, 'required');
-  const cur = db.prepare('SELECT margin, size_w, size_h, pcs FROM lead_items WHERE id = ?').get(p.id);
-  const unit = str(b.unit, 20) || 'шт', z = sqmSize({ ...cur, ...b }, unit, num(b.qty));
-  db.prepare('UPDATE lead_items SET name = ?, unit = ?, qty = ?, price = ?, margin = ?, size_w = ?, size_h = ?, pcs = ? WHERE id = ?')
-    .run(name, unit, z.qty, num(b.price), itemMargin(b, cur.margin), z.size_w, z.size_h, z.pcs, p.id);
-  return { ok: true, qty: z.qty };
+  const cur = db.prepare('SELECT * FROM lead_items WHERE id = ?').get(p.id);
+  const unit = str(b.unit, 20) || 'шт';
+  let z, mats = null;
+  if (cur.mat_key) {
+    // Посчитано по материалу заказа: меняются размер или расход на 1 шт, а штуки — только в заказе (после чека — прежние)
+    mats = calcMats(getLead(cur.lead_id));
+    const m = mats.get(cur.mat_key);
+    z = matCalc({ ...cur, ...b }, unit, m && m.qty && !hasReceipts(cur.lead_id) ? m.qty : itemPcs(cur));
+  } else z = { ...sqmSize({ ...cur, ...b }, unit, num(b.qty)), per_unit: null };
+  db.prepare('UPDATE lead_items SET name = ?, unit = ?, qty = ?, price = ?, margin = ?, size_w = ?, size_h = ?, pcs = ?, per_unit = ? WHERE id = ?')
+    .run(name, unit, z.qty, num(b.price), itemMargin(b, cur.margin), z.size_w, z.size_h, z.pcs, z.per_unit, p.id);
+  return { ok: true, qty: z.qty, pcs: z.pcs, per_unit: z.per_unit, mat_state: mats ? itemMatState({ ...cur, ...z, unit }, mats) : '' };
 });
 route('POST', '/api/leads/:id/reset-margins', (req, p) => {
   editableLead(req, p.id);
@@ -1899,17 +1923,81 @@ function moreOf(l) {
 }
 const moreFor = (l, secs) => { const m = moreOf(l); return Object.fromEntries(secs.map((sec) => [sec, m[sec]])); };
 function cleanMore(v, needs) {
-  const src = v && typeof v === 'object' && !Array.isArray(v) ? v : {}, out = {};
+  const src = v && typeof v === 'object' && !Array.isArray(v) ? v : {}, out = {}, used = new Set();
   for (const sec of ['print', 'cut', 'plot']) {
     if (needs[sec + '_need'] !== 1 || !Array.isArray(src[sec])) continue;
     const list = src[sec].slice(0, 20).filter((x) => x && typeof x === 'object' && x[sec + '_material']).map((x) => {
       const d = {};
       applyProdFields(d, { ...Object.fromEntries(EXTRA_SECTIONS[sec].keys.filter((k) => k in x).map((k) => [k, x[k]])), [sec + '_need']: 1 });
-      return Object.fromEntries(EXTRA_SECTIONS[sec].keys.filter((k) => d[k] !== '' && d[k] != null).map((k) => [k, d[k]]));
+      // uid — постоянный номер материала: по нему калькуляция находит свой материал
+      const uid = typeof x.uid === 'string' && /^[a-z0-9]{4,16}$/.test(x.uid) && !used.has(x.uid) ? x.uid : crypto.randomBytes(5).toString('hex');
+      used.add(uid);
+      return { uid, ...Object.fromEntries(EXTRA_SECTIONS[sec].keys.filter((k) => d[k] !== '' && d[k] != null).map((k) => [k, d[k]])) };
     });
     if (list.length) out[sec] = list;
   }
   return Object.keys(out).length ? JSON.stringify(out) : '';
+}
+// ---------- Калькуляция по материалам заказа ----------
+const r4 = (v) => Math.round(v * 10000) / 10000;
+// Материалы заказа: ключ → количество и описание (sig: всё, кроме количества и комментария)
+function calcMats(l) {
+  const out = new Map();
+  for (const sec of ['print', 'cut', 'plot']) {
+    if (l[sec + '_need'] !== 1) continue;
+    [l, ...moreOf(l)[sec]].forEach((x, i) => {
+      if (!x[sec + '_material']) return;
+      const sig = EXTRA_SECTIONS[sec].keys.filter((k) => !/_(need|qty|comment)$/.test(k)).map((k) => x[k] ?? '').join('|');
+      out.set(i ? `${sec}:${x.uid || 'n' + i}` : sec, { qty: x[sec + '_qty'] || null, sig });
+    });
+  }
+  return out;
+}
+// Количество позиции по материалу: м² — ширина × высота × штуки (нет размера — 0), остальное — расход на 1 шт × штуки
+function matCalc(b, unit, pcs) {
+  if (isSqm(unit)) {
+    const z = sqmSize({ size_w: b.size_w, size_h: b.size_h }, unit, 0);
+    return { size_w: z.size_w, size_h: z.size_h, pcs, per_unit: null, qty: z.size_w && z.size_h ? r4(z.size_w * z.size_h * pcs) : 0 };
+  }
+  const per = r4(num(b.per_unit == null || b.per_unit === '' ? 1 : b.per_unit));
+  if (!(per > 0 && per <= 100000)) throw new HttpError(400, 'calc_per');
+  return { size_w: null, size_h: null, pcs: null, per_unit: per, qty: r4(per * pcs) };
+}
+// Сколько штук посчитано в позиции
+const itemPcs = (it) => (it.per_unit ? r4(it.qty / it.per_unit) : it.pcs);
+// Состояние позиции: ok; size — не указан размер; gone — материала в заказе уже нет; changed — материал поменяли; qty — количество другое
+function itemMatState(it, mats) {
+  if (!it.mat_key) return '';
+  const m = mats.get(it.mat_key);
+  if (!m) return 'gone';
+  if (m.sig !== it.mat_sig) return 'changed';
+  if (!it.per_unit && !(it.size_w && it.size_h)) return 'size';
+  return m.qty && matCalc(it, it.unit, m.qty).qty === it.qty ? 'ok' : 'qty';
+}
+const leadItems = (id) => db.prepare('SELECT * FROM lead_items WHERE lead_id = ? ORDER BY id').all(id);
+const hasReceipts = (id) => !!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(id);
+// Количество в заказе изменилось — калькуляция пересчитывается (после первого чека — уже нет)
+function syncCalc(id) {
+  if (hasReceipts(id)) return 0;
+  const mats = calcMats(getLead(id));
+  let n = 0;
+  for (const it of leadItems(id)) {
+    const m = it.mat_key && mats.get(it.mat_key);
+    if (!m || !m.qty) continue;
+    const c = matCalc(it, it.unit, m.qty);
+    if (c.qty === it.qty && c.pcs === it.pcs) continue;
+    db.prepare('UPDATE lead_items SET qty = ?, pcs = ? WHERE id = ?').run(c.qty, c.pcs, it.id);
+    n++;
+  }
+  return n;
+}
+// Все материалы заказа посчитаны? У заказа с чеком количество уже не сверяется
+function requireCalc(lead) {
+  if (!lead.calc_check) return;
+  const mats = calcMats(lead), paid = hasReceipts(lead.id);
+  const st = leadItems(lead.id).map((it) => ({ key: it.mat_key, state: itemMatState(it, mats) })).filter((x) => x.key);
+  const good = (x) => x.state === 'ok' || (paid && x.state === 'qty');
+  if (st.some((x) => !good(x)) || [...mats.keys()].some((k) => !st.some((x) => x.key === k))) throw new HttpError(409, 'calc_incomplete');
 }
 const prodSectionChanged = (cur, next, sec) => EXTRA_SECTIONS[sec].keys.some((k) => (next[k] ?? '') !== (cur[k] ?? ''))
   || JSON.stringify(moreOf(cur)[sec]) !== JSON.stringify(moreOf(next)[sec]);
@@ -2715,6 +2803,10 @@ route('GET', '/api/templates/:id', (req, p) => {
     pay_method: l.pay_method || '', pay_percent: l.pay_percent, paid_full: full,
     paid: full ? total : total * (Number(l.pay_percent) || 0) / 100,
     images, receipts: receiptsOf(l.id).map((r) => ({ id: r.id, mime: r.mime, kind: r.kind })),
+    // Детали заказа: печать, резка, плотерная резка; added — материалы, отправленные производству уже после оплаты
+    prod: prodDetails(l),
+    prod_added: db.prepare("SELECT data FROM lead_notes WHERE lead_id = ? AND kind = 'to_prod' AND data <> '' ORDER BY id").all(l.id)
+      .map((n) => { try { return JSON.parse(n.data); } catch { return null; } }).filter(Boolean),
   };
 });
 
@@ -2963,6 +3055,23 @@ async function handle(req, res) {
 }
 
 // Индексы: списки открываются быстро и при тысячах заказов (несколько сотрудников одновременно)
+// Позиция калькуляции, посчитанная по материалу заказа: mat_key — материал, mat_sig — его описание в момент расчёта, per_unit — расход на 1 шт
+for (const [col, def] of [['mat_key', "TEXT NOT NULL DEFAULT ''"], ['mat_sig', "TEXT NOT NULL DEFAULT ''"], ['per_unit', 'REAL']]) {
+  if (!hasColumn('lead_items', col)) db.exec(`ALTER TABLE lead_items ADD COLUMN ${col} ${def}`);
+}
+// calc_check = 1 — пока не посчитаны все материалы заказа, дальше калькуляции не пройти; у заказов, начатых раньше, — без проверки
+if (!hasColumn('leads', 'calc_check')) {
+  db.exec('ALTER TABLE leads ADD COLUMN calc_check INTEGER NOT NULL DEFAULT 1');
+  db.exec("UPDATE leads SET calc_check = 0 WHERE status NOT IN ('new', 'in_work') OR offer_open = 1 OR EXISTS (SELECT 1 FROM lead_items i WHERE i.lead_id = leads.id)");
+  // Дополнительным материалам прежних заказов — постоянные номера (uid)
+  for (const l of db.prepare("SELECT id, prod_more FROM leads WHERE prod_more <> ''").all()) {
+    let v = null;
+    try { v = JSON.parse(l.prod_more); } catch {}
+    if (!v || typeof v !== 'object') continue;
+    for (const list of Object.values(v)) if (Array.isArray(list)) list.forEach((x, i) => { if (x && typeof x === 'object' && !x.uid) list[i] = { uid: crypto.randomBytes(5).toString('hex'), ...x }; });
+    db.prepare('UPDATE leads SET prod_more = ? WHERE id = ?').run(JSON.stringify(v), l.id);
+  }
+}
 db.exec(`
   CREATE INDEX IF NOT EXISTS lead_items_lead ON lead_items(lead_id);
   CREATE INDEX IF NOT EXISTS lead_photos_lead ON lead_photos(lead_id);

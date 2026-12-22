@@ -813,7 +813,7 @@
       else if (e.key === 'ArrowUp') { e.preventDefault(); if (i > 0) select(shown[i - 1].id); }
       else if (e.key === 'Enter') { e.preventDefault(); if (selected) onChoose(selected, true); }
     });
-    listEl.addEventListener('click', (e) => { const b = e.target.closest('.pk-item'); if (b) select(Number(b.dataset.id)); });
+    listEl.addEventListener('click', (e) => { const b = e.target.closest('.pk-item'); if (b) { select(Number(b.dataset.id)); if (selected) onChoose(selected, false, true); } });
     listEl.addEventListener('dblclick', (e) => { const b = e.target.closest('.pk-item'); if (b) { select(Number(b.dataset.id)); onChoose(selected, true); } });
     draw();
     return { focus: () => q.focus() };
@@ -903,7 +903,8 @@
   async function tabCalc(project, body, cfg = projectCalc(project.id)) {
     const ro = !!cfg.readOnly;
     // Материалы из блоков печати, резки и плотерной резки с количеством — чтобы посчитать их здесь
-    const orderMats = cfg.orderMats ? offerMats(cfg.orderMats, state.lang) : [];
+    const orderMats = cfg.orderMats ? calcMatsOf(cfg.orderMats) : [];
+    let target = null;   // материал заказа, который сейчас рассчитывают
     const [materials, prices] = await Promise.all([api('GET', '/api/materials'), api('GET', '/api/pricelist')]);
     const vatRate = state.settings.vat;
     let m = Number(project.margin) || state.settings.margin;
@@ -917,9 +918,7 @@
     body.innerHTML = `
       ${project.client_name || project.client_phone ? `<div class="print-only print-client">${t('client')}: ${esc([project.client_name, project.client_phone].filter(Boolean).join(', '))}</div>` : ''}
       ${ro && project.lead_id ? `<div class="calc-lock no-print">🔒 ${t('calcFromLead', { n: leadNo(project.lead_id) })}</div>` : ''}
-      ${orderMats.length ? `<div class="card calc-mats"><h2>${t('calcMats')}</h2>
-        <table class="table"><thead><tr><th>#</th><th>${t('colPosition')}</th><th class="num">${t('matQty')}</th></tr></thead>
-        <tbody>${orderMats.map((m, i) => `<tr><td class="muted">${i + 1}</td><td>${esc(m.text)}</td><td class="num"><b>${m.qty != null ? fmt(m.qty) : '—'}</b></td></tr>`).join('')}</tbody></table></div>` : ''}
+      ${orderMats.length ? '<div class="card calc-mats" id="calc-mats"></div>' : ''}
       <div class="card calc-card">
         <!-- Сверху рамки: НДС и итог к оплате (обновляется при каждом изменении) -->
         <div class="calc-head">
@@ -935,7 +934,8 @@
         </table></div>
       </div>
       <div class="card no-print" ${ro ? 'hidden' : ''}>
-        <h2>${t('addPosition')}</h2>
+        <h2 id="add-title">${t('addPosition')}</h2>
+        <div id="add-target"></div>
         <div class="segment">
           <button data-mode="base">${t('fromBase')}</button>
           <button data-mode="price">${t('fromPrice')}</button>
@@ -971,16 +971,59 @@
     };
     const sourceTag = (it) => (it.source === 'price' ? `<span class="tag red">${t('priceMark')}</span>` : it.source === 'manual' ? `<span class="tag">${t('manualMark')}</span>` : '');
     const num4 = (v) => (v != null ? esc(qtyText(v)) : '');
+    // Материалы заказа: посчитан / не посчитан; paid — есть чек, количество уже не сверяется
+    const paid = !!(cfg.orderMats && (cfg.orderMats.receipts || []).length);
+    const ownItems = (m) => project.items.filter((i) => i.mat_key === m.key);
+    const matState = (m) => {
+      const own = ownItems(m), is = (st) => own.some((i) => i.mat_state === st);
+      if (!m.qty) return 'noQty';
+      if (!own.length) return 'none';
+      return is('changed') ? 'changed' : is('size') ? 'size' : !paid && is('qty') ? 'qty' : 'ok';
+    };
+    const drawMats = () => {
+      const box = body.querySelector('#calc-mats');
+      if (!box) return;
+      // Заказы, посчитанные до появления кнопки «Рассчитать», — без отметок, пока ею не воспользуются
+      const marks = !!cfg.orderMats.calc_check || project.items.some((i) => i.mat_key);
+      const left = orderMats.filter((m) => matState(m) !== 'ok').length;
+      box.innerHTML = `<div class="mat-head"><h2>${t('calcMats')}</h2>${marks ? `<span class="tag ${left ? 'red' : 'ok'}">${left ? t('calcMatsLeft', { n: left, all: orderMats.length }) : t('calcMatsAll')}</span>` : ''}</div>
+        ${ro ? '' : `<p class="muted small">${t('calcMatsHint')}</p>`}
+        ${orderMats.map((m) => {
+          const st = matState(m), own = ownItems(m);
+          return `<div class="calc-mat ${!marks ? '' : st === 'ok' ? 'is-ok' : 'is-bad'} ${target && target.key === m.key ? 'on' : ''}">
+            <div class="calc-mat-text"><b>${esc(m.text)}</b><div class="muted small">${m.qty ? `${t('calcInOrder', { n: qtyText(m.qty) })}${own.length && st !== 'changed' ? ` · ${t('calcCost')}: ${money(own.reduce((s, i) => s + i.qty * i.price, 0))}` : ''}` : t('calcNoQty')}</div></div>
+            ${marks ? `<span class="tag ${st === 'ok' ? 'ok' : 'red'}">${t('calcSt_' + st)}</span>` : ''}
+            ${ro || !m.qty || (own.length && st !== 'changed') ? '' : `<button type="button" class="primary" data-calc-mat="${esc(m.key)}">${t('calcDo')}</button>`}
+          </div>`;
+        }).join('')}`;
+    };
+    body.querySelector('#calc-mats')?.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-calc-mat]');
+      if (!b) return;
+      target = orderMats.find((m) => m.key === b.dataset.calcMat);
+      drawMats(); drawAdd();
+      body.querySelector('#add-area').closest('.card').scrollIntoView({ behavior: 'smooth', block: 'start' });
+      (mode === 'manual' ? body.querySelector('#a-name') : picker)?.focus({ preventScroll: true });
+    });
+    const matTag = (it) => {
+      if (!it.mat_key) return '';
+      const m = orderMats.find((x) => x.key === it.mat_key), st = it.mat_state, bad = st === 'gone' || st === 'changed' || st === 'size' || (st === 'qty' && !paid);
+      return `<div class="small ${bad ? 'calc-warn' : 'muted'}">${st === 'gone' || !m ? t('calcItemGone') : `${esc(m.text)}${bad ? ` — ${t('calcSt_' + st)}` : ''}`}</div>`;
+    };
+    // Расход на 1 шт × штуки из заказа — у позиций материала заказа не в м²
+    const perRow = (it) => (it.mat_key && it.per_unit && !isSqm(it.unit) ? `<div class="sqm-row"><span class="sqm-g"><input data-f="per" inputmode="decimal" maxlength="10" value="${num4(it.per_unit)}" aria-label="${esc(t('calcPer'))}" title="${esc(t('calcPer'))}" ${ro ? 'disabled' : ''}><span>${esc(it.unit)}</span></span>
+            <span class="sqm-g"><span>× <b>${fmt4(it.qty / it.per_unit)}</b> ${t('sqmPcs')}</span></span></div>` : '');
     const drawItems = () => {
+      drawMats();
       tbody.innerHTML = project.items.length ? project.items.map((it, n) => `
         <tr data-id="${it.id}">
           <td class="muted c-n">${n + 1}</td>
           <td class="c-name"><input data-f="name" value="${esc(it.name)}" aria-label="${esc(t('colPosition'))}" ${ro ? 'disabled' : ''}>${sourceTag(it)}${isSqm(it.unit) && (!ro || it.pcs) ? `<div class="sqm-row"><span class="sqm-g">
             <input data-f="size_w" inputmode="decimal" maxlength="10" placeholder="${esc(t('sqmW'))}" aria-label="${esc(t('sizeW'))}" value="${num4(it.size_w)}" ${ro ? 'disabled' : ''}><span>×</span>
             <input data-f="size_h" inputmode="decimal" maxlength="10" placeholder="${esc(t('sqmH'))}" aria-label="${esc(t('sizeH'))}" value="${num4(it.size_h)}" ${ro ? 'disabled' : ''}><span>${t('sqmM')}</span></span>
-            <span class="sqm-g"><span>×</span><input data-f="pcs" class="sqm-pcs" inputmode="numeric" maxlength="6" placeholder="${esc(t('sqmPcs'))}" aria-label="${esc(t('sqmPcsLabel'))}" value="${num4(it.pcs)}" ${ro ? 'disabled' : ''}><span>${t('sqmPcs')}</span></span></div>` : ''}</td>
+            <span class="sqm-g"><span>×</span><input data-f="pcs" class="sqm-pcs" inputmode="numeric" maxlength="6" placeholder="${esc(t('sqmPcs'))}" aria-label="${esc(t('sqmPcsLabel'))}" value="${num4(it.pcs)}" ${it.mat_key ? `readonly title="${esc(t('calcPcsFrom'))}"` : ''} ${ro ? 'disabled' : ''}><span>${t('sqmPcs')}</span></span></div>` : ''}${perRow(it)}<div data-mat-tag>${matTag(it)}</div></td>
           <td class="c-unit" data-label="${esc(t('colUnit'))}">${unitSelect(`data-f="unit" aria-label="${esc(t('colUnit'))}" ${ro ? 'disabled' : ''}`, it.unit, true)}</td>
-          <td class="c-qty" data-label="${esc(t('colQty'))}"><input data-f="qty" class="num" inputmode="decimal" value="${fmt4(it.qty)}" ${isSqm(it.unit) && sqmQty(it) ? `readonly title="${esc(t('sqmAuto'))}"` : ''} aria-label="${esc(t('colQty'))}" ${ro ? 'disabled' : ''}></td>
+          <td class="c-qty" data-label="${esc(t('colQty'))}"><input data-f="qty" class="num" inputmode="decimal" value="${fmt4(it.qty)}" ${it.mat_key || (isSqm(it.unit) && sqmQty(it)) ? `readonly title="${esc(t(isSqm(it.unit) ? 'sqmAuto' : 'calcAuto'))}"` : ''} aria-label="${esc(t('colQty'))}" ${ro ? 'disabled' : ''}></td>
           <td class="c-price" data-label="${esc(t('colPrice'))}"><input data-f="price" class="num" inputmode="decimal" value="${fmt(it.price)}" aria-label="${esc(t('colPrice'))}" ${ro ? 'disabled' : ''}></td>
           <td class="num c-sum" data-label="${esc(t('colSum'))}" data-sum>${fmt(it.qty * it.price)}</td>
           <td class="num c-imargin" data-label="${esc(t('colItemMargin'))}">${it.source === 'price' ? '<span class="muted">—</span>' : `<div class="item-margin ${it.margin != null ? 'own' : ''}"><span>×</span><input data-f="margin" class="num" inputmode="decimal" value="${fmt(itemM(it))}" aria-label="${esc(t('colItemMargin'))}" title="${esc(t(it.margin != null ? 'itemMarginOwn' : 'itemMarginDefault'))}" ${ro ? 'disabled' : ''}></div>`}</td>
@@ -1042,6 +1085,11 @@
         }
         next.qty = sqmQty(next) ?? next.qty;
       } else Object.assign(next, { size_w: null, size_h: null, pcs: null });
+      if (item.mat_key && !isSqm(next.unit)) {
+        const el = tr.querySelector('[data-f="per"]');
+        next.per_unit = el ? parseNum(el.value) : 1;
+        if (!(next.per_unit > 0) || !Number.isFinite(next.per_unit)) { toast(t('err_calc_per'), true); return drawItems(); }
+      }
       const mEl = tr.querySelector('[data-f="margin"]');
       if (mEl && e.target === mEl) {
         const mv = mEl.value.trim() === '' ? null : parseNum(mEl.value);
@@ -1053,15 +1101,19 @@
         return drawItems();
       }
       try {
-        await (cfg.updateItem ? cfg.updateItem(item.id, next) : api('PUT', cfg.itemUrl(item.id), next));
+        const saved = await (cfg.updateItem ? cfg.updateItem(item.id, next) : api('PUT', cfg.itemUrl(item.id), next));
         Object.assign(item, next);
+        // Позиция материала заказа: штуки и количество считает сервер
+        if (item.mat_key) Object.assign(item, { qty: saved.qty, pcs: saved.pcs, per_unit: saved.per_unit, mat_state: saved.mat_state });
         cfg.onItems?.(project.items);
         if ('margin' in next || unitChanged) return drawItems(), toast(t('saved'));
         tr.querySelector('[data-sum]').textContent = fmt(item.qty * item.price);
         tr.querySelector('[data-margin] b').textContent = fmt(marginOf(item));
         const qEl = tr.querySelector('[data-f="qty"]');
         qEl.value = fmt4(item.qty);
-        qEl.readOnly = isSqm(item.unit) && !!sqmQty(item);
+        qEl.readOnly = !!item.mat_key || (isSqm(item.unit) && !!sqmQty(item));
+        tr.querySelector('[data-mat-tag]').innerHTML = matTag(item);
+        drawMats();
         tr.querySelector('[data-f="price"]').value = fmt(item.price);
         drawTotals();
         toast(t('saved'));
@@ -1104,8 +1156,9 @@
     const only = orderMats.length === 1 ? orderMats[0].qty : null;   // в заказе один материал — его количество подставляется
     const drawQty = (unit) => {
       const box = area.querySelector('#qty-box');
-      box.hidden = isSqm(unit);
-      box.innerHTML = isSqm(unit) ? '' : `<div class="add-qty"><label for="q-n">${t('matQty')} *</label><input id="q-n" inputmode="decimal" maxlength="12" autocomplete="off" value="1"></div>`;
+      // У материала заказа поля тоже нет: расход на 1 шт меняется в строке таблицы
+      box.hidden = !!target || isSqm(unit);
+      box.innerHTML = box.hidden ? '' : `<div class="add-qty"><label for="q-n">${t('matQty')} *</label><input id="q-n" inputmode="decimal" maxlength="12" autocomplete="off" value="1"></div>`;
     };
     // Размер для новой позиции: у заказа с несколькими материалами — по названию; не совпало — поля пустые
     const sizeFor = (name) => {
@@ -1114,24 +1167,33 @@
       const same = list.filter((x) => { const m = String(x.size_name || '').trim().toLowerCase(); return m && n && (n.includes(m) || m.includes(n)); });
       return same.length === 1 ? same[0] : {};
     };
+    const targetSize = (name) => { const x = sizeFor(name); return x.size_w ? x : sizeFor(target.text); };
     const readQty = (unit, name) => {
+      if (target && isSqm(unit)) { const l = targetSize(name); return { mat_key: target.key, size_w: l.size_w || null, size_h: l.size_h || null }; }
       if (isSqm(unit)) {
         const l = sizeFor(name), o = { size_w: l.size_w || null, size_h: l.size_h || null, pcs: Number.isInteger(only) && only > 0 ? only : 1 };
         return { ...o, qty: sqmQty(o) ?? 1 };
       }
+      if (target) return { mat_key: target.key, per_unit: 1 };
       const el = area.querySelector('#q-n'), qty = parseNum(el.value), good = qty > 0 && Number.isFinite(qty);
       el.classList.toggle('invalid', !good);
       if (!good) { errEl.textContent = t('err_mat_qty_required'); el.focus(); return null; }
       return { qty };
     };
-    // Позиция в м² добавлена — курсор в её «штуки» (или в ширину, если размера нет)
+    // Материал посчитан — форма снова обычная
+    let doneAt = 0;   // второй клик двойного нажатия ничего не добавляет
+    const targetDone = () => { target = null; doneAt = Date.now(); drawMats(); drawAdd(); };
+    body.querySelector('#add-target').addEventListener('click', (e) => { if (e.target.closest('[data-target-off]')) targetDone(); });
+    // Позиция добавлена — курсор в её «штуки» (или в ширину, если размера нет); у материала заказа — в размер или расход на 1 шт
     const focusSqm = () => {
-      const tr = tbody.querySelector('tr:last-child'), w = tr && tr.querySelector('[data-f="size_w"]');
+      const tr = tbody.querySelector('tr:last-child'), w = tr && tr.querySelector('[data-f="size_w"], [data-f="per"]');
       if (!w) return;
-      const el = w.value ? tr.querySelector('[data-f="pcs"]') : w;
+      const pcs = tr.querySelector('[data-f="pcs"]'), el = pcs && w.value && !pcs.readOnly ? pcs : w;
       el.focus(); el.select();
     };
     const drawAdd = () => {
+      body.querySelector('#add-title').textContent = t(target ? 'calcDoing' : 'addPosition');
+      body.querySelector('#add-target').innerHTML = target ? `<div class="calc-target"><div><b>${esc(target.text)}</b> — ${t('calcInOrder', { n: qtyText(target.qty) })}${mode === 'manual' ? '' : `<div class="muted small">${t('calcPickHint')}</div>`}</div><button type="button" data-target-off>${t('cancel')}</button></div>` : '';
       body.querySelectorAll('[data-mode]').forEach((b) => b.classList.toggle('on', b.dataset.mode === mode));
       errEl.textContent = '';
       chosen = null;
@@ -1152,7 +1214,7 @@
           ev.preventDefault();
           const sqm = isSqm(f.unit.value), q = readQty(f.unit.value, f.querySelector('#a-name').value);
           if (!q) return;
-          if (await addItem({ ...Object.fromEntries(new FormData(f)), ...q })) { f.reset(); drawQty(f.unit.value); if (sqm) focusSqm(); else f.querySelector('#a-name').focus(); }
+          if (await addItem({ ...Object.fromEntries(new FormData(f)), ...q })) { if (target) { targetDone(); focusSqm(); return; } f.reset(); drawQty(f.unit.value); if (sqm) focusSqm(); else f.querySelector('#a-name').focus(); }
         });
         return;
       }
@@ -1165,26 +1227,28 @@
           <button class="primary" type="submit">${t('add')}</button>
         </form>`;
       drawQty('');
+      area.querySelector('#pick-form').hidden = !!target;   // материал заказа добавляется сразу при нажатии на него
       area.querySelector('#qty-box').addEventListener('input', (e) => { e.target.classList.remove('invalid'); errEl.textContent = ''; });
       const chosenEl = area.querySelector('#chosen-name');
       const submit = async () => {
+        if (Date.now() - doneAt < 600) return;
         if (!chosen) { errEl.textContent = t('nothingSelected'); return; }
         const { id, unit, name } = chosen, q = readQty(unit, name);
         if (!q) return;
-        if (await addItem({ [isBase ? 'material_id' : 'price_id']: id, ...q })) { drawQty(chosen && chosen.unit); if (isSqm(unit)) focusSqm(); else picker.focus(); }
+        if (await addItem({ [isBase ? 'material_id' : 'price_id']: id, ...q })) { if (target) { targetDone(); focusSqm(); return; } drawQty(chosen && chosen.unit); if (isSqm(unit)) focusSqm(); else picker.focus(); }
       };
       picker = mountPicker(area.querySelector('#pk'), {
         items: isBase ? materials : prices,
         textOf: (x) => `${x.name} ${x.size || ''} ${x.category || ''}`,
         metaOf: (x) => `${priceText(x)} / ${x.unit}`,
         placeholder: t(isBase ? 'searchMaterial' : 'searchPrice'),
-        onChoose: (x, go) => {
+        onChoose: (x, go, picked) => {
           chosen = x;
           chosenEl.className = x ? '' : 'muted';
           chosenEl.textContent = x ? `${titleWithSize(x)} — ${priceText(x)} / ${x.unit}` : t('nothingSelected');
           drawQty(x && x.unit);
           errEl.textContent = '';
-          if (go) submit();
+          if (go || (picked && target)) submit();
         },
       });
       area.querySelector('#pick-form').addEventListener('submit', (ev) => { ev.preventDefault(); submit(); });
@@ -1193,6 +1257,11 @@
 
     drawItems();
     drawAdd();
+    // Для кнопки «Готово»: какие материалы заказа не посчитаны (и позиции материалов, которых в заказе уже нет)
+    return { missing: () => {
+      const bad = orderMats.filter((m) => matState(m) !== 'ok').map((m) => m.text);
+      return bad.length ? t('calcMissing', { s: bad.join('; ') }) : project.items.some((i) => i.mat_state === 'gone') ? t('calcItemGone') : '';
+    }, show: () => (body.querySelector('.calc-mat.is-bad') || body.querySelector('.calc-warn'))?.scrollIntoView({ behavior: 'smooth', block: 'center' }) };
   }
 
   // ---------- Вкладка «О клиенте» ----------
@@ -1595,6 +1664,21 @@
     document.head.appendChild(s);
   });
   const waitImages = (el) => Promise.all([...el.querySelectorAll('img')].map((im) => (im.complete ? null : new Promise((r) => { im.onload = im.onerror = r; }))));
+  // html2canvas не знает object-fit: contain и растягивает фото на всю рамку. Перед съёмкой пустое место вокруг фото
+  // превращается в отступы — рамка та же, пропорции настоящие
+  function keepProportions(sheet) {
+    const list = [...sheet.querySelectorAll('img')].filter((im) => im.naturalWidth && im.naturalHeight).map((im) => {
+      const c = getComputedStyle(im), n = (k) => parseFloat(c[k]) || 0;
+      return c.objectFit !== 'contain' ? null : { im, w: im.offsetWidth, h: im.offsetHeight, p: ['Top', 'Right', 'Bottom', 'Left'].map((x) => n('padding' + x)), b: ['Top', 'Right', 'Bottom', 'Left'].map((x) => n(`border${x}Width`)) };
+    }).filter(Boolean);
+    for (const { im, w, h, p, b } of list) {
+      const cw = w - p[1] - p[3] - b[1] - b[3], ch = h - p[0] - p[2] - b[0] - b[2];
+      if (!(cw > 0 && ch > 0)) continue;
+      const k = Math.min(cw / im.naturalWidth, ch / im.naturalHeight), dx = (cw - im.naturalWidth * k) / 2, dy = (ch - im.naturalHeight * k) / 2;
+      Object.assign(im.style, { boxSizing: 'border-box', width: `${w}px`, height: `${h}px`, maxWidth: 'none', maxHeight: 'none', objectFit: 'fill',
+        padding: `${p[0] + dy}px ${p[1] + dx}px ${p[2] + dy}px ${p[3] + dx}px` });
+    }
+  }
   // Во сколько раз уменьшить лист, чтобы он поместился на одну страницу A4 (297 мм ≈ 1122 px)
   const A4_RATIO = (296.5 / 210) * 0.99;   // чуть меньше A4 — небольшой запас снизу
   // Возвращает k ≥ 1: во сколько раз шире нужно разложить лист, чтобы он стал пропорций A4
@@ -1634,6 +1718,7 @@
       sheet.style.margin = '0';
       await waitImages(sheet);
       if (o.fitOne !== false) layoutForA4(sheet, fitWidthFactor(sheet));
+      keepProportions(sheet);
       // iPhone рисует холст не больше ~16,7 млн точек — иначе PDF пустой или не создаётся
       scale = Math.min(scale, Math.sqrt(14e6 / Math.max(1, sheet.offsetWidth * sheet.offsetHeight)));
       return await window.html2canvas(sheet, {
@@ -2686,7 +2771,7 @@
   const qtyText = (v) => String(v).replace('.', ',');
   // Список 1 … 100; прежнее значение не из списка остаётся в нём
   const qtyList = (cur) => { const l = Array.from({ length: 100 }, (_, i) => i + 1), c = Number(cur); return c > 0 && !l.includes(c) ? [c, ...l] : l; };
-  const qtyHtml = (sec, d, dis) => `<label for="p-${sec}_qty">${t('matQty')} *</label>
+  const qtyHtml = (sec, d, dis) => `<label for="p-${sec}_qty">${t('qtyOf_' + sec)} *</label>
           <select id="p-${sec}_qty" name="${sec}_qty" ${dis}><option value="">${t('matQtyPh')}</option>${qtyList(d[sec + '_qty']).map((n) => `<option value="${n}" ${Number(d[sec + '_qty']) === n ? 'selected' : ''}>${qtyText(n)}</option>`).join('')}</select>`;
   const commentHtml = (sec, lead, dis) => `<label for="p-${sec}_comment">${t('prodComment')}</label>
           <textarea id="p-${sec}_comment" name="${sec}_comment" rows="2" maxlength="2000" placeholder="${esc(t('prodCommentPh'))}" ${dis}>${esc(lead[sec + '_comment'] || '')}</textarea>`;
@@ -2839,6 +2924,7 @@ ${plotFieldsHtml(lead, dis)}
     form.className = 'extra-form mat-block';
     form.noValidate = true;
     form.dataset.sec = sec;
+    form.dataset.uid = data.uid || Math.random().toString(36).slice(2, 10).padEnd(6, '0');   // постоянный номер материала — для калькуляции
     form.innerHTML = `<div class="mat-head"><h3></h3>${dis ? '' : `<button type="button" class="icon" data-mat-del title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>`}</div>
       ${fixIds({ print: printFieldsHtml, cut: cutFieldsHtml, plot: plotFieldsHtml }[sec](data, dis))}
       <div class="error extra-error"></div>`;
@@ -2916,6 +3002,11 @@ ${plotFieldsHtml(lead, dis)}
     .flatMap((x) => matsOf(x, d).map((m) => matText[x](m) + qtyTail(x, m))).join('; ');
   // Материалы заказа для коммерческого предложения: название на языке документа и количество.
   // key — сам материал без количества: по нему строка находит свой материал; одинаковые материалы складываются
+  // Материалы заказа для калькуляции — каждый отдельно; key — как на сервере (calcMats): print или print:uid
+  const calcMatsOf = (lead) => PROD_SECS.flatMap((sec) => (lead[sec + '_need'] !== 1 ? [] : [lead, ...moreOf(lead)[sec]].map((m, i) => (m[sec + '_material'] ? {
+    key: i ? `${sec}:${m.uid || 'n' + i}` : sec, qty: Number(m[sec + '_qty']) || null,
+    text: `${sec === 'print' ? t('printShort') + ': ' : sec === 'cut' ? t('cutShort') + ': ' : ''}${matText[sec](m)}`,
+  } : null)).filter(Boolean)));
   function offerMats(lead, L) {
     const keep = state.lang, out = new Map();
     state.lang = L;
@@ -2950,7 +3041,7 @@ ${plotFieldsHtml(lead, dis)}
       const list = matsOf(sec, d);
       if (!list.length) continue;
       h += head(sec + 'Title') + list.map((x, i) => (i ? `<dt class="kv-sub">${t('matN', { n: i + 1 })}</dt>` : '')
-        + rows[sec](x) + row('matQty', x[sec + '_qty'] ? `<b>${qtyText(x[sec + '_qty'])}</b>` : '')).join('') + note(d[sec + '_comment']);
+        + rows[sec](x) + row('qtyOf_' + sec, x[sec + '_qty'] ? `<b>${qtyText(x[sec + '_qty'])}</b>` : '')).join('') + note(d[sec + '_comment']);
     }
     return h;
   }
@@ -3094,7 +3185,6 @@ ${plotFieldsHtml(lead, dis)}
           <div class="form-grid">
             <div class="wide"><label for="w-details">${t('detailsAgreed')}</label><textarea id="w-details" name="details" rows="4" placeholder="${esc(t('detailsPh'))}" ${dis}>${esc(lead.details)}</textarea></div>
             <div class="wide" id="size-mats">${sizeMatHtml(lead, '', dis)}</div>
-            ${dis ? '' : `<div class="wide"><button type="button" class="mat-add" id="size-add">+ ${t('matAdd')}</button></div>`}
             <div><label for="w-days">${t('prodDays')}</label><select id="w-days" name="prod_days" ${dis}>
               <option value="" ${lead.prod_days ? '' : 'selected'}>${t('prodDaysChoose')}</option>
               ${Array.from({ length: 30 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(lead.prod_days) === n ? 'selected' : ''}>${t('prodDaysN', { n })}</option>`).join('')}
@@ -3145,7 +3235,7 @@ ${plotFieldsHtml(lead, dis)}
     // На вкладке «Заявка» кнопка «Готово» — сразу под данными клиента и работой менеджера
     if (tab === 'main' && nextHtml) main.querySelector('.lead-grid')?.insertAdjacentHTML('afterend', nextHtml);
 
-    let offerCtl = null;
+    let offerCtl = null, calcCtl = null;
     if (tab === 'offer' && lead.project_done) {
       // Заказ завершён: коммерческое предложение — только просмотр и PDF
       const box = main.querySelector('#lead-offer');
@@ -3177,7 +3267,7 @@ ${plotFieldsHtml(lead, dis)}
 
     if (tab === 'calc') {
       const totalEl = main.querySelector('#lead-total');
-      await tabCalc(lead, main.querySelector('#lead-calc'), {
+      calcCtl = await tabCalc(lead, main.querySelector('#lead-calc'), {
         save: (data) => api('PUT', `/api/leads/${id}`, data),
         itemsUrl: `/api/leads/${id}/items`,
         itemUrl: (itemId) => `/api/lead-items/${itemId}`,
@@ -3195,7 +3285,7 @@ ${plotFieldsHtml(lead, dis)}
     const prodData = () => {
       if (!pForm) return {};
       const d = prodClean(Object.fromEntries(new FormData(pForm)));
-      d.prod_more = Object.fromEntries(PROD_SECS.map((sec) => [sec, d[sec + '_need'] === '1' ? matBlocks(sec).map((f) => secOnly(sec, matBlockData(f))) : []]));
+      d.prod_more = Object.fromEntries(PROD_SECS.map((sec) => [sec, d[sec + '_need'] === '1' ? matBlocks(sec).map((f) => ({ uid: f.dataset.uid, ...secOnly(sec, matBlockData(f)) })) : []]));
       return d;
     };
     // Обязательные ответы: нужна ли печать / резка и, при «Да», материал, ширина, материал резки, толщина
@@ -3261,7 +3351,7 @@ ${plotFieldsHtml(lead, dis)}
       for (const k of Object.keys(d)) if (/^sz\d+_/.test(k)) delete d[k];
       // Материалы с размерами: первый — в самом заказе, остальные — списком
       const [first, ...more] = [...wForm.querySelectorAll('.size-mat')].map((box) => {
-        const x = Object.fromEntries(['size_name', 'size_w', 'size_h', 'size2_w', 'size2_h'].map((k) => [k, sizeField(box, k).value.trim()]));
+        const x = Object.fromEntries(['size_name', 'size_w', 'size_h', 'size2_w', 'size2_h'].map((k) => [k, sizeField(box, k)?.value.trim() ?? '']));
         x.size_extra = box.querySelector('.size-extra-q input:checked')?.value ?? null;
         if (x.size_extra !== '1') { x.size2_w = ''; x.size2_h = ''; }
         return x;
@@ -3284,7 +3374,8 @@ ${plotFieldsHtml(lead, dis)}
       if (strict && pForm && !prodCheck()) return false;
       const data = { ...workData(), ...prodData() };
       try {
-        await api('PUT', `/api/leads/${id}`, data);
+        const res = await api('PUT', `/api/leads/${id}`, data);
+        if (res.recalc) toast(t('calcRecalc'));
         if (!silent) { toast(t('saved')); route(); }
         return true;
       } catch (err) { main.querySelector('#work-error').textContent = errText(err); return false; }
@@ -3313,10 +3404,6 @@ ${plotFieldsHtml(lead, dis)}
         if (yes) sizeField(box, 'size2_w').focus();
       });
       sizeMats.addEventListener('click', (ev) => { if (ev.target.closest('[data-size-del]')) { ev.target.closest('.size-mat').remove(); renumber(); } });
-      wForm.querySelector('#size-add')?.addEventListener('click', () => {
-        if (sizeMats.children.length > 20) return;
-        sizeField(addSize({}), 'size_name').focus();
-      });
     }
     // Дизайн: «Да/Нет» — показать загрузку примера и кнопку «Отправить дизайнеру»
     wForm?.addEventListener('change', (ev) => {
@@ -3410,6 +3497,8 @@ ${plotFieldsHtml(lead, dis)}
           refreshBadge();
           location.hash = `#/lead/${id}/calc`;
         } else if (tab === 'calc') {
+          const miss = lead.calc_check && calcCtl ? calcCtl.missing() : '';
+          if (miss) { toast(miss, true); calcCtl.show(); return; }
           if (lead.status === 'new') await api('POST', `/api/leads/${id}/status`, { status: 'in_work' });
           if (!lead.offer_open) await api('PUT', `/api/leads/${id}`, { offer_open: 1 });
           location.hash = `#/lead/${id}/offer`;
@@ -3792,6 +3881,13 @@ ${plotFieldsHtml(lead, dis)}
     // Материал: названия из калькуляции; размер: количество и ед. изм., для м² — «1 × 6 м × 41 шт = 246 м²»
     const names = d.items.map((it) => it.name).filter(Boolean);
     const sizes = d.items.map((it) => (isSqm(it.unit) && sqmQty(it) ? `${fmt4(it.size_w)} × ${fmt4(it.size_h)} ${t('sqmM')} × ${fmt(it.pcs)} ${t('sqmPcs')} = ` : '') + `${fmt4(it.qty)} ${it.unit}`);
+    // Детали заказа: печать, резка и плотерная резка — три столбца, в каждом материалы и сколько
+    const prod = d.prod || {}, asked = PROD_SECS.some((sec) => prod[sec + '_need'] != null);
+    const prodList = (sec) => [...matsOf(sec, prod), ...(d.prod_added || []).filter((x) => x.section === sec && x[sec + '_material'])];
+    const prodCol = (sec) => {
+      const list = prodList(sec);
+      return `<div><div class="os-prod-head">${t('osProd_' + sec)}</div>${list.length ? list.map((x) => `<div class="os-prod-mat"><span>${esc(matText[sec](x).replace(sec === 'plot' ? `${t('plotShort')}: ` : '', ''))}</span>${x[sec + '_qty'] ? `<b>${qtyText(x[sec + '_qty'])} ${t('sqmPcs')}</b>` : ''}</div>`).join('') : `<div class="os-prod-no">${prod[sec + '_need'] === 0 ? t('osProdNo') : '—'}</div>`}</div>`;
+    };
     const who = d.client_type === 'company' && d.company
       ? `<div class="os-big"><b>${esc(d.company)}</b></div>${d.client_name ? `<div>${esc(d.client_name)}</div>` : ''}`
       : `<div class="os-big">${esc(d.client_name || d.company || '—')}</div>`;
@@ -3818,6 +3914,7 @@ ${plotFieldsHtml(lead, dis)}
         <tr><th>${t('osMaterial')}</th>
           <td class="os-list">${names.length ? names.map((x) => `<div>${esc(x)}</div>`).join('') : `<div>${esc(d.service || '—')}</div>`}</td>
           <td class="os-side os-list">${sizes.map((x) => `<div>${esc(x)}</div>`).join('')}</td></tr>
+        ${asked ? `<tr><th>${t('osProd')}</th><td class="os-side os-prod-cell" colspan="2"><div class="os-prod">${PROD_SECS.map(prodCol).join('')}</div></td></tr>` : ''}
         <tr><th>${t('osCalc')}</th><td class="os-items">${d.items.length ? d.items.map((it) => `<div class="os-calc-row"><span class="os-calc-name">${esc(it.name)}</span><span>${money(it.unit_price)} × ${fmt4(it.qty)} ${esc(it.unit)}</span><b>${money(it.sum)}</b></div>`).join('') : '—'}
           ${d.items.length ? `<div class="os-calc-total">
             ${d.vat_on ? `<div><span>${t('osSubtotal')}</span><b>${money(d.subtotal)}</b></div><div><span>${t('totalVat', { v: fmt(d.vat_rate) })}</span><b>${money(d.vat)}</b></div>` : ''}
@@ -3859,6 +3956,7 @@ ${plotFieldsHtml(lead, dis)}
         const sheet = holder.querySelector('.order-sheet');
         sheet.classList.add('capture');
         await waitImages(sheet);
+        keepProportions(sheet);
         // Всегда «компьютерная» раскладка (ширина 1100 px), даже если сохраняют с телефона
         return await window.html2canvas(sheet, { scale, backgroundColor: '#ffffff', useCORS: true, logging: false, windowWidth: 1280, width: 1100 });
       } finally { holder.remove(); }
@@ -4434,10 +4532,12 @@ ${plotFieldsHtml(lead, dis)}
     const inp = (k, label, ph) => `<label class="size-in"><span class="muted small">${t(label)}</span><input name="${pre + k}" inputmode="decimal" value="${num(v[k])}" placeholder="${ph}" ${dis}></label>`;
     const radio = (val, label) => `<label class="${v.size_extra === val ? 'on' : ''}"><input type="radio" name="${pre}size_extra" value="${val}" ${v.size_extra === val ? 'checked' : ''} ${dis}> ${t(label)}</label>`;
     const area = (cls) => `<span class="size-x">=</span><div class="size-area"><span class="muted small">${t('sizeArea')}</span><b class="${cls}">—</b></div>`;
+    // Название — только у заказов, где его уже ввели (поле убрано по просьбе владельца)
+    const named = pre || v.size_name || sizeMoreOf(v).length;
     return `<div class="size-mat ${pre ? 'extra-form' : ''}" data-pre="${pre}">
       ${pre ? `<div class="mat-head"><h3></h3>${dis ? '' : `<button type="button" class="icon" data-size-del title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>`}</div>` : ''}
       <div class="form-grid">
-        <div class="wide"><label for="w-${pre}size-name">${t('sizeMat')}</label><input id="w-${pre}size-name" name="${pre}size_name" value="${esc(v.size_name || '')}" placeholder="${esc(t('sizeMatPh'))}" maxlength="200" autocomplete="off" ${dis}></div>
+        ${named ? `<div class="wide"><label for="w-${pre}size-name">${t('sizeMat')}</label><input id="w-${pre}size-name" name="${pre}size_name" value="${esc(v.size_name || '')}" placeholder="${esc(t('sizeMatPh'))}" maxlength="200" autocomplete="off" ${dis}></div>` : ''}
         <div class="size-box"><span class="label">${t('sizesMain')}</span>
           <div class="size-row">${inp('size_w', 'sizeW', '2,2')}<span class="size-x">×</span>${inp('size_h', 'sizeH', '2,8')}${area('area-1')}</div>
           ${!pre && v.sizes && v.size_w == null && !sizeMoreOf(v).length ? `<div class="muted small">${t('sizesOld', { s: esc(v.sizes) })}</div>` : ''}

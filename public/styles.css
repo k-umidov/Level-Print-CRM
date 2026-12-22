@@ -1754,3 +1754,30 @@ button.save-ready { background: #1f7a4d; border-color: #1f7a4d; color: #fff; ani
 .sqm-g { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
 #items .sqm-row input { width: 54px; text-align: center; padding: 6px; }
 #size-mats { display: grid; gap: 14px; }
+/* Калькуляция: материалы заказа с кнопкой «Рассчитать» */
+.calc-mats .mat-head h2 { margin: 0; }
+.calc-mat { display: flex; align-items: center; gap: 12px; padding: 12px; margin-top: 8px; border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px; }
+.calc-mat.is-bad { border-left-color: var(--red); }
+.calc-mat.is-ok { border-left-color: var(--ok); }
+.calc-mat.on { background: var(--bg); }
+.calc-mat-text { flex: 1 1 auto; min-width: 0; }
+.calc-target { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin-bottom: 12px; border-radius: 10px; background: var(--bg); }
+.calc-warn { color: var(--red); font-weight: 600; }
+/* Бланк заказа: печать, резка и плотерная резка — три столбца */
+.os-table td.os-prod-cell { width: auto; padding: 0; }
+.os-prod { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.os-prod > div { padding: 8px 12px; }
+.os-prod > div + div { border-left: 2px solid var(--os-line); }
+.os-prod-head { font-size: 14px; font-weight: 700; color: var(--os-line); margin-bottom: 4px; }
+.os-prod-mat { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; font-size: 15px; line-height: 1.35; border-bottom: 1px dashed #c9c4e0; }
+.os-prod-mat:last-child { border-bottom: none; }
+.os-prod-mat span { min-width: 0; overflow-wrap: anywhere; }
+.os-prod-mat b { white-space: nowrap; }
+.os-prod-no { font-size: 15px; color: #888; }
+@media (max-width: 640px) {
+  .calc-mat { flex-wrap: wrap; }
+  .calc-mat-text { flex-basis: 100%; }
+  .calc-mat button { flex: 1 1 auto; }
+}
+#items input[readonly] { background: var(--bg); color: var(--text-2); }
+#pick-form[hidden], #qty-box[hidden] { display: none; }
