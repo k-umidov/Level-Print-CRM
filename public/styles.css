@@ -358,6 +358,8 @@ label.check input { width: 18px; height: 18px; accent-color: var(--red); }
 .of-table th, .of-table td { border: 1px solid #bdbbb5; padding: 2mm 2.5mm; vertical-align: top; }
 .of-table td.num { text-align: right; white-space: nowrap; }
 .of-table .of-sum td { background: #f6f5f2; }
+/* Скидка — фирменный красный, чтобы была заметна */
+.of-table .of-disc td { background: #fdecea; color: #b71c1c; font-weight: 700; }
 .of-total { margin: 4mm 0 2mm; font-size: 11pt; }
 .of-sign { margin-top: 9mm; break-inside: avoid; }
 .of-sign-row { display: flex; justify-content: space-between; gap: 8mm; margin-top: 5mm; flex-wrap: wrap; }
@@ -1033,6 +1035,11 @@ button.primary.step-next-btn:hover { background: var(--ok); }
 .totals .vat-row { align-items: center; }
 .totals .vat-ctl { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .totals .vat-row.muted .vat-ctl { color: var(--text-2); }
+/* Скидка в итогах редактора предложения */
+.totals .disc-row > span, .totals .disc-row > span:last-child { color: #d32f2f; font-weight: 600; }
+/* Скидка: сумма рядом с переключателем */
+.totals #disc-sum { width: 150px; height: 36px; text-align: right; }
+.totals .vat-row > span:last-child { white-space: nowrap; }
 /* КП: срок изготовления */
 .of-term-label { display: block; margin-top: 14px; }
 .of-term-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -1764,15 +1771,18 @@ button.save-ready { background: #1f7a4d; border-color: #1f7a4d; color: #fff; ani
 .calc-target { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; margin-bottom: 12px; border-radius: 10px; background: var(--bg); }
 .calc-warn { color: var(--red); font-weight: 600; }
 /* Бланк заказа: печать, резка и плотерная резка — три столбца */
-.os-table td.os-prod-cell { width: auto; padding: 0; }
-.os-prod { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.os-table td.os-prod-cell { padding: 0; vertical-align: top; }
+.os-given { margin-top: 2px; }
+.os-calc-size { grid-column: 1 / -1; color: #555; }
+.os-table td.os-items { vertical-align: top; }
 .os-prod > div { padding: 8px 12px; }
-.os-prod > div + div { border-left: 2px solid var(--os-line); }
+.os-prod > div + div { border-top: 1px solid #c9c4e0; }
 .os-prod-head { font-size: 14px; font-weight: 700; color: var(--os-line); margin-bottom: 4px; }
-.os-prod-mat { display: flex; justify-content: space-between; gap: 10px; padding: 3px 0; font-size: 15px; line-height: 1.35; border-bottom: 1px dashed #c9c4e0; }
+.os-prod-mat { padding: 5px 0; font-size: 15px; line-height: 1.35; border-bottom: 1px dashed #c9c4e0; }
 .os-prod-mat:last-child { border-bottom: none; }
-.os-prod-mat span { min-width: 0; overflow-wrap: anywhere; }
-.os-prod-mat b { white-space: nowrap; }
+.os-prod-row { display: flex; justify-content: space-between; gap: 10px; padding: 1px 0; }
+.os-prod-row span { color: #555; }
+.os-prod-row b { min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .os-prod-no { font-size: 15px; color: #888; }
 @media (max-width: 640px) {
   .calc-mat { flex-wrap: wrap; }

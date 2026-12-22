@@ -652,7 +652,7 @@
   function projectOfferView(project, body) {
     let saved = {};
     try { saved = JSON.parse(project.lead_offer) || {}; } catch {}
-    const o = buildOffer(saved, { items: project.items, margin: project.margin, vat_on: project.vat_on,
+    const o = buildOffer(saved, { items: project.items, margin: project.margin, vat_on: project.vat_on, discount_on: project.discount_on, discount: project.discount,
       regNo: saved.regNo || leadNo(project.lead_id), to: saved.to || project.client_name, name: project.name });
     offerPhotoUrl = (pid) => `/api/lead-photos/${photoNo(pid)}`;
     body.innerHTML = `
@@ -909,6 +909,8 @@
     const vatRate = state.settings.vat;
     let m = Number(project.margin) || state.settings.margin;
     let vatOn = project.vat_on !== 0;
+    let discOn = !!project.discount_on, disc = Number(project.discount) || 0;   // скидка на заказ, сум
+    let discSave = Promise.resolve();
     let mode = materials.length ? 'base' : prices.length ? 'price' : 'manual';
     let chosen = null;
     // Позиции из прайс-листа — уже цена для клиента, маржа к ним не применяется
@@ -947,11 +949,24 @@
       <div class="card"><div class="totals" id="totals"></div></div>`;
 
     const tbody = body.querySelector('#items tbody');
+    // Скидка вычитается из общей суммы; при вводе обновляются только числа — поле не пересоздаётся
+    let gross = 0;
+    const drawGrand = () => {
+      const cut = discOn ? Math.min(disc || 0, gross) : 0, total = gross - cut;
+      const row = body.querySelector('#disc-val');
+      if (row) row.textContent = cut ? `−${money(cut)}` : '—';
+      body.querySelector('#grand-val').textContent = money(total);
+      const top = body.querySelector('#top-total');
+      if (top) { top.textContent = money(total); top.previousElementSibling.textContent = t(vatOn ? 'totalAll' : 'totalAllNoVat'); }
+      cfg.onTotal?.(total);
+    };
+    const discBad = () => (!discOn ? '' : !Number.isFinite(disc) || disc <= 0 ? t('err_discount_required') : round2(disc) > round2(gross) ? t('err_discount_too_big') : '');
     const drawTotals = () => {
       const cost = project.items.filter((i) => i.source !== 'price').reduce((s, i) => s + i.qty * i.price, 0);
       const retail = project.items.filter((i) => i.source === 'price').reduce((s, i) => s + i.qty * i.price, 0);
       const marked = project.items.filter((i) => i.source !== 'price').reduce((s, i) => s + marginOf(i), 0);
       const noVat = marked + retail, vat = vatOn ? noVat * vatRate / 100 : 0;
+      gross = noVat + vat;
       body.querySelector('#totals').innerHTML = `
         <div><span>${t('totalCost')}</span><span>${money(cost)}</span></div>
         <div><span>${t('totalMarginItems')}</span><span>${money(marked)}</span></div>
@@ -964,10 +979,15 @@
             </button></span>
           <span>${vatOn ? money(vat) : '—'}</span>
         </div>
-        <div class="grand"><span>${t(vatOn ? 'totalAll' : 'totalAllNoVat')}</span><span>${money(noVat + vat)}</span></div>`;
-      const top = body.querySelector('#top-total');
-      if (top) { top.textContent = money(noVat + vat); top.previousElementSibling.textContent = t(vatOn ? 'totalAll' : 'totalAllNoVat'); }
-      cfg.onTotal?.(noVat + vat);
+        ${ro && !discOn ? '' : `<div class="vat-row ${discOn ? '' : 'muted'}">
+          <span class="vat-ctl">${t('discount')}
+            <button type="button" class="switch ${discOn ? 'on' : ''}" id="c-disc" role="switch" aria-checked="${discOn}" aria-label="${esc(t('discount'))}" ${ro ? 'disabled' : ''}>
+              <span class="knob"></span><span class="switch-text">${t(discOn ? 'discountOn' : 'discountOff')}</span>
+            </button>${discOn && !ro ? `<input id="disc-sum" class="num" inputmode="decimal" maxlength="16" value="${disc ? fmt(disc) : ''}" placeholder="${esc(t('discountPh'))}" aria-label="${esc(t('discountPh'))}">` : ''}</span>
+          <span id="disc-val"></span>
+        </div>`}
+        <div class="grand"><span>${t(vatOn ? 'totalAll' : 'totalAllNoVat')}</span><span id="grand-val"></span></div>`;
+      drawGrand();
     };
     const sourceTag = (it) => (it.source === 'price' ? `<span class="tag red">${t('priceMark')}</span>` : it.source === 'manual' ? `<span class="tag">${t('manualMark')}</span>` : '');
     const num4 = (v) => (v != null ? esc(qtyText(v)) : '');
@@ -1067,6 +1087,38 @@
         project.vat_on = next ? 1 : 0;
         drawTotals();
       } catch (err) { btn.disabled = false; fail(err); }
+    });
+
+    // Скидка: включили — поле суммы, ввели — сразу вычитается из общей суммы
+    body.querySelector('#totals').addEventListener('click', async (e) => {
+      const btn = e.target.closest('#c-disc');
+      if (!btn || btn.disabled) return;
+      const next = !discOn;
+      btn.disabled = true;
+      try {
+        await cfg.save({ discount_on: next });
+        discOn = next;
+        project.discount_on = next ? 1 : 0;
+        if (!Number.isFinite(disc)) disc = Number(project.discount) || 0;
+        drawTotals();
+        body.querySelector('#disc-sum')?.focus();
+      } catch (err) { btn.disabled = false; fail(err); }
+    });
+    body.querySelector('#totals').addEventListener('input', (e) => {
+      if (e.target.id !== 'disc-sum') return;
+      disc = parseNum(e.target.value);
+      e.target.classList.toggle('invalid', disc !== 0 && !!discBad());
+      drawGrand();
+    });
+    body.querySelector('#totals').addEventListener('change', (e) => {
+      if (e.target.id !== 'disc-sum') return;
+      const el = e.target;
+      disc = parseNum(el.value);
+      const bad = disc === 0 ? '' : discBad();
+      if (bad) { el.classList.add('invalid'); toast(bad, true); return; }
+      disc = round2(disc);
+      el.value = disc ? fmt(disc) : '';
+      discSave = cfg.save({ discount: disc }).then(() => { project.discount = disc; }).catch((err) => { disc = NaN; el.classList.add('invalid'); drawGrand(); fail(err); });
     });
 
     // Изменение строки — сохраняем сразу
@@ -1258,7 +1310,13 @@
     drawItems();
     drawAdd();
     // Для кнопки «Готово»: какие материалы заказа не посчитаны (и позиции материалов, которых в заказе уже нет)
-    return { missing: () => {
+    // Скидка: дождаться сохранения и вернуть, что не так ('' — всё в порядке)
+    return { discount: async () => {
+      await discSave;
+      const bad = ro ? '' : discBad();
+      if (bad) { const el = body.querySelector('#disc-sum'); el?.classList.add('invalid'); el?.focus(); }
+      return bad;
+    }, missing: () => {
       const bad = orderMats.filter((m) => matState(m) !== 'ok').map((m) => m.text);
       return bad.length ? t('calcMissing', { s: bad.join('; ') }) : project.items.some((i) => i.mat_state === 'gone') ? t('calcItemGone') : '';
     }, show: () => (body.querySelector('.calc-mat.is-bad') || body.querySelector('.calc-warn'))?.scrollIntoView({ behavior: 'smooth', block: 'center' }) };
@@ -1429,7 +1487,7 @@
   const DOC = {
     ru: {
       to: 'Кому', price: 'Стоимость', no: '№', name: 'Наименование', unit: 'Ед. изм.', qty: 'Кол-во', sum: 'Сумма, сум',
-      itogo: 'Итого', vat: 'НДС {v}%', total: 'Итого к оплате', cur: 'сум', withVat: 'в т.ч. НДС {v}%', noVat: 'без НДС',
+      discount: 'Скидка', itogo: 'Итого', vat: 'НДС {v}%', total: 'Итого к оплате', cur: 'сум', withVat: 'в т.ч. НДС {v}%', noVat: 'без НДС',
       terms: 'Условия', pay: 'Способы оплаты', stamp: 'М.П.', address: 'Адрес', account: 'Р/с', bank: 'Банк', mfo: 'МФО',
       inn: 'ИНН', oked: 'ОКЭД', imgSpace: 'Место для изображения',
       bankTitle: 'Банковские реквизиты', payee: 'Получатель', qrTitle: 'Оплата по QR-коду',
@@ -1438,7 +1496,7 @@
     },
     uz: {
       to: 'Kimga', price: 'Narxi', no: '№', name: 'Nomi', unit: 'Oʻlch. birl.', qty: 'Miqdori', sum: 'Summa, soʻm',
-      itogo: 'Jami', vat: 'QQS {v}%', total: 'Toʻlov uchun jami', cur: 'soʻm', withVat: 'shu jumladan QQS {v}%', noVat: 'QQSsiz',
+      discount: 'Chegirma', itogo: 'Jami', vat: 'QQS {v}%', total: 'Toʻlov uchun jami', cur: 'soʻm', withVat: 'shu jumladan QQS {v}%', noVat: 'QQSsiz',
       terms: 'Shartlar', pay: 'Toʻlov usullari', stamp: 'M.Oʻ.', address: 'Manzil', account: 'H/r', bank: 'Bank', mfo: 'MFO',
       inn: 'STIR', oked: 'IFUT', imgSpace: 'Rasm uchun joy',
       bankTitle: 'Bank rekvizitlari', payee: 'Oluvchi', qrTitle: 'QR-kod orqali toʻlov',
@@ -1562,7 +1620,7 @@
       conditions: [F.pay(prepay), F.termPrefix + (term || F.termDefault)].join('\n'),
       closing: F.closing,
       images: (Array.isArray(s.images) ? s.images : []).filter((im) => im && im.photo_id),
-      rows, vat: ctx.vat_on !== 0,
+      rows, vat: ctx.vat_on !== 0, discount: ctx.discount_on ? Number(ctx.discount) || 0 : 0,
       signerName: state.company.director || '',
       // Исполнитель и телефон: вводит менеджер; по умолчанию — из реквизитов компании
       executor: ctx.executor != null ? String(ctx.executor) : s.executor != null ? String(s.executor) : (state.company.executor || ''),
@@ -1579,7 +1637,8 @@
   const offerTotals = (o) => {
     const sum = (o.rows || []).reduce((s, r) => s + (Number(r.sum) || 0), 0);
     const vat = o.vat ? sum * state.settings.vat / 100 : 0;
-    return { sum, vat, total: sum + vat };
+    const discount = Math.min(o.discount || 0, sum + vat);
+    return { sum, vat, discount, total: sum + vat - discount };
   };
 
   // Документ КП (то, что видит клиент и что печатается)
@@ -1621,8 +1680,9 @@
           <tbody>
             ${priceSpan(o) > 1 ? `<tr class="of-phead"><th>${d('name')}</th>${o.showUnit ? `<th class="c-unit">${d('unit')}</th>` : ''}${o.showQty ? `<th class="c-qty">${d('qty')}</th>` : ''}${o.showPrice ? `<th class="c-money">${d('unitPrice')}</th>` : ''}<th class="c-money">${d('sum')}</th></tr>` : ''}
             ${(o.priceRows || []).filter((x) => x.text.trim() || x.sum != null).map((x, i) => `<tr class="of-prow"><td>${i + 1}. ${esc(x.text.trim()).replace(/\n/g, '<br>')}</td>${o.showUnit ? `<td class="c-unit">${esc(docUnit(L, x.unit))}</td>` : ''}${o.showQty ? `<td class="num c-qty">${x.qty != null ? fmt(x.qty) : ''}</td>` : ''}${o.showPrice ? `<td class="num">${x.price != null ? fmt(x.price) : ''}</td>` : ''}<td class="num">${x.sum != null ? `${fmt(x.sum)} ${d('cur')}` : ''}</td></tr>`).join('')}
-            ${o.vat ? `<tr class="of-sum"><td${span}>${d('itogo')}</td><td class="num">${fmt(tot.sum)} ${d('cur')}</td></tr>
-            <tr class="of-sum"><td${span}>${d('vatCol', { v })}</td><td class="num">${fmt(tot.vat)} ${d('cur')}</td></tr>` : ''}
+            ${o.vat || tot.discount ? `<tr class="of-sum"><td${span}>${d('itogo')}</td><td class="num">${fmt(tot.sum)} ${d('cur')}</td></tr>` : ''}
+            ${tot.discount ? `<tr class="of-sum of-disc"><td${span}>${d('discount')}</td><td class="num">−${fmt(tot.discount)} ${d('cur')}</td></tr>` : ''}
+            ${o.vat ? `<tr class="of-sum"><td${span}>${d('vatCol', { v })}</td><td class="num">${fmt(tot.vat)} ${d('cur')}</td></tr>` : ''}
             <tr class="of-grand"><td${span}><b>${d('totalPay')}</b>${o.vat ? ` <span class="of-note">(${d('withVat', { v })})</span>` : ` <span class="of-note">(${d('noVat')})</span>`}</td>
               <td class="num"><b>${fmt(tot.total)} ${d('cur')}</b></td></tr>
           </tbody>
@@ -1817,7 +1877,7 @@
     try { saved = project.offer ? JSON.parse(project.offer) || {} : {}; } catch {}
     if (!saved.lang) saved.lang = state.lang === 'uz' ? 'uz' : 'ru';
     // Данные заявки: номер, клиент, услуга и калькуляция (стоимость в КП — всегда из неё)
-    const ctx = () => ({ items: project.items, margin: project.margin, vat_on: project.vat_on, regNo: project.number, to: project.client_name, name: project.name, executor: project.executor, executorPhone: project.executorPhone });
+    const ctx = () => ({ items: project.items, margin: project.margin, vat_on: project.vat_on, discount_on: project.discount_on, discount: project.discount, regNo: project.number, to: project.client_name, name: project.name, executor: project.executor, executorPhone: project.executorPhone });
     let o = buildOffer(saved, ctx());
     const rebuild = () => { o = buildOffer(offerToSave(o), ctx()); };
     let view = 'edit', saveTimer = null, pdfReset = () => {};
@@ -1967,6 +2027,7 @@
           <div class="of-price-check" id="of-price-check"></div>
           <div class="totals" style="margin-top:12px">
             <div><span>${t('ofItogo')}</span><span>${money(tt.sum)}</span></div>
+            ${tt.discount ? `<div class="disc-row"><span>${t('discount')}</span><span>−${money(tt.discount)}</span></div>` : ''}
             ${o.vat ? `<div><span>${t('totalVat', { v: fmt(state.settings.vat) })}</span><span>${money(tt.vat)}</span></div>` : `<div class="muted"><span>${t('vatNotApplied')}</span><span>—</span></div>`}
             <div class="grand"><span>${t(o.vat ? 'totalAll' : 'totalAllNoVat')}</span><span>${money(tt.total)}</span></div>
           </div>`, t('ofPriceLocked'))}
@@ -3239,12 +3300,12 @@ ${plotFieldsHtml(lead, dis)}
     if (tab === 'offer' && lead.project_done) {
       // Заказ завершён: коммерческое предложение — только просмотр и PDF
       const box = main.querySelector('#lead-offer');
-      if (lead.offer && lead.offer !== '{}') projectOfferView({ lead_offer: lead.offer, items: lead.items, margin: lead.margin, vat_on: lead.vat_on, lead_id: lead.id, client_name: lead.company || lead.client_name, name: lead.service, number: lead.project_number || leadNo(lead.id) }, box);
+      if (lead.offer && lead.offer !== '{}') projectOfferView({ lead_offer: lead.offer, items: lead.items, margin: lead.margin, vat_on: lead.vat_on, discount_on: lead.discount_on, discount: lead.discount, lead_id: lead.id, client_name: lead.company || lead.client_name, name: lead.service, number: lead.project_number || leadNo(lead.id) }, box);
       else box.innerHTML = `<div class="card empty-state no-offer"><h2>${t('noOfferTitle')}</h2><p class="muted">${t('noOfferText')}</p></div>`;
     } else if (tab === 'offer') {
       // Исполнитель в КП — менеджер, принявший заказ (не меняется вручную)
       const mgr = lead.manager_id ? ([lead.manager_first, lead.manager_last].filter(Boolean).join(' ') || lead.manager_name || '') : '';
-      const doc = { id: lead.id, name: lead.service, number: leadNo(lead.id), client_name: lead.company || lead.client_name, items: lead.items, margin: lead.margin, vat_on: lead.vat_on, offer: lead.offer,
+      const doc = { id: lead.id, name: lead.service, number: leadNo(lead.id), client_name: lead.company || lead.client_name, items: lead.items, margin: lead.margin, vat_on: lead.vat_on, discount_on: lead.discount_on, discount: lead.discount, offer: lead.offer,
         executor: mgr || null, executorPhone: mgr ? (lead.manager_phone || '') : null };
       offerCtl = tabOffer(doc, main.querySelector('#lead-offer'), {
         saveOffer: (o) => api('PUT', `/api/leads/${id}/offer`, { offer: o }),
@@ -3499,6 +3560,8 @@ ${plotFieldsHtml(lead, dis)}
         } else if (tab === 'calc') {
           const miss = lead.calc_check && calcCtl ? calcCtl.missing() : '';
           if (miss) { toast(miss, true); calcCtl.show(); return; }
+          const badDisc = calcCtl ? await calcCtl.discount() : '';
+          if (badDisc) { toast(badDisc, true); return; }
           if (lead.status === 'new') await api('POST', `/api/leads/${id}/status`, { status: 'in_work' });
           if (!lead.offer_open) await api('PUT', `/api/leads/${id}`, { offer_open: 1 });
           location.hash = `#/lead/${id}/offer`;
@@ -3822,7 +3885,8 @@ ${plotFieldsHtml(lead, dis)}
       return { source: 'manual', name: name.slice(0, 200), unit: b.unit || 'шт', price, qty, margin: null, ...size };
     };
     await tabCalc(data, main.querySelector('#calc-body'), {
-      save: async (d) => { if ('margin' in d) data.margin = d.margin; if ('vat_on' in d) data.vat_on = d.vat_on ? 1 : 0; persist(); },
+      save: async (d) => { if ('margin' in d) data.margin = d.margin; if ('vat_on' in d) data.vat_on = d.vat_on ? 1 : 0;
+        if ('discount_on' in d) data.discount_on = d.discount_on ? 1 : 0; if ('discount' in d) data.discount = d.discount; persist(); },
       addItem: async (payload) => { data.items.push({ id: nextId++, ...itemFrom(payload) }); persist(); return data.items; },
       updateItem: async () => { persist(); },
       deleteItem: async (itemId) => { data.items = data.items.filter((i) => i.id !== itemId); persist(); },
@@ -3869,7 +3933,7 @@ ${plotFieldsHtml(lead, dis)}
     rows.addEventListener('click', (e) => { const tr = e.target.closest('tr[data-id]'); if (tr) location.hash = `#/template/${tr.dataset.id}`; });
   }
 
-  // Бланк заказа (как бумажный): дата, код, менеджер, изображения и чек, контрагент, материал, просчёт, стоимость и оплата
+  // Бланк заказа (как бумажный): дата, код, менеджер, изображения и чек, контрагент, просчёт с деталями заказа, стоимость и оплата
   function templateSheetHtml(d) {
     const day = (s) => { if (!s) return ''; const x = new Date(String(s).replace(' ', 'T') + 'Z'); return `${String(x.getDate()).padStart(2, '0')}.${String(x.getMonth() + 1).padStart(2, '0')}.${x.getFullYear()}`; };
     const pct = d.pay_percent == null ? 100 : Number(d.pay_percent);
@@ -3878,15 +3942,27 @@ ${plotFieldsHtml(lead, dis)}
     const shownReceipts = [...d.receipts.filter((r) => r.kind !== 'final').slice(0, 1), ...d.receipts.filter((r) => r.kind === 'final')];
     const rcLabel = (i) => `${i + 1}. ${t(i ? 'receiptShort2' : 'receiptShort')}`;
     const paidP = paidPercent(d);
-    // Материал: названия из калькуляции; размер: количество и ед. изм., для м² — «1 × 6 м × 41 шт = 246 м²»
-    const names = d.items.map((it) => it.name).filter(Boolean);
-    const sizes = d.items.map((it) => (isSqm(it.unit) && sqmQty(it) ? `${fmt4(it.size_w)} × ${fmt4(it.size_h)} ${t('sqmM')} × ${fmt(it.pcs)} ${t('sqmPcs')} = ` : '') + `${fmt4(it.qty)} ${it.unit}`);
-    // Детали заказа: печать, резка и плотерная резка — три столбца, в каждом материалы и сколько
+    // Детали заказа: печать, резка и плотерная резка — друг под другом справа от просчёта, в каждом материалы и сколько
     const prod = d.prod || {}, asked = PROD_SECS.some((sec) => prod[sec + '_need'] != null);
     const prodList = (sec) => [...matsOf(sec, prod), ...(d.prod_added || []).filter((x) => x.section === sec && x[sec + '_material'])];
+    // Для м² под названием — размер и количество: «1 × 6 м × 41 шт = 246 м²»
+    const osSize = (it) => (isSqm(it.unit) && sqmQty(it) ? `<div class="os-calc-size">${fmt4(it.size_w)} × ${fmt4(it.size_h)} ${t('sqmM')} × ${fmt(it.pcs)} ${t('sqmPcs')} = ${fmt4(it.qty)} ${esc(it.unit)}</div>` : '');
+    // Каждое значение подписано: материал, ширина рулона, цвет, задняя сторона, толщина, сколько напечатать / вырезать
+    const osRows = (sec, x) => {
+      const color = sec === 'print' ? x.print_color && colorText(x.print_color) : sec === 'plot' ? x.plot_item && colorText(x.plot_item) : x.cut_item && cutItemText(x);
+      return [
+        ['osMat', t({ print: 'pmat_', cut: 'cmat_', plot: 'plmat_' }[sec] + x[sec + '_material'])],
+        ['osRoll', x[sec + '_width'] && widthText(x[sec + '_width'])],
+        [sec === 'cut' && !['acrylic', 'alucobond'].includes(x.cut_material) ? 'osName' : 'osColor', color],
+        ['osBack', x.print_back && sec === 'print' && t('pback_' + x.print_back)],
+        ['osFeature', x.print_feature && sec === 'print' && t('pfeat_' + x.print_feature)],
+        ['osThick', x[sec + '_thickness'] && mmText(x[sec + '_thickness'])],
+        [sec === 'print' ? 'osQtyPrint' : 'osQtyCut', x[sec + '_qty'] && `${qtyText(x[sec + '_qty'])} ${t('sqmPcs')}`],
+      ].filter(([, v]) => v).map(([k, v]) => `<div class="os-prod-row"><span>${t(k)}</span><b>${esc(v)}</b></div>`).join('');
+    };
     const prodCol = (sec) => {
       const list = prodList(sec);
-      return `<div><div class="os-prod-head">${t('osProd_' + sec)}</div>${list.length ? list.map((x) => `<div class="os-prod-mat"><span>${esc(matText[sec](x).replace(sec === 'plot' ? `${t('plotShort')}: ` : '', ''))}</span>${x[sec + '_qty'] ? `<b>${qtyText(x[sec + '_qty'])} ${t('sqmPcs')}</b>` : ''}</div>`).join('') : `<div class="os-prod-no">${prod[sec + '_need'] === 0 ? t('osProdNo') : '—'}</div>`}</div>`;
+      return `<div><div class="os-prod-head">${t('osProd_' + sec)}</div>${list.length ? list.map((x) => `<div class="os-prod-mat">${osRows(sec, x)}</div>`).join('') : `<div class="os-prod-no">${prod[sec + '_need'] === 0 ? t('osProdNo') : '—'}</div>`}</div>`;
     };
     const who = d.client_type === 'company' && d.company
       ? `<div class="os-big"><b>${esc(d.company)}</b></div>${d.client_name ? `<div>${esc(d.client_name)}</div>` : ''}`
@@ -3911,17 +3987,14 @@ ${plotFieldsHtml(lead, dis)}
       </div>
       <table class="os-table">
         <tr><th>${t('osCounterparty')}</th><td>${who}</td><td class="os-side"><span class="os-big">${esc(d.phone || '—')}</span></td></tr>
-        <tr><th>${t('osMaterial')}</th>
-          <td class="os-list">${names.length ? names.map((x) => `<div>${esc(x)}</div>`).join('') : `<div>${esc(d.service || '—')}</div>`}</td>
-          <td class="os-side os-list">${sizes.map((x) => `<div>${esc(x)}</div>`).join('')}</td></tr>
-        ${asked ? `<tr><th>${t('osProd')}</th><td class="os-side os-prod-cell" colspan="2"><div class="os-prod">${PROD_SECS.map(prodCol).join('')}</div></td></tr>` : ''}
-        <tr><th>${t('osCalc')}</th><td class="os-items">${d.items.length ? d.items.map((it) => `<div class="os-calc-row"><span class="os-calc-name">${esc(it.name)}</span><span>${money(it.unit_price)} × ${fmt4(it.qty)} ${esc(it.unit)}</span><b>${money(it.sum)}</b></div>`).join('') : '—'}
+        <tr><th>${t('osCalc')}</th><td class="os-items ${asked ? '' : 'os-side'}"${asked ? '' : ' colspan="2"'}>${d.items.length ? d.items.map((it) => `<div class="os-calc-row"><span class="os-calc-name">${esc(it.name)}</span><span>${money(it.unit_price)} × ${fmt4(it.qty)} ${esc(it.unit)}</span><b>${money(it.sum)}</b>${osSize(it)}</div>`).join('') : esc(d.service || '—')}
           ${d.items.length ? `<div class="os-calc-total">
-            ${d.vat_on ? `<div><span>${t('osSubtotal')}</span><b>${money(d.subtotal)}</b></div><div><span>${t('totalVat', { v: fmt(d.vat_rate) })}</span><b>${money(d.vat)}</b></div>` : ''}
+            ${d.vat_on || d.discount ? `<div><span>${t('osSubtotal')}</span><b>${money(d.subtotal)}</b></div>` : ''}${d.vat_on ? `<div><span>${t('totalVat', { v: fmt(d.vat_rate) })}</span><b>${money(d.vat)}</b></div>` : ''}${d.discount ? `<div><span>${t('discount')}</span><b>−${money(d.discount)}</b></div>` : ''}
             <div class="os-calc-grand"><span>${t(d.vat_on ? 'totalAll' : 'totalAllNoVat')}</span><b>${money(d.total)}</b></div>
           </div>` : ''}</td>
-          <td class="os-side"><span class="os-label">${t('osGiven')}</span> <span class="os-big os-paid ${paidP >= 100 ? 'ok' : 'bad'}">${fmt(paidP)}%</span></td></tr>
-        <tr><th>${t('osCost')}</th><td class="os-big">${money(d.total)}${paidP < 100 ? ` <span class="os-small">/ ${t('osAdvance')} ${money(d.paid)}</span>` : ''}</td>
+          ${asked ? `<td class="os-side os-prod-cell"><div class="os-prod">${PROD_SECS.map(prodCol).join('')}</div></td>` : ''}</tr>
+        <tr><th>${t('osCost')}</th><td class="os-big">${money(d.total)}${paidP < 100 ? ` <span class="os-small">/ ${t('osAdvance')} ${money(d.paid)}</span>` : ''}
+            <div class="os-given"><span class="os-label">${t('osGiven')}</span> <span class="os-paid ${paidP >= 100 ? 'ok' : 'bad'}">${fmt(paidP)}%</span></div></td>
           <td class="os-side"><span class="os-label">${t('osPayment')}</span> <span class="os-big">${d.pay_method ? esc(payName(d.pay_method)) : '—'}</span></td></tr>
       </table>
     </div>`;

@@ -364,6 +364,11 @@ if (!hasColumn('users', 'seen_design_id')) db.exec('ALTER TABLE users ADD COLUMN
 if (!hasColumn('leads', 'client_type')) db.exec("ALTER TABLE leads ADD COLUMN client_type TEXT NOT NULL DEFAULT ''");
 if (!hasColumn('leads', 'margin')) db.exec('ALTER TABLE leads ADD COLUMN margin REAL');
 if (!hasColumn('leads', 'vat_on')) db.exec('ALTER TABLE leads ADD COLUMN vat_on INTEGER NOT NULL DEFAULT 1');
+// Скидка на заказ: вкл/выкл и сумма — вычитается из общей суммы (вместе с НДС)
+for (const tb of ['leads', 'projects']) {
+  if (!hasColumn(tb, 'discount_on')) db.exec(`ALTER TABLE ${tb} ADD COLUMN discount_on INTEGER NOT NULL DEFAULT 0`);
+  if (!hasColumn(tb, 'discount')) db.exec(`ALTER TABLE ${tb} ADD COLUMN discount REAL NOT NULL DEFAULT 0`);
+}
 db.exec(`
   CREATE TABLE IF NOT EXISTS lead_items (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -590,7 +595,7 @@ function getSettings() {
 // Итоги калькуляции проекта или заявки (table: projects | leads)
 function calcTotals(table, id, settings = getSettings()) {
   const items = table === 'leads' ? 'lead_items' : 'project_items', key = table === 'leads' ? 'lead_id' : 'project_id';
-  const pr = db.prepare(`SELECT margin, vat_on FROM ${table} WHERE id = ?`).get(id) || {};
+  const pr = db.prepare(`SELECT margin, vat_on, discount_on, discount FROM ${table} WHERE id = ?`).get(id) || {};
   const margin = pr.margin ?? settings.margin;
   const vatRate = pr.vat_on === 0 ? 0 : settings.vat;
   const { cost, marked, retail } = db.prepare(`SELECT
@@ -600,7 +605,10 @@ function calcTotals(table, id, settings = getSettings()) {
     FROM ${items} WHERE ${key} = ?`).get(margin, id);
   const withMargin = marked + retail;
   const vat = withMargin * vatRate / 100;
-  return { cost, retail, withMargin, vat, total: withMargin + vat };
+  const gross = withMargin + vat;
+  // Скидка не больше общей суммы: позиции могли удалить уже после того, как её ввели
+  const discount = pr.discount_on ? Math.min(Number(pr.discount) || 0, gross) : 0;
+  return { cost, retail, withMargin, vat, gross, discount, total: gross - discount };
 }
 const projectTotals = (id, settings) => calcTotals('projects', id, settings);
 function nextProjectNumber() {
@@ -1366,6 +1374,11 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
     if (has('margin')) { next.margin = num(b.margin); if (next.margin <= 0 || next.margin > 100) throw new HttpError(400, 'bad_number'); }
     if (has('vat_on')) next.vat_on = b.vat_on ? 1 : 0;
+    if (has('discount_on')) next.discount_on = b.discount_on ? 1 : 0;
+    if (has('discount')) {
+      next.discount = Math.round(num(b.discount) * 100) / 100;
+      if (next.discount > calcTotals('leads', cur.id).gross + 0.005) throw new HttpError(400, 'discount_too_big');
+    }
     if (b.offer_open) requireCalc(cur);
     if (b.offer_open) db.prepare('UPDATE leads SET offer_open = 1 WHERE id = ?').run(p.id);
   } else if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
@@ -1376,9 +1389,9 @@ route('PUT', '/api/leads/:id', async (req, p) => {
   else if (!next.client_name && !next.company) throw new HttpError(400, 'required');
   if (!next.service) throw new HttpError(400, 'required');
   db.prepare(`UPDATE leads SET client_name = ?, company = ?, client_type = ?, phone = ?, service = ?, source = ?, operator_note = ?, details = ?, sizes = ?,
-    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, prod_days = ?, install = ?, install_location = ?, design_need = ?, design_sample = ?, size_w = ?, size_h = ?, size_extra = ?, size2_w = ?, size2_h = ?,
+    budget = ?, next_call_at = ?, manager_id = ?, margin = ?, vat_on = ?, discount_on = ?, discount = ?, prod_days = ?, install = ?, install_location = ?, design_need = ?, design_sample = ?, size_w = ?, size_h = ?, size_extra = ?, size2_w = ?, size2_h = ?,
     print_need = ?, print_material = ?, print_width = ?, print_back = ?, cut_need = ?, cut_material = ?, cut_item = ?, cut_thickness = ?, plot_need = ?, plot_material = ?, plot_item = ?, plot_meters = ?, plot_width = ?, print_comment = ?, cut_comment = ?, plot_comment = ?, print_color = ?, print_feature = ?, print_qty = ?, cut_qty = ?, plot_qty = ?, prod_more = ?, size_name = ?, size_more = ? WHERE id = ?`).run(next.client_name, next.company, next.client_type, next.phone, next.service, next.source,
-    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.prod_days ?? null, next.install ?? null, next.install_location || '', next.design_need ?? null, next.design_sample ?? null, next.size_w ?? null, next.size_h ?? null, next.size_extra ?? null, next.size2_w ?? null, next.size2_h ?? null,
+    next.operator_note, next.details, next.sizes, next.budget, next.next_call_at, next.manager_id, next.margin, next.vat_on, next.discount_on, next.discount, next.prod_days ?? null, next.install ?? null, next.install_location || '', next.design_need ?? null, next.design_sample ?? null, next.size_w ?? null, next.size_h ?? null, next.size_extra ?? null, next.size2_w ?? null, next.size2_h ?? null,
     next.print_need ?? null, next.print_material || '', next.print_width ?? null, next.print_back || '', next.cut_need ?? null, next.cut_material || '', next.cut_item || '', next.cut_thickness ?? null,
     next.plot_need ?? null, next.plot_material || '', next.plot_item || '', next.plot_meters ?? null, next.plot_width ?? null, next.print_comment || '', next.cut_comment || '', next.plot_comment || '', next.print_color || '', next.print_feature || '',
     next.print_qty ?? null, next.cut_qty ?? null, next.plot_qty ?? null, next.prod_more || '', next.size_name || '', next.size_more || '', p.id);
@@ -1462,8 +1475,8 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   const name = str(b.name) || [lead.service, lead.company || lead.client_name].filter(Boolean).join(' — ') || `Проект ${base}`;
   const notes = [lead.details, lead.sizes && `Размеры: ${lead.sizes}`, lead.prod_days && `Срок изготовления: ${lead.prod_days} дн.`,
     lead.install === 1 ? 'Установка: да' : lead.install === 0 ? 'Установка: нет' : '', printText(lead), cutText(lead), plotText(lead)].filter(Boolean).join('\n');
-  const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, vat_on, client_name, client_phone, notes, lead_id, location)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(number, name, u.id, lead.margin ?? getSettings().margin, lead.vat_on, client, lead.phone, notes.slice(0, 5000), lead.id, lead.install === 1 ? lead.install_location : '');
+  const { lastInsertRowid } = db.prepare(`INSERT INTO projects (number, name, created_by, margin, vat_on, discount_on, discount, client_name, client_phone, notes, lead_id, location)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(number, name, u.id, lead.margin ?? getSettings().margin, lead.vat_on, lead.discount_on, lead.discount, client, lead.phone, notes.slice(0, 5000), lead.id, lead.install === 1 ? lead.install_location : '');
   const projectId = Number(lastInsertRowid);
   // Калькуляция заявки переносится в проект
   db.prepare(`INSERT INTO project_items (project_id, material_id, price_id, source, name, unit, qty, price, margin, size_w, size_h, pcs)
@@ -2799,7 +2812,7 @@ route('GET', '/api/templates/:id', (req, p) => {
       });
     })(),
     client_type: l.client_type || (l.company ? 'company' : 'private'),
-    total, subtotal: tt.withMargin, vat: tt.vat, vat_on: l.vat_on !== 0 && tt.vat > 0, vat_rate: getSettings().vat,
+    total, discount: tt.discount, subtotal: tt.withMargin, vat: tt.vat, vat_on: l.vat_on !== 0 && tt.vat > 0, vat_rate: getSettings().vat,
     pay_method: l.pay_method || '', pay_percent: l.pay_percent, paid_full: full,
     paid: full ? total : total * (Number(l.pay_percent) || 0) / 100,
     images, receipts: receiptsOf(l.id).map((r) => ({ id: r.id, mime: r.mime, kind: r.kind })),
