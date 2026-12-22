@@ -227,9 +227,6 @@ dialog .buttons { display: flex; justify-content: flex-end; gap: 8px; margin-top
 .pk-meta { color: var(--text-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pk-list .empty { padding: 20px; }
 .pk-foot { padding: 6px 12px; border-top: 1px solid var(--line); background: var(--bg); }
-.pick-row { margin-top: 12px; }
-.pick-row .pick-chosen { flex: 4 1 280px; align-self: center; }
-.pick-row .pick-qty { flex: 0 1 120px; }
 @media (max-width: 800px) {
   .picker-bar { flex-direction: column; }
   .picker-bar select { flex: none; width: 100%; }
@@ -1791,4 +1788,5 @@ button.save-ready { background: #1f7a4d; border-color: #1f7a4d; color: #fff; ani
   .calc-mat button { flex: 1 1 auto; }
 }
 #items input[readonly] { background: var(--bg); color: var(--text-2); }
-#pick-form[hidden], #qty-box[hidden] { display: none; }
+#qty-box[hidden] { display: none; }
+.pick-hint { margin: 0 0 10px; }

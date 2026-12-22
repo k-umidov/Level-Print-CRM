@@ -1227,6 +1227,7 @@
         return { ...o, qty: sqmQty(o) ?? 1 };
       }
       if (target) return { mat_key: target.key, per_unit: 1 };
+      if (mode !== 'manual') return { qty: 1 };   // из списка — одна штука, количество меняется в строке таблицы
       const el = area.querySelector('#q-n'), qty = parseNum(el.value), good = qty > 0 && Number.isFinite(qty);
       el.classList.toggle('invalid', !good);
       if (!good) { errEl.textContent = t('err_mat_qty_required'); el.focus(); return null; }
@@ -1236,9 +1237,9 @@
     let doneAt = 0;   // второй клик двойного нажатия ничего не добавляет
     const targetDone = () => { target = null; doneAt = Date.now(); drawMats(); drawAdd(); };
     body.querySelector('#add-target').addEventListener('click', (e) => { if (e.target.closest('[data-target-off]')) targetDone(); });
-    // Позиция добавлена — курсор в её «штуки» (или в ширину, если размера нет); у материала заказа — в размер или расход на 1 шт
+    // Позиция добавлена — курсор в её «штуки» (или в ширину, если размера нет); у материала заказа — в размер или расход на 1 шт; у остальных — в количество
     const focusSqm = () => {
-      const tr = tbody.querySelector('tr:last-child'), w = tr && tr.querySelector('[data-f="size_w"], [data-f="per"]');
+      const tr = tbody.querySelector('tr:last-child'), w = tr && (tr.querySelector('[data-f="size_w"], [data-f="per"]') || tr.querySelector('[data-f="qty"]'));
       if (!w) return;
       const pcs = tr.querySelector('[data-f="pcs"]'), el = pcs && w.value && !pcs.readOnly ? pcs : w;
       el.focus(); el.select();
@@ -1272,22 +1273,14 @@
       }
       const isBase = mode === 'base';
       area.innerHTML = `
-        <div id="pk"></div>
-        <form id="pick-form" class="row pick-row" novalidate>
-          <div class="pick-chosen"><span class="muted small">${t('selected')}</span><div id="chosen-name" class="muted">${t('nothingSelected')}</div></div>
-          <div id="qty-box"></div>
-          <button class="primary" type="submit">${t('add')}</button>
-        </form>`;
-      drawQty('');
-      area.querySelector('#pick-form').hidden = !!target;   // материал заказа добавляется сразу при нажатии на него
-      area.querySelector('#qty-box').addEventListener('input', (e) => { e.target.classList.remove('invalid'); errEl.textContent = ''; });
-      const chosenEl = area.querySelector('#chosen-name');
+        ${target ? '' : `<p class="muted small pick-hint">${t('calcPickHint')}</p>`}
+        <div id="pk"></div>`;
       const submit = async () => {
         if (Date.now() - doneAt < 600) return;
-        if (!chosen) { errEl.textContent = t('nothingSelected'); return; }
+        if (!chosen) return;
         const { id, unit, name } = chosen, q = readQty(unit, name);
         if (!q) return;
-        if (await addItem({ [isBase ? 'material_id' : 'price_id']: id, ...q })) { if (target) { targetDone(); focusSqm(); return; } drawQty(chosen && chosen.unit); if (isSqm(unit)) focusSqm(); else picker.focus(); }
+        if (await addItem({ [isBase ? 'material_id' : 'price_id']: id, ...q })) { if (target) targetDone(); focusSqm(); }
       };
       picker = mountPicker(area.querySelector('#pk'), {
         items: isBase ? materials : prices,
@@ -1296,14 +1289,10 @@
         placeholder: t(isBase ? 'searchMaterial' : 'searchPrice'),
         onChoose: (x, go, picked) => {
           chosen = x;
-          chosenEl.className = x ? '' : 'muted';
-          chosenEl.textContent = x ? `${titleWithSize(x)} — ${priceText(x)} / ${x.unit}` : t('nothingSelected');
-          drawQty(x && x.unit);
           errEl.textContent = '';
-          if (go || (picked && target)) submit();
+          if (go || picked) submit();
         },
       });
-      area.querySelector('#pick-form').addEventListener('submit', (ev) => { ev.preventDefault(); submit(); });
     };
     body.querySelectorAll('[data-mode]').forEach((b) => b.addEventListener('click', () => { mode = b.dataset.mode; drawAdd(); picker?.focus(); }));
 
