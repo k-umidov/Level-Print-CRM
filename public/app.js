@@ -153,6 +153,7 @@
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/>',
     bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
+    chart: '<path d="M4 4v16h16"/><path d="M8.5 16v-4M13 16V8M17.5 16v-6"/>',
     settings: '<path d="M10.3 4.3c.4-1.8 3-1.8 3.4 0a1.7 1.7 0 0 0 2.6 1.1c1.5-.9 3.3.8 2.4 2.4a1.7 1.7 0 0 0 1 2.5c1.8.5 1.8 3 0 3.5a1.7 1.7 0 0 0-1 2.5c.9 1.6-.9 3.4-2.4 2.4a1.7 1.7 0 0 0-2.6 1.1c-.4 1.8-3 1.8-3.4 0a1.7 1.7 0 0 0-2.6-1.1c-1.5.9-3.3-.8-2.4-2.4a1.7 1.7 0 0 0-1-2.5c-1.8-.5-1.8-3 0-3.5a1.7 1.7 0 0 0 1-2.5c-.9-1.6.9-3.4 2.4-2.4a1.7 1.7 0 0 0 2.6-1.1"/><circle cx="12" cy="12" r="3"/>',
   };
   const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
@@ -227,6 +228,7 @@
             ${has('template') ? link('template', 'template', 'folder', 'navTemplate') : ''}
             ${has('calc') ? link('calc', 'calc', 'calc', 'navCalc') : ''}
             ${has('clients') ? link('clients', 'clients', 'users', 'navClients') : ''}
+            ${has('analytics') ? link('analytics', 'analytics', 'chart', 'navAnalytics') : ''}
             ${has('materials') ? link('materials', 'materials', 'layers', 'navMaterials') : ''}
             ${has('pricelist') ? link('pricelist', 'pricelist', 'price', 'navPrice') : ''}
             ${isAdmin() ? link('admin', 'admin', 'settings', 'navAdmin') : ''}
@@ -4215,6 +4217,386 @@ ${plotFieldsHtml(lead, dis)}
     });
   }
 
+  // ---------- Анализ клиентов ----------
+  // Сервер отдаёт все обращения и заказы (GET /api/analytics), фильтры, итоги и сортировки считаются здесь — сразу, без ожидания.
+  // Даты: заказ и сумма — по дате оплаты, отказ — по дате отказа, обращение — по дате создания.
+  const AN_TABS = ['overview', 'services', 'clients', 'lost', 'sources', 'managers'];
+  const AN_PERIODS = ['30', '90', '365', 'all', 'custom'];
+  const AN_SEGMENTS = ['loyal', 'new', 'single', 'risk', 'gone', 'none'];
+  const anView = { period: '365', from: '', to: '', service: '', manager: '', type: '', source: '', q: '', segment: '', abc: '', debt: false, sort: {} };
+  const DAY = 864e5;
+  const anDate = (s) => (s ? new Date(String(s).replace(' ', 'T') + 'Z').getTime() : 0);
+  const dayText = (ms) => new Date(ms).toLocaleDateString('ru-RU');
+  const shortNum = (n) => {
+    for (const [v, k] of [[1e9, 'anBln'], [1e6, 'anMln'], [1e3, 'anThs']]) if (Math.abs(n) >= v) return `${(n / v).toLocaleString('ru-RU', { maximumFractionDigits: n / v >= 100 ? 0 : 1 })} ${t(k)}`;
+    return fmt(n);
+  };
+  const pctOf = (a, b) => (b ? Math.round(a / b * 100) : 0);
+  const anPct = (a, b) => (b ? `${pctOf(a, b)}%` : '—');
+
+  function anRange() {
+    const now = new Date();
+    const endToday = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).getTime();
+    if (anView.period === 'all') return { from: 0, to: Infinity };
+    if (anView.period === 'custom') {
+      const day = (v) => { const [y, m, d] = v.split('-').map(Number); return new Date(y, m - 1, d); };
+      const ready = (v) => v >= '2000';   // пока год не дописан (0002, 0020…), дата не учитывается
+      let from = ready(anView.from) ? day(anView.from).getTime() : 0, to = ready(anView.to) ? day(anView.to).getTime() + DAY : endToday;
+      if (from >= to) [from, to] = [to - DAY, from + DAY];   // даты перепутаны местами
+      return { from, to };
+    }
+    return { from: endToday - Number(anView.period) * DAY, to: endToday };
+  }
+  const anSum = (list, k = 'total') => list.reduce((s, r) => s + r[k], 0);
+  // Итоги набора строк за период
+  function anStats(rows, { from, to }) {
+    const inside = (ms) => ms >= from && ms < to;
+    const won = rows.filter((r) => r.status === 'won' && inside(r.closedAt));
+    const lost = rows.filter((r) => r.status === 'lost' && inside(r.closedAt));
+    const asked = rows.filter((r) => inside(r.createdAt));
+    const sum = anSum(won), paid = anSum(won, 'paid');
+    return { won, lost, asked, sum, paid, debt: Math.max(0, sum - paid), avg: won.length ? Math.round(sum / won.length) : 0, conv: won.length + lost.length ? won.length / (won.length + lost.length) : null };
+  }
+  // Группа клиента: сколько заказов за всё время и как давно был последний
+  function anSegment(orders, days) {
+    if (!orders) return 'none';
+    if (days > 365) return 'gone';
+    if (days > 180) return 'risk';
+    if (orders >= 2) return 'loyal';
+    return days <= 90 ? 'new' : 'single';
+  }
+  // Таблица с сортировкой: по заголовку на компьютере, списком «Сортировать» на телефоне
+  function anTable(id, cols, rows, { empty = t('noResults'), click = null, first = '' } = {}) {
+    const st = anView.sort[id] ||= { k: first || cols.find((c) => c.num).k, dir: -1 };
+    const col = cols.find((c) => c.k === st.k) || cols[0];
+    const sorted = [...rows].sort((a, b) => { const x = col.val(a), y = col.val(b); return (typeof x === 'string' ? x.localeCompare(y, 'ru') : x - y) * st.dir; });
+    return `<div class="an-sort"><label for="as-${id}">${t('anSort')}</label><select id="as-${id}" data-an-sort="${id}">
+        ${cols.filter((c) => c.sort !== false).map((c) => (c.num ? [-1, 1] : [1, -1]).map((d) => `<option value="${c.k}:${d}" ${st.k === c.k && st.dir === d ? 'selected' : ''}>${esc(c.label)} ${t(c.num ? (d < 0 ? 'anDesc' : 'anAsc') : (d > 0 ? 'anAZ' : 'anZA'))}</option>`).join('')).join('')}</select></div>
+      <div class="table-wrap"><table class="table m-cards an-table">
+      <thead><tr>${cols.map((c) => `<th class="${c.num ? 'num' : ''}" ${st.k === c.k ? `aria-sort="${st.dir > 0 ? 'ascending' : 'descending'}"` : ''}>${c.sort === false ? esc(c.label) : `<button type="button" class="an-th" data-an-th="${id}:${c.k}">${esc(c.label)}<i aria-hidden="true">${st.k === c.k ? (st.dir > 0 ? '↑' : '↓') : ''}</i></button>`}</th>`).join('')}</tr></thead>
+      <tbody>${sorted.length ? sorted.map((r) => `<tr ${click ? `class="click" tabindex="0" data-an-row="${esc(click(r))}"` : ''}>${cols.map((c, i) => `<td class="${i ? '' : 'm-title'} ${c.num ? 'num' : ''}" ${i ? `data-label="${esc(c.label)}"` : ''}>${c.html(r)}</td>`).join('')}</tr>`).join('') : `<tr><td colspan="${cols.length}" class="empty">${empty}</td></tr>`}</tbody>
+    </table></div>`;
+  }
+  // Горизонтальные полосы: длина — доля от самого большого значения, число подписано всегда
+  const anBars = (list, empty = t('anNoData')) => {
+    const max = Math.max(1, ...list.map((x) => x.v));
+    return list.length ? `<div class="an-bars">${list.map((x) => `<button type="button" class="an-bar" data-an-open="${esc(x.open)}" title="${esc(x.name)}: ${esc(x.text)}">
+      <span class="an-bar-name">${esc(x.name)}</span><span class="an-bar-val"><b>${esc(x.text)}</b>${x.sub ? ` <span class="muted small">${esc(x.sub)}</span>` : ''}</span>
+      <span class="an-track"><i style="width:${x.v ? Math.max(1, x.v / max * 100) : 0}%"></i></span></button>`).join('')}</div>` : `<div class="empty">${empty}</div>`;
+  };
+  // Список заказов, из которых сложилось число
+  function anOrders(title, rows) {
+    const dlg = document.getElementById('dialog');
+    const list = [...rows].sort((a, b) => (b.closedAt || b.createdAt) - (a.closedAt || a.createdAt));
+    const shown = list.slice(0, 300);
+    dlg.classList.add('an-dialog');
+    dlg.innerHTML = `<form method="dialog"><div class="an-dlg-head"><h2>${esc(title)}</h2><button class="icon" value="cancel" aria-label="${esc(t('close'))}">×</button></div>
+      <div class="muted small an-dlg-sum">${t('anOrdersN', { n: list.length })} · ${money(anSum(list))}</div>
+      <div class="an-orders">${shown.map((r) => `<a class="an-order" href="#/${r.id ? 'lead/' + Number(r.id) : 'project/' + Number(r.project_id)}">
+        <span><b>${r.id ? leadNo(r.id) : esc(r.number)}</b> ${esc(r.c.title)}</span><b class="nowrap">${r.total ? money(r.total) : '—'}</b>
+        <span class="muted small">${esc(r.service || '—')} · ${dayText(r.closedAt || r.createdAt)}</span><span>${r.reason ? `<span class="tag lead-lost">${t('lost_' + r.reason)}</span>` : statusTag(r.status)}</span>
+        ${r.comment ? `<span class="muted small an-order-note">${esc(r.comment)}</span>` : ''}</a>`).join('') || `<div class="empty">${t('anNoData')}</div>`}</div>
+      ${list.length > shown.length ? `<div class="muted small">${t('anFirstN', { n: shown.length })}</div>` : ''}</form>`;
+    dlg.querySelectorAll('a').forEach((a) => a.addEventListener('click', () => dlg.close()));
+    dlg.addEventListener('close', () => dlg.classList.remove('an-dialog'), { once: true });
+    dlg.showModal();
+  }
+  // Столбцы по времени: до 45 дней — по дням, до 26 месяцев — по месяцам, дольше — по годам
+  function anTimeline(won, range) {
+    if (!won.length) return { html: `<div class="empty">${t('anNoData')}</div>`, sets: [], peak: '' };
+    const from = Number.isFinite(range.from) && range.from > 0 ? range.from : Math.min(...won.map((r) => r.closedAt));
+    const to = Number.isFinite(range.to) ? range.to - 1 : Date.now();
+    const a = new Date(from), z = new Date(to), days = (to - from) / DAY;
+    const months = (z.getFullYear() - a.getFullYear()) * 12 + z.getMonth() - a.getMonth() + 1;
+    const mode = days <= 45 ? 'd' : months <= 26 ? 'm' : 'y';
+    const id = (d) => (mode === 'd' ? `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}` : mode === 'm' ? `${d.getFullYear()}-${d.getMonth()}` : `${d.getFullYear()}`);
+    const step = (d) => (mode === 'd' ? new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1) : mode === 'm' ? new Date(d.getFullYear(), d.getMonth() + 1, 1) : new Date(d.getFullYear() + 1, 0, 1));
+    const names = t('anMonths').split(' ');
+    const buckets = [], at = new Map();
+    for (let d = mode === 'd' ? new Date(a.getFullYear(), a.getMonth(), a.getDate()) : mode === 'm' ? new Date(a.getFullYear(), a.getMonth(), 1) : new Date(a.getFullYear(), 0, 1); d <= z; d = step(d)) {
+      const b = { rows: [], short: mode === 'd' ? String(d.getDate()) : mode === 'm' ? names[d.getMonth()] : String(d.getFullYear()), year: mode === 'm' && (d.getMonth() === 0 || !buckets.length) ? d.getFullYear() : '',
+        full: mode === 'd' ? dayText(d) : mode === 'm' ? `${names[d.getMonth()]} ${d.getFullYear()}` : String(d.getFullYear()) };
+      buckets.push(b); at.set(id(d), b);
+    }
+    for (const r of won) at.get(id(new Date(r.closedAt)))?.rows.push(r);
+    const max = Math.max(1, ...buckets.map((b) => anSum(b.rows)));
+    // Круглая верхняя граница шкалы
+    const p = 10 ** Math.floor(Math.log10(max)), top = [1, 1.5, 2, 3, 4, 5, 6, 8, 10].map((x) => x * p).find((x) => x >= max) || max;
+    // Подписи: не чаще 16 на экран, на телефоне — через одну; январь с годом виден всегда
+    const skip = Math.ceil(buckets.length / 16), jan = Math.max(0, buckets.findIndex((b, i) => i && b.year));
+    if (jan && jan <= 2) buckets[0].year = '';
+    const label = (b, i) => ((i - jan) % skip ? `<span class="an-col-name">&nbsp;${mode === 'm' ? '<small>&nbsp;</small>' : ''}</span>` : `<span class="an-col-name ${(i - jan) / skip % 2 ? 'an-odd' : ''}">${b.short}${mode === 'm' ? `<small>${b.year || '&nbsp;'}</small>` : ''}</span>`);
+    // Лучший период выделен цветом и подписан, остальные столбцы светлее
+    const best = buckets.filter((b) => b.rows.length).length > 1 ? buckets.findIndex((b) => anSum(b.rows) === max) : -1;
+    const peak = best < 0 ? '' : `${t('anPeak_' + mode)}: <b>${esc(buckets[best].full)}</b> — ${shortNum(max)} ${t('currency')}`;
+    return { sets: buckets, peak, html: `<div class="an-chart" role="group" aria-label="${esc(t('anTimeTitle'))}"><div class="an-axis" aria-hidden="true">${[1, .5, 0].map((k) => `<span>${k ? shortNum(top * k) : 0}</span>`).join('')}</div>
+      <div class="an-cols">${buckets.map((b, i) => { const s = anSum(b.rows); return `<button type="button" class="an-col ${best < 0 || i === best ? 'top' : ''}" data-an-time="${i}" aria-label="${esc(b.full)}: ${esc(money(s))}, ${esc(t('anOrdersN', { n: b.rows.length }))}"><span class="an-col-box">${i === best ? `<em>${shortNum(s)}</em>` : ''}<i style="height:${s ? Math.max(3, s / top * 100) : 0}%"></i></span>${label(b, i)}</button>`; }).join('')}</div>
+      <div class="an-tip" hidden></div></div>` };
+  }
+
+  async function viewAnalytics(tab) {
+    if (!AN_TABS.includes(tab)) tab = 'overview';
+    const data = await api('GET', '/api/analytics');
+    const now = Date.now();
+    const cl = new Map(data.clients.map((c) => [c.key, { ...c, all: [] }]));
+    const rows = data.rows.map((r) => ({ ...r, createdAt: anDate(r.created), closedAt: anDate(r.closed), c: cl.get(r.client) }));
+    // Группы клиентов считаются по всей истории, а не только за выбранный период
+    for (const r of rows) if (r.status === 'won') r.c.all.push(r);
+    for (const c of cl.values()) {
+      c.last = c.all.length ? Math.max(...c.all.map((r) => r.closedAt)) : 0;
+      c.days = c.last ? Math.max(0, Math.floor((now - c.last) / DAY)) : 0;
+      c.segment = anSegment(c.all.length, c.days);
+    }
+    const uniq = (f) => [...new Set(rows.map(f).filter(Boolean))];
+    const groupName = (g) => t('sg_' + g);
+    const services = uniq((r) => r.group).sort((a, b) => (a === 'other') - (b === 'other') || groupName(a).localeCompare(groupName(b)));
+    const managers = uniq((r) => r.manager).sort((a, b) => a.localeCompare(b)), sources = uniq((r) => r.source);
+    const srcName = (s) => (s ? t('src_' + s) : t('anUnknown'));
+    const opt = (v, cur, name) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(name)}</option>`;
+    // Выбранного сотрудника или услуги больше нет в данных — снимаем фильтр
+    if (!services.includes(anView.service)) anView.service = '';
+    if (!managers.includes(anView.manager)) anView.manager = '';
+    if (!sources.includes(anView.source)) anView.source = '';
+    const main = shell('analytics', `
+      <div class="page-head"><div><h1>${t('anTitle')}</h1><div class="muted">${t('anHint')}</div></div></div>
+      <div class="card an-filters">
+        <div class="an-periods" role="group" aria-label="${esc(t('period'))}">${AN_PERIODS.map((p) => `<button type="button" data-an-period="${p}" class="${anView.period === p ? 'on' : ''}" aria-pressed="${anView.period === p}">${t('anP_' + p)}</button>`).join('')}</div>
+        <div class="an-dates" ${anView.period === 'custom' ? '' : 'hidden'}>
+          <div><label for="an-from">${t('anFrom')}</label><input type="date" id="an-from" value="${esc(anView.from)}"></div>
+          <div><label for="an-to">${t('anTo')}</label><input type="date" id="an-to" value="${esc(anView.to)}"></div>
+        </div>
+        <div class="an-selects">
+          <div><label for="an-service">${t('service')}</label><select id="an-service" data-an-f="service">${opt('', anView.service, t('anAll'))}${services.map((g) => opt(g, anView.service, groupName(g))).join('')}</select></div>
+          <div><label for="an-type">${t('clientType')}</label><select id="an-type" data-an-f="type">${opt('', anView.type, t('anAll'))}${['company', 'private'].map((x) => opt(x, anView.type, t('clientType_' + x))).join('')}</select></div>
+          <div><label for="an-source">${t('source')}</label><select id="an-source" data-an-f="source">${opt('', anView.source, t('anAll'))}${sources.map((s) => opt(s, anView.source, srcName(s))).join('')}</select></div>
+          <div><label for="an-manager">${t('manager')}</label><select id="an-manager" data-an-f="manager">${opt('', anView.manager, t('anAll'))}${managers.map((m) => opt(m, anView.manager, m)).join('')}</select></div>
+          <button type="button" id="an-reset" hidden>${t('anReset')}</button>
+        </div>
+      </div>
+      <div class="tabs an-tabs">${AN_TABS.map((x) => `<a href="#/analytics/${x}" class="${x === tab ? 'on' : ''}" ${x === tab ? 'aria-current="page"' : ''}>${t('anTab_' + x)}</a>`).join('')}</div>
+      <div id="an-body"></div>`);
+    const body = main.querySelector('#an-body');
+    let opens = {}, timeline = [];
+
+    const draw = () => {
+      const range = anRange();
+      const base = rows.filter((r) => (!anView.service || r.group === anView.service) && (!anView.manager || r.manager === anView.manager) && (!anView.type || r.type === anView.type) && (!anView.source || r.source === anView.source));
+      const S = anStats(base, range);
+      const len = range.to - range.from;
+      const P = range.from > 0 && Number.isFinite(len) ? anStats(base, { from: range.from - len, to: range.from }) : null;
+      opens = { won: [t('anOrders'), S.won], lost: [t('anTab_lost'), S.lost], asked: [t('anAsked'), S.asked], debt: [t('clientDebt'), S.won.filter((r) => r.total - r.paid > 0)] };
+      // Разрезы: услуга, источник, менеджер — считаются одинаково
+      const split = (keyOf, nameOf, pre) => {
+        const m = new Map();
+        const at = (r) => { const k = keyOf(r); if (!m.has(k)) m.set(k, { k, name: nameOf(k), won: [], lost: [], asked: [] }); return m.get(k); };
+        for (const kind of ['won', 'lost', 'asked']) for (const r of S[kind]) at(r)[kind].push(r);
+        const list = [...m.values()].map((x) => ({ ...x, sum: anSum(x.won), avg: x.won.length ? Math.round(anSum(x.won) / x.won.length) : 0, conv: x.won.length + x.lost.length ? x.won.length / (x.won.length + x.lost.length) : -1 }));
+        for (const x of list) opens[pre + ':' + x.k] = [x.name, [...new Set([...x.won, ...x.lost, ...x.asked])]];
+        return list;
+      };
+      const splitTable = (id, label, list) => anTable(id, [
+        { k: 'name', label, html: (r) => `<b>${esc(r.name)}</b>`, val: (r) => r.name },
+        { k: 'asked', label: t('anAsked'), num: true, html: (r) => fmt(r.asked.length), val: (r) => r.asked.length },
+        { k: 'won', label: t('anOrders'), num: true, html: (r) => fmt(r.won.length), val: (r) => r.won.length },
+        { k: 'sum', label: t('statRevenue'), num: true, html: (r) => `<b>${money(r.sum)}</b>`, val: (r) => r.sum },
+        { k: 'share', label: t('anShare'), num: true, html: (r) => anPct(r.sum, S.sum), val: (r) => r.sum },
+        { k: 'avg', label: t('clientAvg'), num: true, html: (r) => (r.avg ? money(r.avg) : '—'), val: (r) => r.avg },
+        { k: 'lost', label: t('anTab_lost'), num: true, html: (r) => fmt(r.lost.length), val: (r) => r.lost.length },
+        { k: 'conv', label: t('anConv'), num: true, html: (r) => (r.conv < 0 ? '—' : Math.round(r.conv * 100) + '%'), val: (r) => r.conv },
+      ], list, { first: 'sum', click: (r) => `${id}:${r.k}` });
+      const byService = split((r) => r.group, groupName, 'services');
+      const bySum = (l) => [...l].sort((a, b) => b.sum - a.sum || b.won.length - a.won.length);
+      const delta = (cur, prev) => {
+        if (!P || !prev) return '';
+        const d = Math.round((cur - prev) / prev * 100);
+        return `<span class="an-delta ${d > 0 ? 'up' : d < 0 ? 'down' : ''}">${d > 0 ? '▲ +' : d < 0 ? '▼ −' : '= '}${fmt(Math.abs(d))}% <span class="muted">${t('anVsPrev')}</span></span>`;
+      };
+      const tile = (label, value, sub, open, extra = '') => `<${open ? `button type="button" data-an-open="${open}"` : 'div'} class="stat ${open ? 'stat-btn' : ''} ${extra}"><span class="muted">${label}</span><b class="stat-money">${value}</b><span class="muted small">${sub || '&nbsp;'}</span></${open ? 'button' : 'div'}>`;
+      const buyers = new Map();
+      for (const r of S.won) { if (!buyers.has(r.c)) buyers.set(r.c, []); buyers.get(r.c).push(r); }
+      const lostSum = anSum(S.lost), lostKnown = S.lost.filter((r) => r.total > 0).length;
+      const reasons = () => {
+        const m = new Map();
+        for (const r of S.lost) { if (!m.has(r.reason)) m.set(r.reason, []); m.get(r.reason).push(r); }
+        return [...m].map(([k, l]) => { opens['reason:' + k] = [t('lost_' + k), l]; return { name: t('lost_' + k), v: l.length, text: String(l.length), sub: `${anPct(l.length, S.lost.length)}${anSum(l) ? ' · ' + shortNum(anSum(l)) + ' ' + t('currency') : ''}`, open: 'reason:' + k }; }).sort((a, b) => b.v - a.v);
+      };
+      let html = '';
+
+      if (tab === 'overview') {
+        const best = bySum(byService)[0], often = [...byService].sort((a, b) => b.won.length - a.won.length)[0], why = reasons()[0];
+        const segs = (k) => [...cl.values()].filter((c) => c.segment === k && c.all.some((r) => base.includes(r)));
+        const risk = segs('risk'), top = [...buyers].map(([c, l]) => [c, anSum(l)]).sort((a, b) => b[1] - a[1])[0];
+        const facts = [
+          best && best.sum > 0 && t('anFactBest', { s: `<b>${esc(best.name)}</b>`, p: pctOf(best.sum, S.sum), m: money(best.sum) }),
+          often && often.won.length > 0 && often !== best && t('anFactOften', { s: `<b>${esc(often.name)}</b>`, n: often.won.length }),
+          top && top[1] > 0 && t('anFactTop', { s: `<a href="#/client/${encodeURIComponent(top[0].key)}">${esc(top[0].title)}</a>`, p: pctOf(top[1], S.sum) }),
+          why && t('anFactLost', { s: `<b>${esc(why.name)}</b>`, n: why.v, a: S.lost.length }),
+          risk.length > 0 && t('anFactRisk', { n: `<b>${risk.length}</b>` }) + ` <button type="button" class="link" data-an-seg-go="risk">${t('anShow')}</button>`,
+        ].filter(Boolean);
+        // Путь обращений, созданных в этом периоде: что с ними стало к сегодняшнему дню
+        const ag = (r) => r.status === 'agreed' || r.status === 'won';
+        const steps = [['anStepAsk', S.asked], ['anStepCalc', S.asked.filter((r) => ag(r) || r.total > 0)], ['anStepAgree', S.asked.filter(ag)], ['anStepWon', S.asked.filter((r) => r.status === 'won')]];
+        steps.forEach(([k, l], i) => { opens['step:' + i] = [t(k), l]; });
+        const tl = anTimeline(S.won, range); timeline = tl.sets;
+        html = `<div class="stats stats-4">
+            ${tile(t('statRevenue'), money(S.sum), delta(S.sum, P?.sum), 'won')}
+            ${tile(t('anOrders'), fmt(S.won.length), delta(S.won.length, P?.won.length), 'won')}
+            ${tile(t('clientAvg'), money(S.avg), delta(S.avg, P?.avg))}
+            ${tile(t('anConv'), S.conv == null ? '—' : Math.round(S.conv * 100) + '%', t('anConvHint', { w: S.won.length, a: S.won.length + S.lost.length }))}
+            ${tile(t('clientPaid'), money(S.paid), anPct(S.paid, S.sum) === '—' ? '' : t('anOfSum', { p: pctOf(S.paid, S.sum) }))}
+            ${tile(t('clientDebt'), money(S.debt), t('clientDebtOrders', { n: opens.debt[1].length }), 'debt', S.debt ? 'stat-debt' : '')}
+            ${tile(t('statClients'), fmt(buyers.size), t('anRepeat', { n: [...buyers.keys()].filter((c) => c.all.length > 1).length }))}
+            ${tile(t('anTab_lost'), fmt(S.lost.length), lostSum ? t('anLostSum', { s: money(lostSum) }) : '', 'lost')}
+          </div>
+          ${facts.length ? `<div class="card an-facts"><h2>${t('anFacts')}</h2><ul>${facts.map((x) => `<li>${x}</li>`).join('')}</ul></div>` : ''}
+          <div class="card an-time"><div class="an-time-head"><h2>${t('anTimeTitle')}</h2><span class="muted small">${tl.peak}</span></div>${tl.html}</div>
+          <div class="an-two">
+            <div class="card"><h2>${t('anTopServices')}</h2>${anBars(bySum(byService).filter((x) => x.won.length).slice(0, 8).map((x) => ({ name: x.name, v: x.sum, text: money(x.sum), sub: anPct(x.sum, S.sum), open: 'services:' + x.k })))}</div>
+            <div class="card"><h2>${t('anFunnel')}</h2><p class="muted small an-note">${t('anFunnelHint')}</p>${anBars(S.asked.length ? steps.map(([k, l], i) => ({ name: t(k), v: l.length, text: String(l.length), sub: anPct(l.length, S.asked.length), open: 'step:' + i })) : [])}</div>
+          </div>`;
+      } else if (tab === 'services') {
+        html = `<div class="an-two">
+            <div class="card"><h2>${t('anBySum')}</h2>${anBars(bySum(byService).filter((x) => x.won.length).map((x) => ({ name: x.name, v: x.sum, text: money(x.sum), sub: anPct(x.sum, S.sum), open: 'services:' + x.k })))}</div>
+            <div class="card"><h2>${t('anByCount')}</h2>${anBars([...byService].filter((x) => x.asked.length).sort((a, b) => b.asked.length - a.asked.length).map((x) => { opens['asked:' + x.k] = [x.name, x.asked]; return { name: x.name, v: x.asked.length, text: String(x.asked.length), sub: anPct(x.asked.length, S.asked.length), open: 'asked:' + x.k }; }))}</div>
+          </div>
+          <div class="card"><h2>${t('anTab_services')}</h2><p class="muted small an-note">${t('anServicesHint')}</p>${splitTable('services', t('service'), byService)}</div>`;
+      } else if (tab === 'sources') {
+        html = `<div class="card"><h2>${t('anTab_sources')}</h2><p class="muted small an-note">${t('anClickHint')}</p>${splitTable('sources', t('source'), split((r) => r.source, srcName, 'sources'))}</div>`;
+      } else if (tab === 'managers') {
+        html = `<div class="card"><h2>${t('anTab_managers')}</h2><p class="muted small an-note">${t('anClickHint')}</p>${splitTable('managers', t('manager'), split((r) => r.manager, (m) => m || t('notAssigned'), 'managers'))}</div>`;
+      } else if (tab === 'lost') {
+        const cols = [
+          { k: 'client', label: t('client'), html: (r) => `<b>${leadNo(r.id)}</b> ${esc(r.c.title)}`, val: (r) => r.c.title },
+          { k: 'service', label: t('service'), html: (r) => esc(r.service || '—'), val: (r) => r.service },
+          { k: 'reason', label: t('lostReason'), html: (r) => `<span class="tag lead-lost">${t('lost_' + r.reason)}</span>`, val: (r) => t('lost_' + r.reason) },
+          { k: 'comment', label: t('anComment'), sort: false, html: (r) => `<span class="an-comment">${esc(r.comment || '—')}</span>`, val: () => '' },
+          { k: 'manager', label: t('manager'), html: (r) => esc(r.manager || '—'), val: (r) => r.manager },
+          { k: 'total', label: t('colTotal'), num: true, html: (r) => (r.total ? money(r.total) : '—'), val: (r) => r.total },
+          { k: 'date', label: t('anDate'), num: true, html: (r) => dayText(r.closedAt), val: (r) => r.closedAt },
+        ];
+        const svc = byService.filter((x) => x.lost.length).sort((a, b) => b.lost.length - a.lost.length);
+        for (const x of svc) opens['lostsvc:' + x.k] = [x.name, x.lost];
+        html = `<div class="stats">
+            ${tile(t('anTab_lost'), fmt(S.lost.length), delta(S.lost.length, P?.lost.length).replace(/ (up|down)"/, '"'), 'lost')}
+            ${tile(t('anLostShare'), anPct(S.lost.length, S.won.length + S.lost.length), t('anLostOf', { a: S.won.length + S.lost.length }))}
+            ${tile(t('anLostMoney'), money(lostSum), t('anLostKnown', { n: lostKnown, a: S.lost.length }))}
+          </div>
+          <div class="an-two">
+            <div class="card"><h2>${t('anReasons')}</h2>${anBars(reasons(), t('anNoLost'))}</div>
+            <div class="card"><h2>${t('anLostServices')}</h2>${anBars(svc.map((x) => ({ name: x.name, v: x.lost.length, text: String(x.lost.length), sub: t('anLostRate', { p: pctOf(x.lost.length, x.won.length + x.lost.length) }), open: 'lostsvc:' + x.k })), t('anNoLost'))}</div>
+          </div>
+          <div class="card"><h2>${t('anLostList')}</h2>${anTable('lost', cols, S.lost, { first: 'date', empty: t('anNoLost'), click: (r) => 'lead:' + r.id })}</div>`;
+      } else {
+        // Клиенты: у кого в периоде есть заказ, отказ или обращение
+        const m = new Map();
+        for (const r of new Set([...S.won, ...S.lost, ...S.asked])) { if (!m.has(r.c)) m.set(r.c, { c: r.c, won: [], other: [] }); m.get(r.c)[r.status === 'won' && S.won.includes(r) ? 'won' : 'other'].push(r); }
+        let list = [...m.values()].map((x) => {
+          const cnt = {}; for (const r of x.won.length ? x.won : x.other) cnt[r.group] = (cnt[r.group] || 0) + 1;
+          const sum = anSum(x.won);
+          return { ...x, sum, debt: Math.max(0, sum - anSum(x.won, 'paid')), avg: x.won.length ? Math.round(sum / x.won.length) : 0, fav: Object.entries(cnt).sort((a, b) => b[1] - a[1]).map(([g]) => groupName(g))[0] || '' };
+        }).sort((a, b) => b.sum - a.sum);
+        // ABC: A — клиенты, которые дают первые 80% суммы, B — следующие 15%, C — остальные
+        let acc = 0;
+        for (const x of list) { x.abc = !x.sum ? '' : acc < S.sum * .8 ? 'A' : acc < S.sum * .95 ? 'B' : 'C'; acc += x.sum; }
+        const count = (f) => list.filter(f).length;
+        const segN = Object.fromEntries(AN_SEGMENTS.map((s) => [s, count((x) => x.c.segment === s)]));
+        const abcN = ['A', 'B', 'C'].map((k) => [k, list.filter((x) => x.abc === k)]);
+        const total = list.length;
+        const q = anView.q;
+        list = list.filter((x) => (!anView.segment || x.c.segment === anView.segment) && (!anView.abc || x.abc === anView.abc) && (!anView.debt || x.debt > 0));
+        list = searchList(list, q, (x) => `${x.c.title} ${x.c.name} ${x.c.phone} ${telHref(x.c.phone)}`);
+        for (const x of list) opens['client:' + x.c.key] = [x.c.title, [...x.won, ...x.other]];
+        const cols = [
+          { k: 'client', label: t('client'), html: (x) => `<b>${esc(x.c.title)}</b>${x.c.name ? `<div class="muted small">${esc(x.c.name)}</div>` : ''}`, val: (x) => x.c.title },
+          { k: 'segment', label: t('anSegment'), html: (x) => `<span class="tag an-seg-${x.c.segment}">${t('anSeg_' + x.c.segment)}</span>`, val: (x) => AN_SEGMENTS.indexOf(x.c.segment) },
+          { k: 'abc', label: 'ABC', html: (x) => (x.abc ? `<b>${x.abc}</b>` : '—'), val: (x) => x.abc || 'Z' },
+          { k: 'orders', label: t('anOrders'), num: true, html: (x) => fmt(x.won.length), val: (x) => x.won.length },
+          { k: 'sum', label: t('statRevenue'), num: true, html: (x) => (x.sum ? `<b>${money(x.sum)}</b>` : '—'), val: (x) => x.sum },
+          { k: 'avg', label: t('clientAvg'), num: true, html: (x) => (x.avg ? money(x.avg) : '—'), val: (x) => x.avg },
+          { k: 'debt', label: t('clientDebt'), num: true, html: (x) => (x.debt ? `<span class="an-debt">${money(x.debt)}</span>` : '—'), val: (x) => x.debt },
+          { k: 'fav', label: t('anFav'), html: (x) => esc(x.fav || '—'), val: (x) => x.fav },
+          { k: 'days', label: t('anLastOrder'), num: true, html: (x) => (x.c.last ? `<span title="${dayText(x.c.last)}">${x.c.days ? t('anDaysAgo', { n: x.c.days }) : t('anToday')}</span>` : '—'), val: (x) => (x.c.last ? x.c.days : 1e6) },
+        ];
+        html = `<div class="card"><h2>${t('anSegments')}</h2><p class="muted small an-note">${t('anSegmentsHint')}</p>
+            <div class="an-segs">${AN_SEGMENTS.map((s) => `<button type="button" class="an-seg ${anView.segment === s ? 'on' : ''}" data-an-seg="${s}" aria-pressed="${anView.segment === s}"><b>${segN[s]}</b><span>${t('anSeg_' + s)}</span><span class="muted small">${t('anSegHint_' + s)}</span></button>`).join('')}</div></div>
+          <div class="card"><h2>${t('anAbc')}</h2><p class="muted small an-note">${t('anAbcHint')}</p>
+            <div class="an-segs an-abc">${abcN.map(([k, l]) => `<button type="button" class="an-seg ${anView.abc === k ? 'on' : ''}" data-an-abc="${k}" aria-pressed="${anView.abc === k}"><b>${k}</b><span>${t('anClientsN', { n: l.length })}</span><span class="muted small">${money(anSum(l, 'sum'))} · ${anPct(anSum(l, 'sum'), S.sum)}</span></button>`).join('')}</div></div>
+          <div class="card"><div class="toolbar">
+              <input id="an-q" type="search" value="${esc(q)}" placeholder="${esc(t('anSearch'))}" aria-label="${esc(t('search'))}">
+              <label class="check"><input type="checkbox" id="an-debt" ${anView.debt ? 'checked' : ''}> ${t('anOnlyDebt')}</label>
+              ${anView.segment || anView.abc || anView.debt || q ? `<button type="button" id="an-all">${t('anShowAll')}</button>` : ''}
+            </div>
+            <div class="muted small an-note">${t('anFound', { n: list.length, a: total })}</div>
+            ${anTable('clients', cols, list, { first: 'sum', click: (x) => 'client:' + x.c.key })}</div>`;
+      }
+      body.innerHTML = html;
+      main.querySelector('#an-reset').hidden = !(anView.service || anView.manager || anView.type || anView.source || anView.period !== '365');
+      main.querySelector('.an-dates').hidden = anView.period !== 'custom';
+      main.querySelectorAll('[data-an-period]').forEach((b) => { b.classList.toggle('on', b.dataset.anPeriod === anView.period); b.setAttribute('aria-pressed', b.dataset.anPeriod === anView.period); });
+    };
+    draw();
+
+    const openRow = (key) => {
+      const [kind, ...rest] = key.split(':'), id = rest.join(':');
+      if (kind === 'lead') { location.hash = '#/lead/' + Number(id); return; }
+      // Покупатель — его профиль; кто ещё не покупал — список обращений
+      if (kind === 'client' && cl.get(id)?.buyer) { location.hash = '#/client/' + encodeURIComponent(id); return; }
+      if (opens[key]) anOrders(...opens[key]);
+    };
+    main.addEventListener('click', (e) => {
+      const el = (sel) => e.target.closest(sel);
+      let x;
+      if ((x = el('[data-an-period]'))) {
+        if (x.dataset.anPeriod === 'custom' && anView.period !== 'custom' && !anView.from) {
+          // Свои даты начинаем с того, что было выбрано
+          const iso = (ms) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+          const r = anRange(); anView.from = iso(r.from || Math.min(now, ...rows.map((y) => y.createdAt))); anView.to = iso(now);
+          main.querySelector('#an-from').value = anView.from; main.querySelector('#an-to').value = anView.to;
+        }
+        anView.period = x.dataset.anPeriod; draw();
+      } else if (el('#an-reset')) {
+        Object.assign(anView, { period: '365', from: '', to: '', service: '', manager: '', type: '', source: '' });
+        main.querySelectorAll('[data-an-f]').forEach((s) => { s.value = ''; }); draw();
+      } else if ((x = el('[data-an-th]'))) {
+        const [id, k] = x.dataset.anTh.split(':'), st = anView.sort[id], num = x.closest('th').classList.contains('num');
+        anView.sort[id] = st.k === k ? { k, dir: -st.dir } : { k, dir: num ? -1 : 1 };
+        draw(); body.querySelector(`[data-an-th="${id}:${k}"]`)?.focus();
+      } else if ((x = el('[data-an-seg]'))) { anView.segment = anView.segment === x.dataset.anSeg ? '' : x.dataset.anSeg; draw(); body.querySelector(`[data-an-seg="${x.dataset.anSeg}"]`)?.focus(); }
+      else if ((x = el('[data-an-abc]'))) { anView.abc = anView.abc === x.dataset.anAbc ? '' : x.dataset.anAbc; draw(); body.querySelector(`[data-an-abc="${x.dataset.anAbc}"]`)?.focus(); }
+      else if ((x = el('[data-an-seg-go]'))) { Object.assign(anView, { segment: x.dataset.anSegGo, abc: '', debt: false, q: '', period: 'all' }); location.hash = '#/analytics/clients'; }
+      else if (el('#an-all')) { Object.assign(anView, { segment: '', abc: '', debt: false, q: '' }); draw(); }
+      else if ((x = el('[data-an-time]'))) { const b = timeline[x.dataset.anTime]; if (b?.rows.length) anOrders(b.full, b.rows); }
+      else if ((x = el('[data-an-open]'))) { if (opens[x.dataset.anOpen]) anOrders(...opens[x.dataset.anOpen]); }
+      else if ((x = el('[data-an-row]')) && !el('a')) openRow(x.dataset.anRow);
+    });
+    main.addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.matches('[data-an-row]')) openRow(e.target.dataset.anRow); });
+    main.addEventListener('change', (e) => {
+      const el = e.target;
+      if (el.dataset.anF) { anView[el.dataset.anF] = el.value; draw(); }
+      else if (el.dataset.anSort) { const [k, d] = el.value.split(':'); anView.sort[el.dataset.anSort] = { k, dir: Number(d) }; draw(); body.querySelector(`[data-an-sort="${el.dataset.anSort}"]`)?.focus(); }
+      else if (el.id === 'an-from' || el.id === 'an-to') { anView[el.id.slice(3)] = el.value; draw(); }
+      else if (el.id === 'an-debt') { anView.debt = el.checked; draw(); body.querySelector('#an-debt')?.focus(); }
+    });
+    main.addEventListener('input', (e) => {
+      if (e.target.id !== 'an-q') return;
+      anView.q = e.target.value; const pos = e.target.selectionStart; draw();
+      const f = body.querySelector('#an-q'); f.focus(); f.setSelectionRange(pos, pos);
+    });
+    // Подсказка над столбцом (мышь и клавиатура)
+    const tip = (e) => {
+      const box = body.querySelector('.an-tip'), c = e.target.closest?.('[data-an-time]');
+      if (!box) return;
+      if (!c || e.type === 'focusout') { box.hidden = true; return; }
+      const b = timeline[c.dataset.anTime], wrap = box.parentElement.getBoundingClientRect(), r = c.getBoundingClientRect();
+      box.innerHTML = `<b>${money(anSum(b.rows))}</b><span>${esc(b.full)} · ${t('anOrdersN', { n: b.rows.length })}</span>`;
+      box.hidden = false;
+      box.style.top = Math.max(-34, c.querySelector('i').getBoundingClientRect().top - wrap.top - box.offsetHeight - (c.querySelector('em') ? 24 : 6)) + 'px';
+      box.style.left = Math.max(0, Math.min(wrap.width - box.offsetWidth, r.left - wrap.left + r.width / 2 - box.offsetWidth / 2)) + 'px';
+    };
+    body.addEventListener('mouseover', tip); body.addEventListener('focusin', tip); body.addEventListener('focusout', tip);
+    body.addEventListener('mouseleave', () => { const b = body.querySelector('.an-tip'); if (b) b.hidden = true; });
+  }
+
   // ---------- Профиль ----------
   async function viewProfile() {
     const u = state.user;
@@ -5002,7 +5384,7 @@ ${plotFieldsHtml(lead, dis)}
   // ---------- Маршрутизация ----------
   // Какой раздел нужен для страницы
   const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^design(-order)?(\/|$)/.test(h) ? 'design' : /^print(-order)?(\/|$)/.test(h) ? 'print' : /^cut(-order)?(\/|$)/.test(h) ? 'cut' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
-    : h === 'callcenter' ? 'callcenter' : h === 'clients' || /^client\//.test(h) ? 'clients' : /^template(\/\d+)?$/.test(h) ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
+    : h === 'callcenter' ? 'callcenter' : h === 'clients' || /^client\//.test(h) ? 'clients' : /^analytics(\/\w+)?$/.test(h) ? 'analytics' : /^template(\/\d+)?$/.test(h) ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
@@ -5033,6 +5415,7 @@ ${plotFieldsHtml(lead, dis)}
       else if (h === 'done') { await viewDone(); markSeen('done'); }
       else if (h === 'clients') await viewClients();
       else if (/^client\/.+/.test(h)) await viewClient(decodeURIComponent(h.slice(7)));
+      else if (/^analytics(\/\w+)?$/.test(h)) await viewAnalytics(h.split('/')[1]);
       else if (h === 'calc') await viewCalculator();
       else if (/^template\/\d+$/.test(h)) await viewTemplateSheet(Number(h.split('/')[1]));
       else if (h === 'template') await viewTemplate();

@@ -572,7 +572,7 @@ const SECTIONS = {
   designer: ['design'],
 };
 // calc — отдельный калькулятор для быстрого расчёта (только интерфейс, данные хранятся в браузере сотрудника)
-const ALL_SECTIONS = ['callcenter', 'leads', 'design', 'print', 'cut', 'projects', 'template', 'calc', 'clients', 'materials', 'pricelist', 'admin'];
+const ALL_SECTIONS = ['callcenter', 'leads', 'design', 'print', 'cut', 'projects', 'template', 'calc', 'clients', 'analytics', 'materials', 'pricelist', 'admin'];
 const isFull = (u) => FULL_POSITIONS.includes(u.position);
 const sectionsOf = (u) => (isFull(u) ? ALL_SECTIONS : SECTIONS[u.position] || []);
 const canSection = (u, sec) => sectionsOf(u).includes(sec);
@@ -2839,6 +2839,58 @@ function buildClients() {
 function offerFirstImage(offer) {
   try { const o = JSON.parse(offer || '{}') || {}; const im = (o.images || []).find((x) => x && !x.hidden && x.photo_id); return im ? Number(String(im.photo_id).replace(/\D/g, '')) || null : null; } catch { return null; }
 }
+
+// ---------- Анализ клиентов ----------
+// Услугу в заказе пишут вручную, на двух языках и по-разному («Баннер», «Banner») — для отчётов собираем в группы.
+// Сам текст заказа не меняется. Берётся услуга, названная первой; печать и монтаж — если другой услуги нет.
+const SERVICE_GROUPS = [
+  ['sign', /вывеск|viv[ei]sk|vyvesk|peshlavha/],
+  ['letters', /об[ъь]?[её]мн|букв|hajmli|harf/],
+  ['lightbox', /лайт\s*-?\s*бокс|светов\S* короб|la[iy]t\s*-?\s*bo(ks|x)|lightbox/],
+  ['stand', /ролл?\s*-?\s*ап|стенд|паук|roll?\s*-?\s*[au]p|stend|x\s*-\s*banner/],
+  ['banner', /бан+ер|ban+er/],
+  ['wide', /широкоформат|keng\s*format/],
+  ['oracal', /[ао]р[ао]кал|пл[её]нк|винил|[ao]r[ao][kc]al|pl[yi]onka|vinil/],
+  ['plate', /табличк|tablichk/],
+  ['car', /авто(?!мат)|брендир|avto(?!mat)|brendla/],
+  ['poly', /полиграф|визитк|листовк|буклет|флаер|каталог|poligraf|vizitk|varaqa|buklet|flayer|katalog/],
+];
+const SERVICE_FALLBACK = [['wide', /печат|bosma|chop\s*et/], ['install', /монтаж|установк|montaj|o['ʻ‘’`]?rnat/]];
+function serviceGroup(text) {
+  const v = String(text || '').toLowerCase();
+  let best = '', at = Infinity;
+  for (const [key, re] of SERVICE_GROUPS) { const m = re.exec(v); if (m && m.index < at) { best = key; at = m.index; } }
+  return best || SERVICE_FALLBACK.find(([, re]) => re.test(v))?.[0] || 'other';
+}
+// Все обращения и заказы одной строкой каждый: фильтры, сортировки и итоги считает страница.
+// Суммы и ключ клиента — те же, что в «Базе клиентов» (buildClients).
+route('GET', '/api/analytics', (req) => {
+  requireSection(req, 'analytics');
+  const settings = getSettings();
+  const clients = new Map(), rows = [];
+  for (const c of buildClients()) {
+    clients.set(c.key, { key: c.key, title: c.company || c.name || c.phone || '—', name: c.company ? c.name : '', phone: c.phone, type: c.type, buyer: true });
+    for (const o of c.list) {
+      const total = Math.round(o.total);
+      rows.push({ id: o.lead_id, project_id: o.project_id, number: o.project_number, client: c.key, type: c.type, service: o.service || '', group: serviceGroup(o.service), source: o.source || '',
+        manager: o.manager, status: 'won', created: '', closed: o.at, total, paid: Math.min(total, Math.round(o.paid)) });
+    }
+  }
+  const created = new Map(db.prepare('SELECT id, created_at FROM leads').all().map((l) => [l.id, l.created_at]));
+  for (const r of rows) r.created = created.get(r.id) || r.closed;
+  // Обращения без оплаты: в работе и отказы (новые — первыми, поэтому имя клиента — из последнего обращения)
+  for (const l of db.prepare(`SELECT l.id, l.client_name, l.company, l.client_type, l.phone, l.service, l.source, l.status, l.lost_reason, l.lost_comment, l.created_at, l.updated_at, l.closed_at, m.name AS manager_name
+      FROM leads l LEFT JOIN users m ON m.id = l.manager_id WHERE l.status != 'won' ORDER BY l.id DESC`).all()) {
+    const key = phoneKey(l.phone).length >= 7 ? 'p' + phoneKey(l.phone) : 'n' + String(l.client_name || l.company || '').trim().toLowerCase();
+    const type = l.client_type || (l.company ? 'company' : 'private');
+    if (!clients.has(key)) clients.set(key, { key, title: l.company || l.client_name || l.phone || '—', name: l.company ? l.client_name : '', phone: l.phone, type, buyer: false });
+    rows.push({ id: l.id, project_id: null, number: '', client: key, type: clients.get(key).type, service: l.service, group: serviceGroup(l.service), source: l.source || '',
+      manager: l.manager_name || '', status: l.status, created: l.created_at, closed: l.status === 'lost' ? l.closed_at || l.updated_at || l.created_at : '',
+      total: Math.round(calcTotals('leads', l.id, settings).total), paid: 0,
+      ...(l.status === 'lost' ? { reason: l.lost_reason || 'other', comment: l.lost_comment || '' } : {}) });
+  }
+  return { clients: [...clients.values()], rows };
+});
 
 // ---------- Шаблон проекта ----------
 // Менеджер видит шаблоны своих заказов, руководство — все
