@@ -2,6 +2,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
+const { pipeline } = require('node:stream/promises');
 const crypto = require('node:crypto');
 const { DatabaseSync } = require('node:sqlite');
 
@@ -534,7 +535,11 @@ async function readBody(req) {
   return data;
 }
 // Отдать файл: если он пропал или занят во время чтения, обрывается только этот ответ, а не весь сайт
-const pipeFile = (file, res) => fs.createReadStream(file).on('error', (err) => { console.error('file:', err.message); res.destroy(); }).pipe(res);
+const pipeFile = (file, res) => {
+  const rs = fs.createReadStream(file).on('error', (err) => { console.error('file:', err.message); res.destroy(); });
+  res.on('close', () => rs.destroy());   // скачивание прервали — файл закрывается
+  rs.pipe(res);
+};
 const str = (v, max = 200) => String(v ?? '').trim().slice(0, max);
 function num(v, { min = 0 } = {}) {
   const n = Number(String(v ?? '').replace(/\s/g, '').replace(',', '.'));
@@ -870,7 +875,63 @@ const DOWNLOAD_EXT = { [CDR_MIME]: '.cdr', [AI_MIME]: '.ai' };
 // Настоящий CDR: старые версии — контейнер RIFF с меткой CDR, новые (X4 и выше) — ZIP-архив
 const isCdr = (buf) => (buf.subarray(0, 4).toString('latin1') === 'RIFF' && /^cdr/i.test(buf.subarray(8, 11).toString('latin1')))
   || buf.subarray(0, 4).toString('latin1') === 'PK\x03\x04';
-const DESIGN_MAX = 50 * 1024 * 1024;   // файлы CorelDRAW бывают большими
+// Файлы дизайна — без ограничения размера: пишутся сразу на диск (в памяти сервера не собираются).
+// Большой файл браузер присылает частями (POST /api/upload-part), затем обычный запрос с заголовком X-Upload-Id
+// забирает собранный файл. Так загрузку не обрывают ограничения хостинга на размер и время одного запроса.
+const PART_RE = /^tmp-\d+-[a-f0-9]{32}\.part$/;
+const diskError = (err) => (['ENOSPC', 'EDQUOT'].includes(err && err.code) ? new HttpError(507, 'disk_full') : err);
+const dropFile = (file) => { try { fs.rmSync(file, { force: true }); } catch {} };
+const partPath = (u, id) => {
+  if (!/^[a-f0-9]{32}$/.test(id)) throw new HttpError(400, 'bad_file');
+  return path.join(UPLOADS, `tmp-${u.id}-${id}.part`);
+};
+const writeStream = async (req, file, opts) => {
+  try { await pipeline(req, fs.createWriteStream(file, opts)); } catch (err) { throw diskError(err); }
+};
+route('POST', '/api/upload-part', async (req) => {
+  const u = requireUser(req);
+  if (!canProcessLeads(u) && !canDesign(u)) throw new HttpError(403, 'forbidden');
+  const q = new URL(req.url, 'http://x').searchParams;
+  const offset = Number(q.get('offset'));
+  if (!Number.isSafeInteger(offset) || offset < 0) throw new HttpError(400, 'bad_file');
+  const id = q.get('id') || crypto.randomBytes(16).toString('hex');
+  const file = partPath(u, id);
+  if (q.get('id')) {
+    // Повтор той же части после обрыва связи пишется на то же место
+    if (!fs.existsSync(file) || offset > fs.statSync(file).size) throw new HttpError(409, 'upload_lost');
+  } else if (offset) throw new HttpError(400, 'bad_file');
+  try { await writeStream(req, file, offset ? { flags: 'r+', start: offset } : {}); } catch (err) {
+    if (err instanceof HttpError) dropFile(file);   // места нет — сразу освобождаем
+    throw err;
+  }
+  return { id };
+});
+// Принять файл дизайна: { path, size, head } — временный файл, дальше его забирает keepUpload
+async function receiveFile(req, u) {
+  const id = String(req.headers['x-upload-id'] || '');
+  const file = partPath(u, id || crypto.randomBytes(16).toString('hex'));
+  try {
+    if (id) {
+      if (!fs.existsSync(file)) throw new HttpError(409, 'upload_lost');
+      if (fs.statSync(file).size !== Number(req.headers['x-upload-size'])) throw new HttpError(409, 'upload_lost');
+    } else await writeStream(req, file);
+    const { size } = fs.statSync(file);
+    if (!size) throw new HttpError(400, 'bad_file');
+    const head = Buffer.alloc(16), fd = fs.openSync(file, 'r');
+    try { fs.readSync(fd, head, 0, 16, 0); } finally { fs.closeSync(fd); }
+    return { path: file, size, head };
+  } catch (err) { dropFile(file); throw err; }
+}
+const keepUpload = (up, name) => fs.renameSync(up.path, path.join(UPLOADS, name));
+// Недогруженные файлы старше суток удаляются
+const cleanParts = () => {
+  try {
+    for (const f of fs.readdirSync(UPLOADS)) {
+      const full = path.join(UPLOADS, f);
+      if (PART_RE.test(f) && Date.now() - fs.statSync(full).mtimeMs > 864e5) dropFile(full);
+    }
+  } catch (err) { console.error('parts:', err.message); }
+};
 route('POST', '/api/projects/:id/photos', async (req, p) => {
   const u = requireSection(req, 'projects');
   const pr = db.prepare('SELECT stage FROM projects WHERE id = ?').get(p.id);
@@ -884,21 +945,15 @@ route('POST', '/api/projects/:id/photos', async (req, p) => {
   if (purpose === 'design' && /\.ai$/i.test(uploadName(req))) mime = AI_MIME;
   const ext = (purpose === 'design' ? DESIGN_TYPES : PHOTO_TYPES)[mime];
   if (!ext) throw new HttpError(415, purpose === 'design' ? 'bad_design' : 'bad_image');
-  const maxSize = purpose === 'design' ? DESIGN_MAX : 15 * 1024 * 1024;
-  const chunks = [];
-  let size = 0;
-  for await (const chunk of req) {
-    size += chunk.length;
-    if (size > maxSize) throw new HttpError(413, purpose === 'design' ? 'design_too_large' : 'too_large');
-    chunks.push(chunk);
-  }
-  if (!size) throw new HttpError(400, 'bad_image');
-  const data = Buffer.concat(chunks);
-  if (mime === 'application/pdf' && data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(415, 'bad_design');
-  if (mime === CDR_MIME && !isCdr(data)) throw new HttpError(415, 'bad_design');
-  if (mime === AI_MIME && !isAi(data)) throw new HttpError(415, 'bad_design');
   const fileName = `p${p.id}-${crypto.randomBytes(8).toString('hex')}${ext}`;
-  fs.writeFileSync(path.join(UPLOADS, fileName), data);
+  if (purpose === 'design') {
+    const up = await receiveFile(req, u);
+    try {
+      checkDesignHead(mime, up.head);
+      if (!db.prepare('SELECT 1 FROM projects WHERE id = ?').get(p.id)) throw new HttpError(404, 'not_found');
+      keepUpload(up, fileName);
+    } catch (err) { dropFile(up.path); throw err; }
+  } else fs.writeFileSync(path.join(UPLOADS, fileName), await readUpload(req, 15 * 1024 * 1024));
   let original = '';
   try { original = decodeURIComponent(String(req.headers['x-file-name'] || '')); } catch {}
   if (purpose === 'design') projectEvent(p.id, u.id, 'design', original.slice(0, 200));
@@ -2122,15 +2177,14 @@ const commentFor = (l, kind) => String((kind === 'cutter' ? l.design_comment_cut
 // (без клиента): что договорились, размеры, срок, пример дизайна. Этапы у дизайнера:
 // new — новый → kp — дизайн для КП (картинки сразу попадают в КП заказа) → final — финальный дизайн (CorelDRAW) → done — готов.
 const DESIGN_FLOW = { new: ['kp'], kp: ['final'], final: ['done'], done: [] };
-const DESIGN_FILE_MAX = 50 * 1024 * 1024;
 // Пример дизайна: картинки, PDF, CorelDRAW и другие файлы (неизвестные типы только скачиваются)
 const INLINE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'application/pdf'];
-async function readUpload(req, max, tooLarge = 'too_large') {
+async function readUpload(req, max) {
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
     size += chunk.length;
-    if (size > max) throw new HttpError(413, tooLarge);
+    if (size > max) throw new HttpError(413, 'too_large');
     chunks.push(chunk);
   }
   if (!size) throw new HttpError(400, 'bad_file');
@@ -2138,15 +2192,24 @@ async function readUpload(req, max, tooLarge = 'too_large') {
 }
 const uploadName = (req) => { try { return decodeURIComponent(String(req.headers['x-file-name'] || '')).slice(0, 200); } catch { return ''; } };
 // Сохранить файл дизайна (пример или финальный); тип проверяется по содержимому для PDF и CDR
-function saveDesignFile(req, data, leadId, kind, u) {
+const checkDesignHead = (mime, head) => {
+  if ((mime === 'application/pdf' && head.subarray(0, 5).toString('latin1') !== '%PDF-')
+    || (mime === CDR_MIME && !isCdr(head)) || (mime === AI_MIME && !isAi(head))) throw new HttpError(415, 'bad_design');
+};
+// check — повторная проверка после загрузки: пока большой файл шёл, заказ мог измениться
+function saveDesignFile(req, up, leadId, kind, u, check) {
+  try {
+    if (check) check();
+    return storeDesignFile(req, up, leadId, kind, u);
+  } catch (err) { dropFile(up.path); throw err; }
+}
+function storeDesignFile(req, up, leadId, kind, u) {
   const original = uploadName(req);
   let mime = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   if (/\.cdr$/i.test(original)) mime = CDR_MIME;
   if (/\.ai$/i.test(original)) mime = AI_MIME;
   let ext = DESIGN_TYPES[mime];
-  if (mime === 'application/pdf' && data.subarray(0, 5).toString('latin1') !== '%PDF-') throw new HttpError(415, 'bad_design');
-  if (mime === CDR_MIME && !isCdr(data)) throw new HttpError(415, 'bad_design');
-  if (mime === AI_MIME && !isAi(data)) throw new HttpError(415, 'bad_design');
+  checkDesignHead(mime, up.head);
   if (!ext) {
     // Финальный дизайн — только CorelDRAW, Illustrator, PDF или картинка; пример — любой файл (скачивается)
     if (kind === 'final') throw new HttpError(415, 'bad_design_final');
@@ -2155,7 +2218,7 @@ function saveDesignFile(req, data, leadId, kind, u) {
     mime = 'application/octet-stream';
   }
   const file = `d${leadId}-${crypto.randomBytes(8).toString('hex')}${ext}`;
-  fs.writeFileSync(path.join(UPLOADS, file), data);
+  keepUpload(up, file);
   const { lastInsertRowid } = db.prepare('INSERT INTO lead_design_files (lead_id, kind, file, mime, original_name, uploaded_by) VALUES (?, ?, ?, ?, ?, ?)')
     .run(leadId, kind, file, mime, original, u.id);
   return Number(lastInsertRowid);
@@ -2346,8 +2409,11 @@ route('POST', '/api/design/:id/final', async (req, p) => {
   if (lead.design_status !== 'final') throw new HttpError(409, 'bad_stage');
   const target = new URL(req.url, 'http://x').searchParams.get('target') || '';
   if (!targetsOf(lead).includes(target)) throw new HttpError(409, 'design_target_required');
-  const data = await readUpload(req, DESIGN_FILE_MAX, 'design_too_large');
-  const id = saveDesignFile(req, data, lead.id, 'final', u);
+  const id = saveDesignFile(req, await receiveFile(req, u), lead.id, 'final', u, () => {
+    const now = designLead(req, p.id).lead;
+    if (now.design_status !== 'final') throw new HttpError(409, 'bad_stage');
+    if (!targetsOf(now).includes(target)) throw new HttpError(409, 'design_target_required');
+  });
   db.prepare('UPDATE lead_design_files SET target = ? WHERE id = ?').run(target, id);
   leadEvent(lead.id, u.id, 'design_final', uploadName(req));
   return { id };
@@ -2468,8 +2534,9 @@ route('POST', '/api/leads/:id/design-files', async (req, p) => {
   if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
   const lead = getLead(p.id);
   if (lead.status === 'won' || lead.status === 'lost') throw new HttpError(409, 'lead_closed');
-  const data = await readUpload(req, DESIGN_FILE_MAX, 'design_too_large');
-  const id = saveDesignFile(req, data, lead.id, 'sample', u);
+  const id = saveDesignFile(req, await receiveFile(req, u), lead.id, 'sample', u, () => {
+    if (['won', 'lost'].includes(getLead(p.id).status)) throw new HttpError(409, 'lead_closed');
+  });
   syncSampleToOffer(lead.id);
   return { id };
 });
@@ -2633,9 +2700,8 @@ route('POST', '/api/lead-notes/:id/files', async (req, p) => {
   const u = requireUser(req);
   const n = db.prepare('SELECT * FROM lead_notes WHERE id = ?').get(p.id);
   if (!n || n.user_id !== u.id) throw new HttpError(404, 'not_found');
-  if (Date.now() - Date.parse(n.created_at.replace(' ', 'T') + 'Z') > 30 * 60 * 1000) throw new HttpError(409, 'note_closed');
-  const data = await readUpload(req, DESIGN_FILE_MAX, 'design_too_large');
-  const fid = saveDesignFile(req, data, n.lead_id, 'extra', u);
+  if (Date.now() - Date.parse(n.created_at.replace(' ', 'T') + 'Z') > 12 * 36e5) throw new HttpError(409, 'note_closed');   // большие файлы загружаются долго
+  const fid = saveDesignFile(req, await receiveFile(req, u), n.lead_id, 'extra', u, () => getLead(n.lead_id));
   db.prepare('UPDATE lead_design_files SET note_id = ? WHERE id = ?').run(n.id, fid);
   // Событие — чтобы у получателя загорелся значок
   leadEvent(n.lead_id, u.id, 'note_file', n.kind === 'to_prod' ? n.target : 'design');
@@ -3042,7 +3108,7 @@ async function handle(req, res) {
   const pathname = new URL(req.url, 'http://x').pathname;
   if (!pathname.startsWith('/api/')) return serveStatic(req, res);
   // Запросы, меняющие данные, принимаем только как JSON — это защищает от подделки форм с чужих сайтов
-  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos|final-receipt|design-files)$/.test(pathname) || /^\/api\/design\/\d+\/(kp|final)$/.test(pathname) || /^\/api\/work\/\d+\/result$/.test(pathname) || /^\/api\/lead-notes\/\d+\/files$/.test(pathname) || /^\/api\/leads\/\d+\/install-photos$/.test(pathname) || pathname === '/api/profile/avatar' || pathname === '/api/tmp-file');
+  const isPhotoUpload = req.method === 'POST' && (/^\/api\/projects\/\d+\/(photos|receipts)$/.test(pathname) || /^\/api\/leads\/\d+\/(receipts|photos|final-receipt|design-files)$/.test(pathname) || /^\/api\/design\/\d+\/(kp|final)$/.test(pathname) || /^\/api\/work\/\d+\/result$/.test(pathname) || /^\/api\/lead-notes\/\d+\/files$/.test(pathname) || /^\/api\/leads\/\d+\/install-photos$/.test(pathname) || pathname === '/api/profile/avatar' || pathname === '/api/tmp-file' || pathname === '/api/upload-part');
   if (req.method !== 'GET' && !isPhotoUpload && !(req.headers['content-type'] || '').includes('application/json')) {
     return send(res, 415, { error: 'json_only' });
   }
@@ -3113,4 +3179,9 @@ db.exec(`
 const cleanSessions = () => db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());
 cleanSessions();
 setInterval(cleanSessions, 36e5).unref();
+cleanParts();
+setInterval(cleanParts, 36e5).unref();
+// Большой файл может идти дольше 5 минут; вместо общего срока — обрыв, если 2 минуты нет никакого обмена
+server.requestTimeout = 0;
+server.timeout = 120000;
 server.listen(PORT, () => console.log(`LevelPrint CRM: http://localhost:${PORT}`));

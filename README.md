@@ -81,7 +81,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 - The request's calculation, margin, VAT and commercial offer are copied into the project and **locked**: the price and the offer cannot change in the project, and later edits of the offer in the request do not affect it.
 - Tabs: calculation (read-only), payment, client, project info (address, map link, current location, description, photos) and commercial offer. The offer tab is always present; if no offer was prepared for the request, it says so.
 - **Work stages:** Order accepted → Design → Print → Assembly → Installation → Done.
-- **Project design (optional):** layouts are uploaded as images, PDF or **CorelDRAW (.cdr)** files, up to 50 MB. CorelDRAW files download under their original name.
+- **Project design (optional):** layouts are uploaded as images, PDF or **CorelDRAW (.cdr)** files of any size (large files are sent in parts). CorelDRAW files download under their original name.
 - **Completion rules.** A project can be finished when:
   1. at least one photo of the finished result is uploaded;
   2. the project is paid in full (if the client prepaid less than 100%, the final receipt is uploaded in the project).

@@ -509,16 +509,14 @@
         try {
           const isPdf = f.type === 'application/pdf' || /\.pdf$/i.test(f.name);
           const isCdr = /\.cdr$/i.test(f.name), isAi = /\.ai$/i.test(f.name);
-          if (f.size > 50 * 1024 * 1024) throw Object.assign(new Error('design_too_large'), { code: 'design_too_large' });
           const file = isPdf || isCdr || isAi ? f : await shrinkImage(f);
           const type = isCdr ? 'application/x-coreldraw' : isAi ? 'application/postscript' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
-          const res = await fetch(`/api/projects/${id}/photos`, { method: 'POST', headers: { 'Content-Type': type, 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'design' }, body: file });
-          if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
+          await sendDesignFile(`/api/projects/${id}/photos`, { 'Content-Type': type, 'X-File-Name': encodeURIComponent(f.name), 'X-Photo-Purpose': 'design' }, file, (p) => { st.textContent = `${t('uploading', { n: i + 1, total: files.length })} ${p}%`; });
           ok++;
         } catch (err) { toast(errText(err), true); }
       }
       if (ok) toast(t('designUploaded', { n: ok }));
-      route();
+      if (st.isConnected) route();
     });
     main.querySelector('.design-files')?.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-del-design]');
@@ -3471,7 +3469,7 @@ ${plotFieldsHtml(lead, dis)}
       const files = [...e.target.files]; e.target.value = '';
       if (!(await saveWork(true, false))) return;
       await uploadDesignFiles(`/api/leads/${id}/design-files`, files, wForm.querySelector('#ds-sample-status'));
-      route();
+      if (wForm.isConnected) route();   // пока шёл большой файл, могли открыть другую страницу
     });
     wForm?.addEventListener('click', async (e) => {
       const del = e.target.closest('[data-del-sample]');
@@ -4446,17 +4444,60 @@ ${plotFieldsHtml(lead, dis)}
     : f === 'process' ? ['kp', 'final'].includes(d.design_status) : d.design_status === 'done');
   const designTag = (s) => `<span class="tag ${s === 'done' ? 'ok' : s === 'new' ? 'lead-new' : 'lead-in_work'}">${t('dst_' + s)}</span>`;
   // Загрузка файлов дизайна: картинки для КП уменьшаются, остальные (CorelDRAW, PDF и т. д.) — как есть
+  // Файл дизайна любого размера: больше 8 МБ — частями (обрыв связи — часть повторяется), с показом процентов
+  const PART = 8 * 1024 * 1024;
+  let bigUploads = 0;
+  // Пока файл загружается, браузер спросит перед закрытием страницы
+  window.addEventListener('beforeunload', (e) => { if (bigUploads) e.preventDefault(); });
+  function postFile(url, headers, body, onSent) {
+    return new Promise((done, bad) => {
+      const x = new XMLHttpRequest();
+      x.open('POST', url);
+      for (const [k, v] of Object.entries(headers)) x.setRequestHeader(k, v);
+      if (onSent) x.upload.onprogress = (e) => onSent(e.loaded);
+      x.onload = () => {
+        let d = null;
+        try { d = JSON.parse(x.responseText); } catch {}
+        if (x.status === 200 && d) return done(d);
+        bad(Object.assign(new Error('upload'), { code: d && d.error, retry: !(d && d.error) }));
+      };
+      x.onerror = x.onabort = () => bad(Object.assign(new Error('upload'), { code: 'upload_failed', retry: true }));
+      x.send(body);
+    });
+  }
+  async function sendDesignFile(url, headers, file, show) {
+    const pct = (n) => show(Math.min(100, Math.floor(n / file.size * 100)));
+    bigUploads++;
+    try {
+      if (file.size <= PART) return await postFile(url, headers, file, pct);
+      let id = '';
+      for (let at = 0; at < file.size; at += PART) {
+        for (let n = 0; ; n++) {
+          try {
+            id = (await postFile(`/api/upload-part?offset=${at}${id ? '&id=' + id : ''}`, { 'Content-Type': 'application/octet-stream' }, file.slice(at, at + PART), (s) => pct(at + s))).id;
+            break;
+          } catch (err) {
+            if (!err.retry || n >= 5) throw Object.assign(err, { code: err.code || 'upload_failed' });
+            await new Promise((r) => { setTimeout(r, 1500 * (n + 1)); });
+          }
+        }
+      }
+      return await postFile(url, { ...headers, 'X-Upload-Id': id, 'X-Upload-Size': String(file.size) }, null);
+    } catch (err) { throw Object.assign(err, { code: err.code || 'upload_failed' }); } finally { bigUploads--; }
+  }
   async function uploadDesignFiles(url, files, st, { shrink = false } = {}) {
     let ok = 0;
     for (const [i, f] of files.entries()) {
       if (st) st.textContent = t('designUploading', { i: i + 1, n: files.length });
       try {
-        if (f.size > 50 * 1024 * 1024) throw Object.assign(new Error('design_too_large'), { code: 'design_too_large' });
         const isCdr = /\.cdr$/i.test(f.name), isAi = /\.ai$/i.test(f.name), isPdf = !isAi && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name));
         const file = shrink && !isCdr && !isAi && !isPdf ? await shrinkImage(f) : f;
         const type = isCdr ? 'application/x-coreldraw' : isAi ? 'application/postscript' : isPdf ? 'application/pdf' : (file.type || 'application/octet-stream');
-        const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': type, 'X-File-Name': encodeURIComponent(f.name) }, body: file });
-        if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
+        const headers = { 'Content-Type': type, 'X-File-Name': encodeURIComponent(f.name) };
+        if (shrink) {
+          const res = await fetch(url, { method: 'POST', headers, body: file });
+          if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
+        } else await sendDesignFile(url, headers, file, (p) => { if (st) st.textContent = `${t('designUploading', { i: i + 1, n: files.length })} ${p}%`; });
         ok++;
       } catch (err) { toast(errText(err), true); }
     }
@@ -4517,7 +4558,7 @@ ${plotFieldsHtml(lead, dis)}
         if (files.length) await uploadDesignFiles(`/api/lead-notes/${r.id}/files`, files, box.querySelector('.note-status'));
         toast(t('noteSent'));
         refreshBadge();
-        route();
+        if (box.isConnected) route();
       } catch (ex) { b.disabled = false; err.textContent = errText(ex); }
     });
   }
@@ -4818,7 +4859,7 @@ ${plotFieldsHtml(lead, dis)}
     main.querySelectorAll('.fin-input').forEach((inp) => inp.addEventListener('change', async (e) => {
       const files = [...e.target.files]; e.target.value = '';
       await uploadDesignFiles(`/api/design/${d.id}/final?target=${inp.dataset.target}`, files, inp.closest('.fin-target').querySelector('.fin-status'));
-      route();
+      if (inp.isConnected) route();
     }));
   }
 
