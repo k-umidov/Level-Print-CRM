@@ -1899,3 +1899,4 @@ dialog.an-dialog { width: min(680px, 94vw); }
 #items input[readonly] { cursor: not-allowed; }
 .service-off { color: var(--red); margin: 8px 0 0; }
 .segment label:has(input:disabled:not(:checked)) { opacity: .55; cursor: not-allowed; }
+.prod-save { display: grid; gap: 10px; }

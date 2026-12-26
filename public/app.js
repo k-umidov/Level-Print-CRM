@@ -2860,37 +2860,35 @@
           <div class="plot-item">${plotItemHtml(lead, null, dis)}</div>
           ${qtyHtml('plot', lead, dis)}`;
   const prodFormHtml = (lead, dis) => {
-    // «Добавить материал»: пока заказ меняется — ещё один материал в самом заказе;
-    // после оплаты — форма, которая сразу уходит печатнику / фрезеровщику
-    const editable = !dis, canSend = !editable && lead.design_status && lead.status === 'won' && !lead.project_done;
+    // «Добавить материал» — ещё один материал в самом заказе. У оплаченного заказа (до завершения) — кнопка «Сохранить» внизу
+    const editable = !dis;
     const extra = (sec) => `<div class="mat-list" data-mats="${sec}"></div>
-          ${editable || canSend ? `<div class="extra-send" data-extra="${sec}"><button type="button" class="mat-add" ${editable ? 'data-mat-add' : 'data-extra-send'}="${sec}">+ ${t('matAdd')}</button></div>` : ''}
+          ${editable ? `<div class="extra-send"><button type="button" class="mat-add" data-mat-add="${sec}">+ ${t('matAdd')}</button></div>` : ''}
           ${commentHtml(sec, lead, dis)}`;
-    // Заказ уже оплачен, а услуга не была выбрана — её всё равно можно добавить
-    const later = (sec) => (canSend && lead[sec + '_need'] !== 1 ? `<div class="extra-send" data-extra="${sec}"><button type="button" class="mat-add" data-extra-send="${sec}">+ ${t('matAdd')}</button></div>` : '');
     return `<form id="prod-form" class="prod-form" novalidate>
       <div class="card">
         <h2 class="prod-q">${t('printNeed')} *</h2>${ynHtml('print_need', lead.print_need, dis)}
         <div class="print-more" ${lead.print_need === 1 ? '' : 'hidden'}>
 ${printFieldsHtml(lead, dis)}
           ${extra('print')}
-        </div>${later('print')}
+        </div>
       </div>
       <div class="card">
         <h2 class="prod-q">${t('cutNeed')} *</h2>${ynHtml('cut_need', lead.cut_need, dis)}
         <div class="cut-more" ${lead.cut_need === 1 ? '' : 'hidden'}>
 ${cutFieldsHtml(lead, dis)}
           ${extra('cut')}
-        </div>${later('cut')}
+        </div>
       </div>
       <div class="card">
         <h2 class="prod-q">${t('plotNeed')} *</h2>${ynHtml('plot_need', lead.plot_need, dis)}
         <div class="plot-more" ${lead.plot_need === 1 ? '' : 'hidden'}>
 ${plotFieldsHtml(lead, dis)}
           ${extra('plot')}
-        </div>${later('plot')}
+        </div>
       </div>
       <div class="error" id="prod-error"></div>
+      ${editable && lead.status === 'won' ? `<div class="card prod-save"><div class="muted small">${t('prodWonHint')}</div><button type="button" class="primary" id="prod-save">${t('save')}</button></div>` : ''}
     </form>`;
   };
   // Ответы формы печати / резки: лишнее для выбранного материала убирается
@@ -2994,57 +2992,6 @@ ${plotFieldsHtml(lead, dis)}
   }
   const matBlockData = (form) => prodClean({ ...Object.fromEntries(new FormData(form)), [form.dataset.sec + '_need']: '1' });
   const secOnly = (sec, d) => Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith(sec + '_') && k !== sec + '_need'));
-  // Форма дополнительной информации под кнопкой: такие же поля, «Отправить» — печатнику (печать, плотер) или фрезеровщику (резка)
-  function openExtraForm(box, leadId, mats, beforeReload) {
-    const sec = box.dataset.extra, btn = box.querySelector('[data-extra-send]');
-    const fixIds = (h) => h.replace(/(id|for)="p-/g, `$1="x-${sec}-`);
-    const form = document.createElement('form');   // отдельная форма: её поля не попадают в детали заказа
-    form.className = 'extra-form';
-    form.noValidate = true;
-    form.innerHTML = `<h3>${t('matAdd')}</h3>
-      <div class="muted small">${t('extraTo_' + (sec === 'cut' ? 'cutter' : 'printer'))}</div>
-      ${fixIds({ print: printFieldsHtml, cut: cutFieldsHtml, plot: plotFieldsHtml }[sec]({}, ''))}
-      ${fixIds(commentHtml(sec, {}, ''))}
-      <div class="error extra-error"></div>
-      <div class="form-actions"><button type="button" data-extra-cancel>${t('cancel')}</button><button type="submit" class="primary">${t('noteSend')}</button></div>`;
-    box.append(form);
-    btn.hidden = true;
-    const err = form.querySelector('.extra-error');
-    form.addEventListener('click', (ev) => {
-      ev.stopPropagation();
-      if (ev.target.closest('[data-extra-cancel]')) { form.remove(); btn.hidden = false; }
-    });
-    form.addEventListener('change', (ev) => {
-      ev.stopPropagation();
-      ev.target.classList.remove('invalid');
-      err.textContent = '';
-      syncProdSelect(form, ev.target, mats, '', fixIds);
-    });
-    form.addEventListener('submit', async (ev) => {
-      ev.preventDefault();
-      ev.stopPropagation();
-      const d = prodClean({ ...Object.fromEntries(new FormData(form)), [sec + '_need']: '1' });
-      const miss = prodMissing(d, [sec]);
-      if (miss) {
-        const el = form.querySelector(miss[1]);
-        err.textContent = t(miss[0]);
-        el?.classList.add('invalid');
-        el?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        return;
-      }
-      const send = form.querySelector('[type="submit"]');
-      send.disabled = true;
-      try {
-        const r = await api('POST', `/api/leads/${leadId}/prod-notes`, { section: sec, ...Object.fromEntries(Object.entries(d).filter(([k]) => k.startsWith(sec + '_'))) });
-        form.remove();
-        btn.hidden = false;
-        toast(t((r.waiting ? 'extraWait_' : 'extraSent_') + r.target));
-        refreshBadge();
-        if (await beforeReload()) route();
-      } catch (ex) { send.disabled = false; err.textContent = errText(ex); }
-    });
-    form.querySelector('select')?.focus();
-  }
   // Детали этапа одной строкой: «Баннер · 3,2 м» / «Акрил — Акрил 3 мм» / «Фомекс · 10 мм»
   const qtyTail = (sec, d) => (d[sec + '_qty'] ? ` × ${qtyText(d[sec + '_qty'])}` : '');
   const matText = {
@@ -3125,8 +3072,8 @@ ${plotFieldsHtml(lead, dis)}
     }[lead.status];
     // Детали для дизайна необязательны и меняются, пока заказ не закрыт (дизайнер сразу видит изменения)
     const dis = work ? '' : 'disabled';
-    // Детали печати и резки можно менять, пока заказ не закрыт (и после отправки дизайнеру)
-    const pdis = work ? '' : 'disabled';
+    // Печать, резку и плотерную резку можно менять и у оплаченного заказа — пока он не завершён
+    const pdis = work || (can && lead.status === 'won' && !lead.project_done) ? '' : 'disabled';
     // КП готовится до оплаты: с этапа «В работе»
     // Вкладки появляются по шагам: новый заказ — только «Заказ»; «Готово» → калькуляция → КП → оплата
     const calcTab = lead.status !== 'new' || lead.items.length > 0;
@@ -3357,7 +3304,7 @@ ${plotFieldsHtml(lead, dis)}
         if (miss) break;
       }
       // Нужна услуга дизайнера — выбрать хотя бы одну: печать, резка или плотерная резка
-      if (!miss && workData().design_need === '1' && !PROD_SECS.some((sec) => data[sec + '_need'] === '1')) {
+      if (!miss && (work ? workData().design_need === '1' : lead.design_need === 1) && !PROD_SECS.some((sec) => data[sec + '_need'] === '1')) {
         errEl.textContent = t('err_services_required');
         PROD_SECS.forEach((sec) => pForm.querySelector(`[data-pyn="${sec}_need"]`).classList.add('invalid'));
         errEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -3384,9 +3331,6 @@ ${plotFieldsHtml(lead, dis)}
           addMatBlock(list, sec, {}, mats, '').querySelector('select')?.focus();
           return;
         }
-        const btn = ev.target.closest('[data-extra-send]');
-        // Перед обновлением страницы сохраняются и правки самого заказа (если он ещё открыт)
-        if (btn) openExtraForm(btn.closest('[data-extra]'), id, mats, () => (work ? saveWork(true, false) : true));
       });
       pForm.addEventListener('change', (ev) => {
         ev.target.closest('.invalid')?.classList.remove('invalid');
@@ -3442,6 +3386,13 @@ ${plotFieldsHtml(lead, dis)}
       } catch (err) { main.querySelector('#work-error').textContent = errText(err); return false; }
     };
     wForm?.addEventListener('submit', (ev) => { ev.preventDefault(); saveWork(false, true); });
+    main.querySelector('#prod-save')?.addEventListener('click', async (ev) => {
+      if (!prodCheck()) return;
+      const b = ev.currentTarget;
+      b.disabled = true;
+      try { await api('PUT', `/api/leads/${id}/prod`, prodData()); toast(t('saved')); refreshBadge(); route(); }
+      catch (err) { b.disabled = false; main.querySelector('#prod-error').textContent = errText(err); }
+    });
     // Материалы с размерами: «+ Добавить материал» — ещё одна такая же форма
     const sizeMats = wForm?.querySelector('#size-mats');
     if (sizeMats) {
@@ -5144,8 +5095,6 @@ ${plotFieldsHtml(lead, dis)}
     // Варианты 1–3 (последняя картинка каждого); старые картинки без варианта — списком выше
     const kpVar = [1, 2, 3].map((v) => d.design_kp.filter((f) => f.variant === v).pop() || null);
     const kpOld = d.design_kp.filter((f) => !f.variant);
-    // Отправить можно только все три варианта
-    const kpLeft = kpVar.map((f, i) => (f ? '' : t('kpVariantN', { n: i + 1 }))).filter(Boolean);
     const kp = `
       <div class="card">
         <h2>${t('designKpUploadTitle')}</h2>
@@ -5162,7 +5111,7 @@ ${plotFieldsHtml(lead, dis)}
             : `<div class="kp-slot kp-slot-empty">—</div>`}
           <div class="kp-var-name">${t('kpVariantN', { n: i + 1 })}</div></div>`).join('')}</div>`
           : kpOld.length ? '' : `<div class="receipt-empty">${t('designKpNone')}</div>`}
-        ${canKp ? `<div class="form-actions kp-send-row">${kpUnsent ? `<span class="small ${kpLeft.length ? 'service-off' : 'muted'}">${kpLeft.length ? t('designKpLeft', { s: kpLeft.join(', ') }) : t('designKpUnsent', { n: kpUnsent })}</span>` : ''}<button type="button" class="primary" id="kp-send" ${kpUnsent && !kpLeft.length ? '' : 'disabled'}>${t('designKpSend')}</button></div>` : ''}
+        ${canKp ? `<div class="form-actions kp-send-row">${kpUnsent ? `<span class="muted small">${t('designKpUnsent', { n: kpUnsent })}</span>` : ''}<button type="button" class="primary" id="kp-send" ${kpUnsent ? '' : 'disabled'}>${t('designKpSend')}</button></div>` : ''}
       </div>
       <div class="card">
         <h2>${t('designKpTitle')}</h2>

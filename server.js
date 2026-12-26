@@ -1468,16 +1468,35 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     // Заказ у дизайнера и поменялись детали для дизайна — у дизайнера загорается значок (печать, резку и плотер он не видит)
     const designChanged = cur.design_status && ['details', 'sizes', ...SIZE_KEYS, 'size_more', 'prod_days', 'install', 'install_location', 'design_sample']
       .some((k) => (next[k] ?? null) !== (cur[k] ?? null));
-    // Заказ уже на производстве — изменения видит получатель: значок, а если он закончил — заказ снова «Новый»
-    const prodTargets = !cur.prod_status ? [] : ['printer', 'cutter'].filter((tg) => Object.entries(EXTRA_SECTIONS)
-      .some(([sec, x]) => x.target === tg && prodSectionChanged(cur, next, sec)));
-    for (const tg of prodTargets) {
-      if (Object.entries(EXTRA_SECTIONS).some(([sec, x]) => x.target === tg && next[sec + '_need'] === 1)) renewProd(cur, tg);
-      leadEvent(p.id, u.id, 'prod_edited', tg);
-    }
+    const prodTargets = notifyProd(cur, next, u);
     if (designChanged || !prodTargets.length) leadEvent(p.id, u.id, designChanged ? 'details_edited' : 'edited');
   }
   return { ok: true, recalc };
+});
+// Оплаченный заказ: печать, резку и плотерную резку можно менять, пока заказ не завершён (остальное закрыто, калькуляция не меняется)
+route('PUT', '/api/leads/:id/prod', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const b = await readBody(req);
+  const cur = getLead(p.id);
+  if (cur.status !== 'won') throw new HttpError(409, 'lead_closed');
+  if (projectDone(cur.id)) throw new HttpError(409, 'project_done');
+  const next = { ...cur };
+  applyProdFields(next, b);
+  next.prod_more = cleanMore(Object.hasOwn(b, 'prod_more') ? b.prod_more : moreOf(cur), next);
+  requireServices(next);
+  const changed = Object.keys(EXTRA_SECTIONS).filter((sec) => prodSectionChanged(cur, next, sec));
+  if (!changed.length) return { ok: true };
+  for (const sec of changed) if (next[sec + '_need'] === 1) for (const x of [next, ...moreOf(next)[sec]]) extraProdData(sec, x);
+  const keys = [...new Set([...PROD_KEYS, 'prod_more'])];
+  db.prepare(`UPDATE leads SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).run(...keys.map((k) => next[k] ?? null), cur.id);
+  if (!notifyProd(cur, next, u).length) leadEvent(cur.id, u.id, 'edited');
+  // Услугу убрали, а второй получатель ещё ничего не получил и не начал — заказ у него пропадает
+  for (const tg of DESIGN_TARGETS) {
+    if (serviceTargets(next).includes(tg) || targetsOf(cur).includes(tg) || db.prepare("SELECT 1 FROM lead_notes WHERE lead_id = ? AND kind = 'to_prod' AND target = ?").get(cur.id, tg)) continue;
+    db.prepare("DELETE FROM lead_prod WHERE lead_id = ? AND kind = ? AND status = 'new'").run(cur.id, tg);
+  }
+  return { ok: true };
 });
 // Смена статуса. В «Принят» заявка переходит только через создание проекта (POST /convert).
 route('POST', '/api/leads/:id/status', async (req, p) => {
@@ -2094,6 +2113,16 @@ function requireService(l, target) {
 }
 const prodSectionChanged = (cur, next, sec) => EXTRA_SECTIONS[sec].keys.some((k) => (next[k] ?? '') !== (cur[k] ?? ''))
   || JSON.stringify(moreOf(cur)[sec]) !== JSON.stringify(moreOf(next)[sec]);
+// Заказ уже на производстве — изменения видит получатель: значок, а если он закончил — заказ снова «Новый»
+function notifyProd(cur, next, u) {
+  const targets = !cur.prod_status ? [] : DESIGN_TARGETS.filter((tg) => Object.entries(EXTRA_SECTIONS)
+    .some(([sec, x]) => x.target === tg && prodSectionChanged(cur, next, sec)));
+  for (const tg of targets) {
+    if (Object.entries(EXTRA_SECTIONS).some(([sec, x]) => x.target === tg && next[sec + '_need'] === 1)) renewProd(cur, tg);
+    leadEvent(cur.id, u.id, 'prod_edited', tg);
+  }
+  return targets;
+}
 // Дополнительная информация менеджера: section → поля формы и получатель (печать и плотерная резка — печатнику, резка — фрезеровщику / лазерщику)
 const EXTRA_SECTIONS = {
   print: { target: 'printer', keys: ['print_need', 'print_material', 'print_width', 'print_color', 'print_back', 'print_feature', 'print_qty', 'print_comment'] },
@@ -2369,8 +2398,6 @@ route('POST', '/api/design/:id/kp-send', (req, p) => {
   if (!['kp', 'final'].includes(lead.design_status)) throw new HttpError(409, 'bad_stage');
   const fresh = db.prepare("SELECT id FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' AND kp_sent = 0 ORDER BY id").all(lead.id);
   if (!fresh.length) throw new HttpError(409, 'design_kp_required');
-  // Клиенту всегда предлагаются три варианта: 1, 2 и 3
-  if (db.prepare("SELECT COUNT(DISTINCT variant) AS c FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' AND variant IN (1, 2, 3)").get(lead.id).c < 3) throw new HttpError(409, 'design_kp_three');
   const cur = getLead(lead.id);
   if (cur.status !== 'won') {
     let o = {};
