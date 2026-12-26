@@ -1053,6 +1053,12 @@ function itemFrom(b) {
   item.qty = num(b.qty ?? 1);
   return Object.assign(item, sqmSize(b, item.unit, item.qty));
 }
+// Цена позиции из базы и прайс-листа в калькуляции не меняется. Исключение — позиция прайс-листа без цены («по запросу»)
+function priceOpen(it) {
+  if (it.source === 'manual') return true;
+  const x = it.source === 'price' ? db.prepare('SELECT price FROM price_list WHERE id = ?').get(it.price_id) : db.prepare('SELECT price FROM materials WHERE id = ?').get(it.material_id);
+  return !!x && !(x.price > 0);
+}
 // м²: ширина × высота × штуки = количество. Заполнено не всё — количество остаётся введённым вручную
 const isSqm = (u) => /^(м²|m²|м2|m2)$/i.test(String(u || '').trim());
 function sqmSize(b, unit, qty) {
@@ -1364,7 +1370,7 @@ route('GET', '/api/leads/:id', (req, p) => {
   if (!lead) throw new HttpError(404, 'not_found');
   markSeenLeads(u, 'leads', [lead.id]);
   const mats = calcMats(lead);
-  lead.items = leadItems(p.id).map((it) => ({ ...it, mat_state: itemMatState(it, mats) }));
+  lead.items = leadItems(p.id).map((it) => ({ ...it, price_open: priceOpen(it), mat_state: itemMatState(it, mats) }));
   if (lead.margin == null) lead.margin = getSettings().margin;
   lead.total = calcTotals('leads', lead.id).total;
   lead.receipts = receiptsOf(lead.id);
@@ -1424,6 +1430,8 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     for (const k of ['design_need', 'design_sample']) if (has(k)) next[k] = b[k] === '' || b[k] === null ? null : (b[k] === true || b[k] === 1 || b[k] === '1' ? 1 : 0);
     // Заказ уже у дизайнера — от услуги дизайна отказаться нельзя
     if (cur.design_status && next.design_need !== 1) next.design_need = 1;
+    // …и убрать все услуги (печать, резку, плотерную резку) тоже нельзя
+    if (cur.design_status && hasService(cur)) requireServices(next);
     // Детали для дизайна необязательны и меняются в любой момент (и после отправки дизайнеру — он сразу видит новые данные)
     if (next.install !== 1) next.install_location = '';
     if (has('manager_id')) next.manager_id = managerIdFrom(b.manager_id, cur.manager_id);
@@ -1490,6 +1498,7 @@ route('POST', '/api/leads/:id/status', async (req, p) => {
     return { ok: true };
   }
   if (status === 'agreed') requireCalc(cur);
+  if (status === 'in_work' && cur.status === 'new') requireServices(cur);
   // КП необязательно: клиент может согласиться и без коммерческого предложения
   // Взял в работу и менеджер не назначен — заявка становится его
   const manager = cur.manager_id ?? (status !== 'new' ? u.id : null);
@@ -1590,7 +1599,7 @@ route('PUT', '/api/lead-items/:id', async (req, p) => {
     z = matCalc({ ...cur, ...b }, unit, m && m.qty && !hasReceipts(cur.lead_id) ? m.qty : itemPcs(cur));
   } else z = { ...sqmSize({ ...cur, ...b }, unit, num(b.qty)), per_unit: null };
   db.prepare('UPDATE lead_items SET name = ?, unit = ?, qty = ?, price = ?, margin = ?, size_w = ?, size_h = ?, pcs = ?, per_unit = ? WHERE id = ?')
-    .run(name, unit, z.qty, num(b.price), itemMargin(b, cur.margin), z.size_w, z.size_h, z.pcs, z.per_unit, p.id);
+    .run(name, unit, z.qty, priceOpen(cur) ? num(b.price) : cur.price, itemMargin(b, cur.margin), z.size_w, z.size_h, z.pcs, z.per_unit, p.id);
   return { ok: true, qty: z.qty, pcs: z.pcs, per_unit: z.per_unit, mat_state: mats ? itemMatState({ ...cur, ...z, unit }, mats) : '' };
 });
 route('POST', '/api/leads/:id/reset-margins', (req, p) => {
@@ -2062,10 +2071,26 @@ function syncCalc(id) {
 // Все материалы заказа посчитаны? У заказа с чеком количество уже не сверяется
 function requireCalc(lead) {
   if (!lead.calc_check) return;
+  requireServices(lead);
   const mats = calcMats(lead), paid = hasReceipts(lead.id);
   const st = leadItems(lead.id).map((it) => ({ key: it.mat_key, state: itemMatState(it, mats) })).filter((x) => x.key);
   const good = (x) => x.state === 'ok' || (paid && x.state === 'qty');
   if (st.some((x) => !good(x)) || [...mats.keys()].some((k) => !st.some((x) => x.key === k))) throw new HttpError(409, 'calc_incomplete');
+}
+// Нужна услуга дизайнера — должна быть выбрана хотя бы одна услуга: печать, резка или плотерная резка
+const hasService = (l) => l.print_need === 1 || l.cut_need === 1 || l.plot_need === 1;
+function requireServices(l) {
+  if (l.design_need === 1 && !hasService(l)) throw new HttpError(409, 'services_required');
+}
+// Кому дизайнер может отправить файл: печатнику — если выбрана печать или плотерная резка, фрезеровщику / лазерщику — если резка
+// (учитываются и материалы, добавленные менеджером после оплаты). Принятые раньше заказы без этих ответов — обоим.
+function serviceTargets(l) {
+  if (l.status === 'won' && !hasService(l)) return [...DESIGN_TARGETS];
+  const added = db.prepare("SELECT DISTINCT target FROM lead_notes WHERE lead_id = ? AND kind = 'to_prod' AND data <> ''").all(l.id).map((x) => x.target);
+  return DESIGN_TARGETS.filter((x) => added.includes(x) || (x === 'printer' ? l.print_need === 1 || l.plot_need === 1 : l.cut_need === 1));
+}
+function requireService(l, target) {
+  if (!serviceTargets(l).includes(target)) throw new HttpError(409, 'service_off_' + target);
 }
 const prodSectionChanged = (cur, next, sec) => EXTRA_SECTIONS[sec].keys.some((k) => (next[k] ?? '') !== (cur[k] ?? ''))
   || JSON.stringify(moreOf(cur)[sec]) !== JSON.stringify(moreOf(next)[sec]);
@@ -2105,7 +2130,7 @@ const plotText1 = (l) => (l.plot_need === 1 && l.plot_material ? `Плотерн
 const matTexts = (one, sec) => (l) => [l, ...moreOf(l)[sec].map((x) => ({ [sec + '_need']: 1, ...x }))]
   .map((x) => { const s = one(x), q = x[sec + '_qty']; return s && q ? `${s}, количество ${String(q).replace('.', ',')}` : s; }).filter(Boolean).join('\n');
 const printText = matTexts(printText1, 'print'), cutText = matTexts(cutText1, 'cut'), plotText = matTexts(plotText1, 'plot');
-// «2,2 × 2,8 м = 6,16 м²»; с дополнительным размером (см): «… + доп. 50 × 30 см = 0,15 м²; всего 6,31 м²»
+// «2,2 × 2,8 м = 6,16 м²»
 const SIZE_KEYS = ['size_name', 'size_w', 'size_h', 'size_extra', 'size2_w', 'size2_h'];
 // Название материала, основной размер (м) и дополнительный (см) — у заказа и у каждого дополнительного материала
 function applySize(next, b) {
@@ -2134,15 +2159,13 @@ function sizeMoreOf(l) {
 const sizeBlocks = (l) => [l, ...sizeMoreOf(l)];
 // Несколько материалов — каждый с новой строки: «Баннер: 2,2 × 2,8 м = 6,16 м²»
 const sizesText = (l) => sizeBlocks(l).map((x) => [x.size_name, x.size_w && x.size_h ? sizeText1(x) : ''].filter(Boolean).join(': ')).filter(Boolean).join('\n');
+// Дополнительный размер (см) прибавляется к основному: ширина к ширине, высота к высоте.
+// «5 × 6 м + 50 × 30 см = 5,5 × 6,3 м = 34,65 м²»
 function sizeText1(l) {
-  const main = l.size_w * l.size_h;
-  let s = `${sqmFmt(l.size_w)} × ${sqmFmt(l.size_h)} м = ${sqmFmt(main)} м²`;
-  if (l.size_extra === 1 && l.size2_w && l.size2_h) {
-    const cm2 = l.size2_w * l.size2_h, extra = cm2 / 10000;
-    const f4 = (v) => String(Math.round(v * 10000) / 10000).replace('.', ',');
-    s += `; доп. ${sqmFmt(l.size2_w)} × ${sqmFmt(l.size2_h)} см = ${sqmFmt(cm2)} см² (${f4(extra)} м²); всего ${f4(main + extra)} м²`;
-  }
-  return s;
+  if (!(l.size_extra === 1 && (l.size2_w || l.size2_h))) return `${sqmFmt(l.size_w)} × ${sqmFmt(l.size_h)} м = ${sqmFmt(l.size_w * l.size_h)} м²`;
+  const f4 = (v) => String(r4(v)).replace('.', ',');
+  const w = r4(l.size_w + (l.size2_w || 0) / 100), h = r4(l.size_h + (l.size2_h || 0) / 100);
+  return `${f4(l.size_w)} × ${f4(l.size_h)} м + ${f4(l.size2_w || 0)} × ${f4(l.size2_h || 0)} см = ${f4(w)} × ${f4(h)} м = ${f4(w * h)} м²`;
 }
 // Готовый дизайн от менеджера без услуги дизайнера: картинки автоматически попадают в КП заказа
 function syncSampleToOffer(leadId) {
@@ -2291,7 +2314,7 @@ route('GET', '/api/design', (req) => {
 route('GET', '/api/design/:id', (req, p) => {
   const { u, lead } = designLead(req, p.id);
   markSeenLeads(u, 'design', [lead.id]);
-  return { ...designView(lead), project_done: projectDone(lead.id), ...designFilesOf(lead.id), ...payInfo(lead.id), confirmed: confirmedPhotos(lead.id), notes: notesOf(lead.id, ['to_design', 'to_prod']).filter((n) => !n.data) };
+  return { ...designView(lead), service_targets: serviceTargets(getLead(lead.id)), project_done: projectDone(lead.id), ...designFilesOf(lead.id), ...payInfo(lead.id), confirmed: confirmedPhotos(lead.id), notes: notesOf(lead.id, ['to_design', 'to_prod']).filter((n) => !n.data) };
 });
 // Переход по этапам: «Готов дизайн к КП» и «Готов финальный дизайн» требуют загруженных файлов
 route('POST', '/api/design/:id/stage', async (req, p) => {
@@ -2305,6 +2328,7 @@ route('POST', '/api/design/:id/stage', async (req, p) => {
   const targets = targetsOf(lead);
   if (stage === 'done' && !targets.length) throw new HttpError(409, 'design_target_required');
   if (stage === 'done') for (const tg of targets) {
+    requireService(getLead(lead.id), tg);
     if (!db.prepare("SELECT 1 FROM lead_design_files WHERE lead_id = ? AND kind = 'final' AND target IN (?, '')").get(lead.id, tg)) throw new HttpError(409, 'design_final_required_' + tg);
   }
   db.prepare(`UPDATE leads SET design_status = ?, designer_id = COALESCE(designer_id, ?), design_done_at = ${stage === 'done' ? "datetime('now')" : "''"} WHERE id = ?`).run(stage, u.id, lead.id);
@@ -2345,6 +2369,8 @@ route('POST', '/api/design/:id/kp-send', (req, p) => {
   if (!['kp', 'final'].includes(lead.design_status)) throw new HttpError(409, 'bad_stage');
   const fresh = db.prepare("SELECT id FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' AND kp_sent = 0 ORDER BY id").all(lead.id);
   if (!fresh.length) throw new HttpError(409, 'design_kp_required');
+  // Клиенту всегда предлагаются три варианта: 1, 2 и 3
+  if (db.prepare("SELECT COUNT(DISTINCT variant) AS c FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' AND variant IN (1, 2, 3)").get(lead.id).c < 3) throw new HttpError(409, 'design_kp_three');
   const cur = getLead(lead.id);
   if (cur.status !== 'won') {
     let o = {};
@@ -2429,6 +2455,7 @@ route('PUT', '/api/design/:id/meta', async (req, p) => {
   const target = targets[0] || '';
   const prod = db.prepare('SELECT prod_status FROM leads WHERE id = ?').get(lead.id).prod_status;
   if (targets.join(',') !== targetsOf(lead).join(',') && prod && prod !== 'new') throw new HttpError(409, 'design_target_locked');
+  for (const tg of targets) if (!targetsOf(lead).includes(tg)) requireService(getLead(lead.id), tg);
   const comment = b.comment !== undefined ? str(b.comment, 3000) : lead.design_comment;
   const commentCut = b.comment_cut !== undefined ? str(b.comment_cut, 3000) : (lead.design_comment_cut || '');
   db.prepare('UPDATE leads SET design_target = ?, design_targets = ?, design_comment = ?, design_comment_cut = ? WHERE id = ?').run(target, targets.join(','), comment, commentCut, lead.id);
@@ -2549,6 +2576,7 @@ route('POST', '/api/leads/:id/design-send', (req, p) => {
   // Уже у дизайнера — не ошибка: детали сохранены (PUT), дизайнер видит обновлённую информацию и значок details_edited
   if (lead.design_status) return { ok: true, already: true };
   if (lead.design_need !== 1) throw new HttpError(409, 'design_need_required');
+  requireServices(lead);
   // Детали для дизайна необязательны: менеджер может дописать их позже, дизайнер сразу увидит изменения
   if (lead.design_sample === 1 && !db.prepare("SELECT 1 FROM lead_design_files WHERE lead_id = ? AND kind = 'sample'").get(lead.id)) throw new HttpError(409, 'design_sample_required');
   db.prepare("UPDATE leads SET design_status = 'new', design_sent_at = datetime('now') WHERE id = ?").run(lead.id);
@@ -2688,6 +2716,7 @@ route('POST', '/api/design/:id/notes', async (req, p) => {
   if (projectDone(lead.id)) throw new HttpError(409, 'project_done');
   const b = await readBody(req);
   if (!DESIGN_TARGETS.includes(b.target)) throw new HttpError(409, 'design_target_required');
+  requireService(getLead(lead.id), b.target);
   const text = str(b.text, 3000);
   if (!text && !(Number(b.files) > 0)) throw new HttpError(400, 'note_empty');
   const id = addNote(lead.id, 'to_prod', b.target, text, u);
@@ -2966,6 +2995,116 @@ route('POST', '/api/admin/clear-orders', async (req) => {
   return { ...counts, backup: path.basename(backup) };
 });
 
+// ---------- Ежедневная копия базы ----------
+// data/backup/copies/<дата_время>-auto|manual: levelprint.db + uploads + meta.json. База — VACUUM INTO (целая, без остановки сайта),
+// файлы — жёсткие ссылки: места не занимают, но остаются в копии, даже если заказ удалили. Хранятся 14 ежедневных и 5 ручных.
+const COPIES = path.join(DATA_DIR, 'backup', 'copies');
+const COPY_RE = /^\d{4}-\d{2}-\d{2}_\d{6}-(auto|manual)$/;
+const COPY_KEEP = { auto: 14, manual: 5 };
+const COPY_HOUR = 2;              // после 02:00 по Ташкенту; сайт в это время не работал — при первом запуске
+const TASHKENT = 5 * 36e5;
+let copyError = '', copyBusy = false;
+const listCopies = () => {
+  let names = [];
+  try { names = fs.readdirSync(COPIES); } catch { return []; }
+  return names.filter((n) => COPY_RE.test(n)).sort().reverse().map((id) => {
+    try { return { ...JSON.parse(fs.readFileSync(path.join(COPIES, id, 'meta.json'), 'utf8')), id, kind: COPY_RE.exec(id)[1] }; } catch { return null; }
+  }).filter(Boolean);
+};
+async function makeCopy(kind) {
+  if (copyBusy) throw new HttpError(409, 'backup_busy');
+  copyBusy = true;
+  let at = Date.now(), id;
+  // Имя — по времени до секунды; занято (две копии подряд) — следующая секунда
+  for (;; at += 1000) {
+    id = new Date(at + TASHKENT).toISOString().slice(0, 19).replace('T', '_').replace(/:/g, '') + '-' + kind;
+    if (!fs.existsSync(path.join(COPIES, id))) break;
+  }
+  const tmp = path.join(COPIES, 'tmp-' + id);
+  try {
+    fs.mkdirSync(path.join(tmp, 'uploads'), { recursive: true });
+    const file = path.join(tmp, 'levelprint.db');
+    db.prepare('VACUUM INTO ?').run(file);
+    // Копию сразу проверяем; входы сотрудников (сессии) в ней не нужны
+    const c = new DatabaseSync(file);
+    let leads;
+    try {
+      if (c.prepare('PRAGMA quick_check').get().quick_check !== 'ok') throw new Error('quick_check');
+      c.exec('PRAGMA secure_delete = ON; DELETE FROM sessions;');
+      leads = c.prepare('SELECT COUNT(*) AS c FROM leads').get().c;
+    } finally { c.close(); }
+    let size = fs.statSync(file).size, files = 0;
+    for (const f of await fs.promises.readdir(UPLOADS, { withFileTypes: true })) {
+      if (!f.isFile() || PART_RE.test(f.name)) continue;
+      const from = path.join(UPLOADS, f.name), to = path.join(tmp, 'uploads', f.name);
+      try {
+        await fs.promises.link(from, to).catch((err) => { if (err.code === 'ENOENT') throw err; return fs.promises.copyFile(from, to); });
+        size += (await fs.promises.stat(to)).size;
+        files++;
+      } catch (err) { if (err.code !== 'ENOENT') throw err; }   // файл удалили во время копирования
+    }
+    fs.writeFileSync(path.join(tmp, 'meta.json'), JSON.stringify({ at, leads, files, size }));
+    fs.renameSync(tmp, path.join(COPIES, id));
+    copyError = '';
+    // Старые копии удаляются только после удачной новой
+    for (const old of listCopies().filter((x) => x.kind === kind).slice(COPY_KEEP[kind])) {
+      await fs.promises.rm(path.join(COPIES, old.id), { recursive: true, force: true });
+    }
+    return { id };
+  } catch (err) {
+    copyError = err.code === 'ENOSPC' || /disk is full/i.test(err.message) ? 'disk_full' : 'backup_failed';
+    console.error('backup:', err.message);
+    await fs.promises.rm(tmp, { recursive: true, force: true }).catch(() => {});
+    throw new HttpError(500, copyError);
+  } finally { copyBusy = false; }
+}
+const dailyCopy = () => {
+  const shift = TASHKENT - COPY_HOUR * 36e5, day = Math.floor((Date.now() + shift) / 864e5);
+  const last = listCopies().find((x) => x.kind === 'auto');
+  if (!copyBusy && (!last || Math.floor((last.at + shift) / 864e5) < day)) makeCopy('auto').catch(() => {});
+};
+route('GET', '/api/admin/backups', (req) => {
+  requireAdmin(req);
+  return { list: listCopies(), error: copyError };
+});
+route('POST', '/api/admin/backups', (req) => {
+  requireAdmin(req);
+  return makeCopy('manual');
+});
+// Скачать копию одним архивом .tar (открывается в Windows 11 и macOS): внутри папка data — база и файлы
+const tarHeader = (name, size, at) => {
+  const h = Buffer.alloc(512);
+  h.write(name, 0, 100); h.write('0000600\0', 100); h.write('0000000\0', 108); h.write('0000000\0', 116);
+  h.write(size.toString(8).padStart(11, '0') + '\0', 124); h.write(Math.floor(at / 1000).toString(8).padStart(11, '0') + '\0', 136);
+  h.write('        0', 148); h.write('ustar\x0000', 257);
+  h.write(h.reduce((a, b) => a + b, 0).toString(8).padStart(6, '0') + '\0 ', 148);
+  return h;
+};
+route('GET', '/api/admin/backups/download', async (req, p, res) => {
+  const u = requireAdmin(req);
+  const id = new URL(req.url, 'http://x').searchParams.get('id') || '';
+  const copy = COPY_RE.test(id) && listCopies().find((x) => x.id === id);
+  if (!copy) throw new HttpError(404, 'not_found');
+  const dir = path.join(COPIES, id);
+  const items = ['levelprint.db', ...fs.readdirSync(path.join(dir, 'uploads')).map((f) => 'uploads/' + f)]
+    .map((name) => ({ name, size: fs.statSync(path.join(dir, name)).size }));
+  const pad = (n) => (512 - (n % 512)) % 512;
+  res.writeHead(200, {
+    'Content-Type': 'application/x-tar', 'Cache-Control': 'no-store',
+    'Content-Length': items.reduce((s, f) => s + 512 + f.size + pad(f.size), 1024),
+    'Content-Disposition': 'attachment; filename="LevelPrint-' + id.slice(0, 10) + '.tar"',
+  });
+  console.log('backup ' + id + ' downloaded by user ' + u.id);
+  await pipeline(async function* () {
+    for (const f of items) {
+      yield tarHeader('data/' + f.name, f.size, copy.at);
+      yield* fs.createReadStream(path.join(dir, f.name));
+      if (pad(f.size)) yield Buffer.alloc(pad(f.size));
+    }
+    yield Buffer.alloc(1024);
+  }, res).catch((err) => { if (err.code !== 'ERR_STREAM_PREMATURE_CLOSE') console.error('backup download:', err.message); res.destroy(); });
+});
+
 // Админ-панель: сотрудники и настройки
 route('GET', '/api/users', (req) => {
   requireAdmin(req);
@@ -3233,6 +3372,10 @@ cleanSessions();
 setInterval(cleanSessions, 36e5).unref();
 cleanParts();
 setInterval(cleanParts, 36e5).unref();
+// Недоделанные копии (сайт остановили посреди копирования) убираются; ежедневная — вскоре после запуска, дальше проверка каждые 30 минут
+try { for (const n of fs.readdirSync(COPIES)) if (n.startsWith('tmp-') && Date.now() - fs.statSync(path.join(COPIES, n)).mtimeMs > 36e5) fs.rmSync(path.join(COPIES, n), { recursive: true, force: true }); } catch {}
+setTimeout(dailyCopy, 5000).unref();
+setInterval(dailyCopy, 18e5).unref();
 // Большой файл может идти дольше 5 минут; вместо общего срока — обрыв, если 2 минуты нет никакого обмена
 server.requestTimeout = 0;
 server.timeout = 120000;

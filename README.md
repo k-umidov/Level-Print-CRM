@@ -251,7 +251,8 @@ Browsers pick up the new version automatically. The page is never cached, and `a
 
 - Everything is stored in `data/levelprint.db` (SQLite). Uploaded photos, receipts and design files are in `data/uploads/`.
 - The `data/` folder is excluded from git. It contains employee logins and password hashes, so never publish it.
-- **Backup:** stop the application, copy the whole `data/` folder, then start the application again.
+- **Automatic backup:** once a day (after 02:00 Tashkent time) the server saves the database and all uploaded files to `data/backup/copies/`. The last 14 daily and 5 manual copies are kept; management can create and download them (`.tar`) in the admin panel.
+- **Manual backup:** stop the application, copy the whole `data/` folder, then start the application again.
 - The database schema updates itself on start. New tables and columns are added; existing ones are never removed.
 
 ---

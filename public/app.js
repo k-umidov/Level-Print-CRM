@@ -989,6 +989,8 @@
         <div class="grand"><span>${t(vatOn ? 'totalAll' : 'totalAllNoVat')}</span><span id="grand-val"></span></div>`;
       drawGrand();
     };
+    // Цена из базы и прайс-листа не меняется (кроме позиций прайс-листа без цены)
+    const priceOpen = (it) => it.source === 'manual' || !!it.price_open;
     const sourceTag = (it) => (it.source === 'price' ? `<span class="tag red">${t('priceMark')}</span>` : it.source === 'manual' ? `<span class="tag">${t('manualMark')}</span>` : '');
     const num4 = (v) => (v != null ? esc(qtyText(v)) : '');
     // Материалы заказа: посчитан / не посчитан; paid — есть чек, количество уже не сверяется
@@ -1044,7 +1046,7 @@
             <span class="sqm-g"><span>×</span><input data-f="pcs" class="sqm-pcs" inputmode="numeric" maxlength="6" placeholder="${esc(t('sqmPcs'))}" aria-label="${esc(t('sqmPcsLabel'))}" value="${num4(it.pcs)}" ${it.mat_key ? `readonly title="${esc(t('calcPcsFrom'))}"` : ''} ${ro ? 'disabled' : ''}><span>${t('sqmPcs')}</span></span></div>` : ''}${perRow(it)}<div data-mat-tag>${matTag(it)}</div></td>
           <td class="c-unit" data-label="${esc(t('colUnit'))}">${unitSelect(`data-f="unit" aria-label="${esc(t('colUnit'))}" ${ro ? 'disabled' : ''}`, it.unit, true)}</td>
           <td class="c-qty" data-label="${esc(t('colQty'))}"><input data-f="qty" class="num" inputmode="decimal" value="${fmt4(it.qty)}" ${it.mat_key || (isSqm(it.unit) && sqmQty(it)) ? `readonly title="${esc(t(isSqm(it.unit) ? 'sqmAuto' : 'calcAuto'))}"` : ''} aria-label="${esc(t('colQty'))}" ${ro ? 'disabled' : ''}></td>
-          <td class="c-price" data-label="${esc(t('colPrice'))}"><input data-f="price" class="num" inputmode="decimal" value="${fmt(it.price)}" aria-label="${esc(t('colPrice'))}" ${ro ? 'disabled' : ''}></td>
+          <td class="c-price" data-label="${esc(t('colPrice'))}"><input data-f="price" class="num" inputmode="decimal" value="${fmt(it.price)}" ${priceOpen(it) ? '' : `readonly title="${esc(t(it.source === 'price' ? 'priceFixedList' : 'priceFixedBase'))}"`} aria-label="${esc(t('colPrice'))}" ${ro ? 'disabled' : ''}></td>
           <td class="num c-sum" data-label="${esc(t('colSum'))}" data-sum>${fmt(it.qty * it.price)}</td>
           <td class="num c-imargin" data-label="${esc(t('colItemMargin'))}">${it.source === 'price' ? '<span class="muted">—</span>' : `<div class="item-margin ${it.margin != null ? 'own' : ''}"><span>×</span><input data-f="margin" class="num" inputmode="decimal" value="${fmt(itemM(it))}" aria-label="${esc(t('colItemMargin'))}" title="${esc(t(it.margin != null ? 'itemMarginOwn' : 'itemMarginDefault'))}" ${ro ? 'disabled' : ''}></div>`}</td>
           <td class="num c-margin" data-label="${esc(t('colWithMargin'))}" data-margin><b>${fmt(marginOf(it))}</b>${it.source === 'price' ? `<div class="muted small">${t('noMarginHint')}</div>` : ''}</td>
@@ -1127,7 +1129,7 @@
       if (!tr) return;
       const item = project.items.find((i) => i.id === Number(tr.dataset.id));
       const get = (f) => tr.querySelector(`[data-f="${f}"]`).value;
-      const next = { name: get('name').trim(), unit: get('unit').trim(), qty: parseNum(get('qty')), price: parseNum(get('price')) };
+      const next = { name: get('name').trim(), unit: get('unit').trim(), qty: parseNum(get('qty')), price: priceOpen(item) ? parseNum(get('price')) : item.price };
       const unitChanged = isSqm(next.unit) !== isSqm(item.unit);
       if (isSqm(next.unit)) {
         for (const k of ['size_w', 'size_h', 'pcs']) {
@@ -1214,7 +1216,7 @@
     };
     // Размер для новой позиции: у заказа с несколькими материалами — по названию; не совпало — поля пустые
     const sizeFor = (name) => {
-      const l = cfg.orderMats, list = l ? [l, ...sizeMoreOf(l)] : [], n = String(name || '').trim().toLowerCase();
+      const l = cfg.orderMats, list = (l ? [l, ...sizeMoreOf(l)] : []).map((x) => ({ ...x, ...sizeSum(x) })), n = String(name || '').trim().toLowerCase();
       if (list.length < 2) return list[0] || {};
       const same = list.filter((x) => { const m = String(x.size_name || '').trim().toLowerCase(); return m && n && (n.includes(m) || m.includes(n)); });
       return same.length === 1 ? same[0] : {};
@@ -2864,27 +2866,29 @@
     const extra = (sec) => `<div class="mat-list" data-mats="${sec}"></div>
           ${editable || canSend ? `<div class="extra-send" data-extra="${sec}"><button type="button" class="mat-add" ${editable ? 'data-mat-add' : 'data-extra-send'}="${sec}">+ ${t('matAdd')}</button></div>` : ''}
           ${commentHtml(sec, lead, dis)}`;
+    // Заказ уже оплачен, а услуга не была выбрана — её всё равно можно добавить
+    const later = (sec) => (canSend && lead[sec + '_need'] !== 1 ? `<div class="extra-send" data-extra="${sec}"><button type="button" class="mat-add" data-extra-send="${sec}">+ ${t('matAdd')}</button></div>` : '');
     return `<form id="prod-form" class="prod-form" novalidate>
       <div class="card">
         <h2 class="prod-q">${t('printNeed')} *</h2>${ynHtml('print_need', lead.print_need, dis)}
         <div class="print-more" ${lead.print_need === 1 ? '' : 'hidden'}>
 ${printFieldsHtml(lead, dis)}
           ${extra('print')}
-        </div>
+        </div>${later('print')}
       </div>
       <div class="card">
         <h2 class="prod-q">${t('cutNeed')} *</h2>${ynHtml('cut_need', lead.cut_need, dis)}
         <div class="cut-more" ${lead.cut_need === 1 ? '' : 'hidden'}>
 ${cutFieldsHtml(lead, dis)}
           ${extra('cut')}
-        </div>
+        </div>${later('cut')}
       </div>
       <div class="card">
         <h2 class="prod-q">${t('plotNeed')} *</h2>${ynHtml('plot_need', lead.plot_need, dis)}
         <div class="plot-more" ${lead.plot_need === 1 ? '' : 'hidden'}>
 ${plotFieldsHtml(lead, dis)}
           ${extra('plot')}
-        </div>
+        </div>${later('plot')}
       </div>
       <div class="error" id="prod-error"></div>
     </form>`;
@@ -3352,6 +3356,13 @@ ${plotFieldsHtml(lead, dis)}
         }
         if (miss) break;
       }
+      // Нужна услуга дизайнера — выбрать хотя бы одну: печать, резка или плотерная резка
+      if (!miss && workData().design_need === '1' && !PROD_SECS.some((sec) => data[sec + '_need'] === '1')) {
+        errEl.textContent = t('err_services_required');
+        PROD_SECS.forEach((sec) => pForm.querySelector(`[data-pyn="${sec}_need"]`).classList.add('invalid'));
+        errEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        return false;
+      }
       if (!miss) return true;
       const el = box.querySelector(miss[1]);
       errEl.textContent = t(miss[0]);
@@ -3384,7 +3395,7 @@ ${plotFieldsHtml(lead, dis)}
         if (g) {
           const v = ev.target.value;
           g.querySelectorAll('label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
-          g.classList.remove('invalid');
+          pForm.querySelectorAll('[data-pyn].invalid').forEach((x) => x.classList.remove('invalid'));
           if (g.dataset.pyn === 'print_need') pForm.querySelector('.print-more').hidden = v !== '1';
           else if (g.dataset.pyn === 'cut_need') pForm.querySelector('.cut-more').hidden = v !== '1';
           else if (g.dataset.pyn === 'plot_need') pForm.querySelector('.plot-more').hidden = v !== '1';
@@ -3861,12 +3872,12 @@ ${plotFieldsHtml(lead, dis)}
       if (b.material_id) {
         const x = materials.find((m) => m.id === Number(b.material_id));
         if (!x) throw Object.assign(new Error('not_found'), { code: 'not_found' });
-        return { source: 'base', name: x.name, unit: x.unit, price: x.price, qty, margin: null, ...size };
+        return { source: 'base', name: x.name, unit: x.unit, price: x.price, price_open: !(x.price > 0), qty, margin: null, ...size };
       }
       if (b.price_id) {
         const x = prices.find((m) => m.id === Number(b.price_id));
         if (!x) throw Object.assign(new Error('not_found'), { code: 'not_found' });
-        return { source: 'price', name: [x.name, x.size && `(${x.size})`].filter(Boolean).join(' '), unit: x.unit, price: x.price, qty, margin: null, ...size };
+        return { source: 'price', name: [x.name, x.size && `(${x.size})`].filter(Boolean).join(' '), unit: x.unit, price: x.price, price_open: !(x.price > 0), qty, margin: null, ...size };
       }
       const name = String(b.name || '').trim(), price = parseNum(b.price);
       if (!name) throw Object.assign(new Error('required'), { code: 'required' });
@@ -4676,7 +4687,14 @@ ${plotFieldsHtml(lead, dis)}
   // ---------- Админ-панель ----------
   async function viewAdmin() {
     if (!isAdmin()) { location.hash = homeHash(); return; }
-    const [stats, users] = await Promise.all([api('GET', '/api/stats'), api('GET', '/api/users')]);
+    const [stats, users, copies] = await Promise.all([api('GET', '/api/stats'), api('GET', '/api/users'), api('GET', '/api/admin/backups')]);
+    const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',') + '\u00a0' + t('mb');
+    const copyRow = (c) => `<li><div><b>${new Date(c.at).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b>
+      <span class="tag">${t('copy_' + c.kind)}</span><div class="muted small">${t('copyInfo', { l: c.leads, f: c.files, s: mb(c.size) })}</div></div>
+      <a class="btn-link" href="/api/admin/backups/download?id=${esc(c.id)}" download>${t('designDownload')}</a></li>`;
+    // Копия должна появляться каждый день: последней больше полутора суток — предупреждение
+    const lastAuto = copies.list.find((c) => c.kind === 'auto');
+    const copyWarn = copies.error ? t('err_' + copies.error) : copies.list.length && (!lastAuto || Date.now() - lastAuto.at > 36 * 36e5) ? t('copyOld') : '';
     const main = shell('admin', `
       <div class="page-head"><h1>${t('adminTitle')}</h1></div>
       <div class="stats">
@@ -4737,12 +4755,27 @@ ${plotFieldsHtml(lead, dis)}
           }).join('')}</tbody>
         </table></div>
       </div>
+      <div class="card" id="copies">
+        <h2>${t('copyTitle')}</h2>
+        <p class="muted small">${t('copyText')}</p>
+        ${copyWarn ? `<div class="error">${copyWarn}</div>` : ''}
+        ${copies.list.length ? `<ul class="copy-list">${copies.list.slice(0, 3).map(copyRow).join('')}</ul>
+        ${copies.list.length > 3 ? `<details><summary>${t('copyMore', { n: copies.list.length - 3 })}</summary><ul class="copy-list">${copies.list.slice(3).map(copyRow).join('')}</ul></details>` : ''}` : `<p class="muted">${t('copyNone')}</p>`}
+        <button type="button" id="copy-now">${t('copyNow')}</button>
+        <p class="muted small copy-note">${t('copyPrivate')}</p>
+      </div>
       <div class="card danger-zone">
         <h2>${t('clearTitle')}</h2>
         <p class="muted small">${t('clearText')}</p>
         <button type="button" class="danger" id="clear-orders">${t('clearBtn')}</button>
       </div>
       `);
+
+    main.querySelector('#copy-now').addEventListener('click', async (e) => {
+      e.currentTarget.disabled = true;
+      try { await api('POST', '/api/admin/backups', {}); toast(t('copyDone')); } catch (err) { fail(err); }
+      if (location.hash === '#/admin') viewAdmin();
+    });
 
     // Начать с чистого листа: удалить все заявки и проекты (нужно ввести слово УДАЛИТЬ)
     main.querySelector('#clear-orders').addEventListener('click', async () => {
@@ -4901,7 +4934,7 @@ ${plotFieldsHtml(lead, dis)}
       </div>`).join('')}</div>`;
   }
   // Кнопка «Отправить дополнительную информацию» → файл, комментарий (дизайнеру — ещё «Кому отправить файл») и «Отправить»
-  const noteBoxHtml = (withTarget, cur = '') => `<div class="note-box">
+  const noteBoxHtml = (withTarget, cur = '', allowed = ['printer', 'cutter']) => `<div class="note-box">
       <button type="button" class="note-open">+ ${t(withTarget ? 'noteOpenProd' : 'noteOpenDesign')}</button>
       <div class="note-form" hidden>
         <div><label class="upload-btn"><input type="file" class="note-files" multiple hidden>${t('noteFile')}</label></div>
@@ -4910,7 +4943,7 @@ ${plotFieldsHtml(lead, dis)}
         <textarea class="note-text" rows="3" maxlength="3000" placeholder="${esc(t('noteCommentPh'))}"></textarea>
         ${withTarget ? `<span class="label">${t('designTarget')} *</span>
           <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('designTarget'))}">
-            ${['printer', 'cutter'].map((x) => `<label class="${cur === x ? 'on' : ''}"><input type="radio" name="note-target" value="${x}" ${cur === x ? 'checked' : ''}> ${t('target_' + x)}</label>`).join('')}
+            ${['printer', 'cutter'].map((x) => `<label class="${cur === x && allowed.includes(x) ? 'on' : ''}"><input type="radio" name="note-target" value="${x}" ${!allowed.includes(x) ? 'disabled' : cur === x ? 'checked' : ''}> ${t('target_' + x)}</label>`).join('')}
           </div>` : ''}
         <div class="muted small note-status"></div>
         <div class="error note-error"></div>
@@ -5030,19 +5063,23 @@ ${plotFieldsHtml(lead, dis)}
         <div class="wide"><span class="label">${t('sizeExtraQ')}</span>
           <div class="segment yes-no size-extra-q" role="radiogroup">${radio(1, 'yes')}${radio(0, 'no')}</div></div>
         <div class="size-box size-extra" ${v.size_extra === 1 ? '' : 'hidden'}><span class="label">${t('sizesExtra')}</span>
-          <div class="size-row">${inp('size2_w', 'sizeWcm', '50')}<span class="size-x">×</span>${inp('size2_h', 'sizeHcm', '30')}${area('area-2')}</div>
+          <div class="size-row">${inp('size2_w', 'sizeWcm', '50')}<span class="size-x">×</span>${inp('size2_h', 'sizeHcm', '30')}</div>
           <div class="size-total"><span>${t('sizesTotal')}</span><b class="area-total">—</b></div>
         </div>
       </div></div>`;
   }
   const sizeField = (box, k) => box.querySelector(`[name="${box.dataset.pre}${k}"]`);
-  // Площадь: ширина × высота (м) сразу при вводе; дополнительный размер в см (15 × 5 см = 75 см² = 0,0075 м²); общая — в м²
+  // Общий размер: дополнительный (см) прибавляется к основному — ширина к ширине, высота к высоте (5 × 6 м + 50 × 30 см = 5,5 × 6,3 м)
+  function sizeSum(d) {
+    const on = Number(d.size_extra) === 1, sum = (a, cm) => (a > 0 ? Math.round((Number(a) + (on && cm > 0 ? Number(cm) / 100 : 0)) * 10000) / 10000 : null);
+    return { size_w: sum(d.size_w, d.size2_w), size_h: sum(d.size_h, d.size2_h), extra: on && (d.size2_w > 0 || d.size2_h > 0) };
+  }
+  // Площадь основного размера и общий размер — сразу при вводе
   function drawSizeArea(box) {
     const v = (k) => parseNum(sizeField(box, k).value), mul = (a, b) => (a > 0 && b > 0 ? a * b : 0);
-    const a1 = mul(v('size_w'), v('size_h')), cm2 = mul(v('size2_w'), v('size2_h')), a2 = cm2 / 10000;
+    const a1 = mul(v('size_w'), v('size_h')), s = sizeSum({ size_w: v('size_w'), size_h: v('size_h'), size2_w: v('size2_w'), size2_h: v('size2_h'), size_extra: 1 });
     box.querySelector('.area-1').textContent = a1 ? `${fmt(a1)} ${t('sqm')}` : '—';
-    box.querySelector('.area-2').textContent = cm2 ? `${fmt(cm2)} ${t('sqcm')} = ${fmt4(a2)} ${t('sqm')}` : '—';
-    box.querySelector('.area-total').textContent = a1 + a2 ? `${fmt4(a1 + a2)} ${t('sqm')}` : '—';
+    box.querySelector('.area-total').textContent = a1 ? `${fmt4(s.size_w)} × ${fmt4(s.size_h)} ${t('sqmM')} = ${fmt4(s.size_w * s.size_h)} ${t('sqm')}` : '—';
   }
   // Размеры заказа: у каждого материала — название, основной размер (м) и дополнительный (см)
   function sizesKv(d) {
@@ -5053,8 +5090,10 @@ ${plotFieldsHtml(lead, dis)}
   function sizesKv1(d) {
     if (!(d.size_w > 0 && d.size_h > 0)) return `<dt>${t('sizes')}</dt><dd>${esc(d.sizes || '—')}</dd>`;
     let h = `<dt>${t('sizesMain')}</dt><dd class="size-kv">${t('sizeW')}: <b>${fmt(d.size_w)}</b><br>${t('sizeH')}: <b>${fmt(d.size_h)}</b></dd>`;
-    if (d.size_extra === 1 && d.size2_w > 0 && d.size2_h > 0) {
-      h += `<dt>${t('sizesExtra')}</dt><dd class="size-kv">${t('sizeWcm')}: <b>${fmt(d.size2_w)}</b><br>${t('sizeHcm')}: <b>${fmt(d.size2_h)}</b></dd>`;
+    const all = sizeSum(d);
+    if (all.extra) {
+      h += `<dt>${t('sizesExtra')}</dt><dd class="size-kv">${t('sizeWcm')}: <b>${fmt(d.size2_w || 0)}</b><br>${t('sizeHcm')}: <b>${fmt(d.size2_h || 0)}</b></dd>
+        <dt>${t('sizesTotal')}</dt><dd class="size-kv">${t('sizeW')}: <b>${fmt4(all.size_w)}</b><br>${t('sizeH')}: <b>${fmt4(all.size_h)}</b></dd>`;
     }
     return h;
   }
@@ -5068,7 +5107,7 @@ ${plotFieldsHtml(lead, dis)}
   const sendKey = (ts) => (!ts || !ts.length ? 'none' : ts.length > 1 ? 'both' : ts[0]);
   async function viewDesignOrder(id, tab) {
     const d = await api('GET', `/api/design/${id}`);
-    const st = d.design_status;
+    const st = d.design_status, svc = d.service_targets;
     const kpOpen = st !== 'new', finalOpen = st === 'final' || st === 'done';
     if (!tab || (tab === 'kp' && !kpOpen) || (tab === 'final' && !finalOpen) || !['info', 'kp', 'final'].includes(tab)) tab = designStepTab(d);
     const canKp = st === 'kp' || st === 'final', canFinal = st === 'final';
@@ -5105,6 +5144,8 @@ ${plotFieldsHtml(lead, dis)}
     // Варианты 1–3 (последняя картинка каждого); старые картинки без варианта — списком выше
     const kpVar = [1, 2, 3].map((v) => d.design_kp.filter((f) => f.variant === v).pop() || null);
     const kpOld = d.design_kp.filter((f) => !f.variant);
+    // Отправить можно только все три варианта
+    const kpLeft = kpVar.map((f, i) => (f ? '' : t('kpVariantN', { n: i + 1 }))).filter(Boolean);
     const kp = `
       <div class="card">
         <h2>${t('designKpUploadTitle')}</h2>
@@ -5121,7 +5162,7 @@ ${plotFieldsHtml(lead, dis)}
             : `<div class="kp-slot kp-slot-empty">—</div>`}
           <div class="kp-var-name">${t('kpVariantN', { n: i + 1 })}</div></div>`).join('')}</div>`
           : kpOld.length ? '' : `<div class="receipt-empty">${t('designKpNone')}</div>`}
-        ${canKp ? `<div class="form-actions kp-send-row">${kpUnsent ? `<span class="muted small">${t('designKpUnsent', { n: kpUnsent })}</span>` : ''}<button type="button" class="primary" id="kp-send" ${kpUnsent ? '' : 'disabled'}>${t('designKpSend')}</button></div>` : ''}
+        ${canKp ? `<div class="form-actions kp-send-row">${kpUnsent ? `<span class="small ${kpLeft.length ? 'service-off' : 'muted'}">${kpLeft.length ? t('designKpLeft', { s: kpLeft.join(', ') }) : t('designKpUnsent', { n: kpUnsent })}</span>` : ''}<button type="button" class="primary" id="kp-send" ${kpUnsent && !kpLeft.length ? '' : 'disabled'}>${t('designKpSend')}</button></div>` : ''}
       </div>
       <div class="card">
         <h2>${t('designKpTitle')}</h2>
@@ -5141,9 +5182,10 @@ ${plotFieldsHtml(lead, dis)}
         <div class="design-target">
           <span class="label">${t('designTarget')} *</span>
           <div class="segment yes-no" role="group" aria-label="${esc(t('designTarget'))}">
-            ${['printer', 'cutter'].map((x) => `<label class="${d.design_targets.includes(x) ? 'on' : ''}"><input type="checkbox" name="d-target" value="${x}" ${d.design_targets.includes(x) ? 'checked' : ''} ${canFinal ? '' : 'disabled'}> ${t('target_' + x)}</label>`).join('')}
+            ${['printer', 'cutter'].map((x) => `<label class="${d.design_targets.includes(x) ? 'on' : ''}"><input type="checkbox" name="d-target" value="${x}" ${d.design_targets.includes(x) ? 'checked' : ''} ${canFinal && (svc.includes(x) || d.design_targets.includes(x)) ? '' : 'disabled'}> ${t('target_' + x)}</label>`).join('')}
           </div>
-          <p class="muted small">${t('designTargetBothHint')}</p>
+          ${canFinal ? ['printer', 'cutter'].filter((x) => !svc.includes(x)).map((x) => `<p class="small service-off">${t('err_service_off_' + x)}</p>`).join('') : ''}
+          ${svc.length > 1 ? `<p class="muted small">${t('designTargetBothHint')}</p>` : ''}
         </div>
         ${(() => {
           // Старые файлы без получателя — всем получателям
@@ -5172,7 +5214,7 @@ ${plotFieldsHtml(lead, dis)}
       ${st === 'done' ? `<div class="card">
         ${d.notes.some((n) => n.kind === 'to_design') ? notesHtml(d.notes.filter((n) => n.kind === 'to_design')) : ''}
         ${notesHtml(d.notes.filter((n) => n.kind === 'to_prod'))}
-        ${d.lead_lost || d.project_done ? '' : noteBoxHtml(true, d.design_target)}
+        ${d.lead_lost || d.project_done ? '' : noteBoxHtml(true, d.design_target, svc)}
       </div>` : ''}`;
     const tabs = [['info', true], ['kp', kpOpen], ['final', finalOpen]];
     const main = shell('design', `

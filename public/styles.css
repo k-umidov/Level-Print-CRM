@@ -1884,3 +1884,18 @@ dialog.an-dialog { width: min(680px, 94vw); }
   .an-chart { gap: 6px; }
   .an-comment { max-width: none; }
 }
+
+/* Резервные копии (админ-панель) */
+.copy-list { list-style: none; margin: 0 0 12px; padding: 0; }
+.copy-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.main .copy-list .btn-link { flex: none; white-space: nowrap; }
+#copies details { margin-bottom: 12px; }
+#copies summary { cursor: pointer; min-height: 32px; }
+.copy-note { margin: 12px 0 0; }
+
+/* Общий размер, закрытая цена, услуга не выбрана */
+.size-total { flex-wrap: wrap; }
+.size-total b { white-space: normal; }
+#items input[readonly] { cursor: not-allowed; }
+.service-off { color: var(--red); margin: 8px 0 0; }
+.segment label:has(input:disabled:not(:checked)) { opacity: .55; cursor: not-allowed; }
