@@ -2312,21 +2312,25 @@
     });
   }
   const ageLegend = () => `<div class="age-legend small muted"><span>${t('ageLegendNew')}:</span><i class="lg age-fresh"></i>${t('ageLeg_fresh')}<i class="lg age-1h"></i>${t('ageLeg_1h')}<i class="lg age-3h"></i>${t('ageLeg_3h')}<i class="lg age-day"></i>${t('ageLeg_day')}</div>`;
-  // Вкладка «Монтаж»: только номер заказа, фото монтажа и «Завершить заказ»
+  // Куда ведёт заказ из списка: завершённый — проект, остальные — заказ на текущем шаге
+  const leadHref = (l) => (l.work_stage === 'done' && l.project_id ? `#/project/${Number(l.project_id)}` : `#/lead/${Number(l.id)}/${leadStepTab(l) || 'main'}`);
+  // Вкладка «Монтаж»: номер (открывает заказ), клиент, фото монтажа и «Завершить заказ»
   function installListHtml(list) {
     const can = canProcessLeads();
     if (!list.length) return `<div class="empty">${t('installEmpty')}</div>`;
     return `<p class="muted small stage-list-hint">${t('installListHint')}</p><div class="install-list">${list.map((l) => {
       const fin = l.stages.install === 'done';
       const ph = l.install_photos || [];
-      if (fin) return `<div class="install-row">
-        <div class="install-no"><b>№${leadNo(l.id)}</b> ${stageDoneTag()}
+      const no = can ? `<a href="${leadHref(l)}"><b>№${leadNo(l.id)}</b></a>` : `<b>№${leadNo(l.id)}</b>`;
+      const open = can ? ` data-open="${leadHref(l)}"` : '';
+      if (fin) return `<div class="install-row"${open}>
+        <div class="install-no">${no} ${stageDoneTag()}
           <div class="install-date muted small">${when(l.created_at)}</div></div>
         <div class="install-client">${esc(leadClient(l) || '—')}</div>
         <div class="install-photos">${ph.map((pid) => `<figure><a href="/api/photos/${Number(pid)}" target="_blank" rel="noopener"><img src="/api/photos/${Number(pid)}" alt="${esc(t('installPhotos'))}" loading="lazy"></a></figure>`).join('')}</div>
       </div>`;
-      return `<div class="install-row" data-install="${Number(l.id)}">
-        <div class="install-no"><b>№${leadNo(l.id)}</b>${hotBadge(l.unseen)}${l.work_sub === 'payment' ? ` ${stageTag('payment')}` : ''}
+      return `<div class="install-row" data-install="${Number(l.id)}"${open}>
+        <div class="install-no">${no}${hotBadge(l.unseen)}${l.work_sub === 'payment' ? ` ${stageTag('payment')}` : ''}
           <div class="install-date muted small">${when(l.created_at)}</div></div>
         <div class="install-client">${esc(leadClient(l) || '—')}</div>
         <div class="install-photos">${ph.length ? ph.map((pid) => `<figure><a href="/api/photos/${Number(pid)}" target="_blank" rel="noopener"><img src="/api/photos/${Number(pid)}" alt="${esc(t('installPhotos'))}" loading="lazy"></a>${can ? `<button type="button" class="icon ph-del" data-install-del="${Number(pid)}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}</figure>`).join('') : `<span class="muted small">${t('installNone')}</span>`}</div>
@@ -2357,7 +2361,12 @@
     });
     root.addEventListener('click', async (e) => {
       const fin = e.target.closest('[data-install-finish]'), del = e.target.closest('[data-install-del]');
-      if (!fin && !del) return;
+      if (!fin && !del) {
+        // Нажатие на строку (не на фото и не на кнопки) открывает заказ
+        const row = !e.target.closest('a, button, label, input') && e.target.closest('[data-open]');
+        if (row) location.hash = row.dataset.open;
+        return;
+      }
       e.preventDefault();
       const id = e.target.closest('[data-install]').dataset.install;
       try {
@@ -2377,7 +2386,7 @@
   // Красный счётчик «новое» на вкладке и отметка «просмотрено» при открытии вкладки
   const hotBadge = (n) => (n ? ` <span class="count hot row-badge" title="${esc(t('newActivity'))}">${n > 99 ? '99+' : n}</span>` : '');
   const hotCount = (n) => (n ? ` <span class="count hot" title="${esc(t('newActivity'))}">${n}</span>` : '');
-  // canOpen(x) = false — заказ из списка не открыть (этапы у менеджера, call-центр): его цифра гаснет вместе с вкладкой
+  // canOpen(x) = false — заказ из списка не открыть (call-центр): его цифра гаснет вместе с вкладкой
   async function markLeadsSeen(section, list, canOpen = () => true) {
     const ids = list.filter((x) => x.unseen_tab || (x.unseen && !canOpen(x))).map((x) => x.id);
     if (!ids.length) return;
@@ -2404,7 +2413,8 @@
   }
   function leadTable(list, emptyText, opt = {}) {
     // Завершённые заказы открываются проектом: руководству — с правкой, менеджеру — только просмотр
-    const clickable = canProcessLeads() && (!opt.stage || opt.finished || isAdmin());
+    // На остальных этапах (дизайн, печать, резка) — сам заказ: калькуляция, коммерческое предложение, оплата
+    const clickable = canProcessLeads();
     const rowOpen = (l) => clickable;
     return `<div class="table-wrap"><table class="table leads-table m-cards">
       <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th>${opt.kp ? `<th class="kp-col">${t('kpImgCol')}</th>` : ''}<th>${t(opt.stage ? 'colStage' : 'colStatus')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
@@ -2619,13 +2629,13 @@
         list = [...list.filter((l) => l.stages[filter] !== 'done'), ...list.filter((l) => l.stages[filter] === 'done')];
       }
       if (filter === 'install') { listEl.innerHTML = installListHtml(list); return; }
-      listEl.innerHTML = (stageList ? `<p class="muted small stage-list-hint">${t(filter === 'finished' ? 'finishedListHint' : 'stageListHint')}</p>` : '')
+      listEl.innerHTML = (stageList && canProcessLeads() ? `<p class="muted small stage-list-hint">${t(filter === 'finished' ? 'finishedListHint' : 'stageListHint')}</p>` : '')
         + leadTable(list, leads.length ? (leadsView.period !== 'all' ? t('noLeadsPeriod') : t('noResults')) : t('noLeads'), { stage: stageList ? filter : '', finished: filter === 'finished', kp: filter === 'won' || filter === 'in_work' });
     };
     draw();
     bindLeadRows(listEl);
     bindInstall(listEl);
-    if (filter !== 'all') markLeadsSeen('leads', nowIn(filter), (l) => canProcessLeads() && (!LEAD_STAGE_FILTERS.includes(filter) || filter === 'finished' || isAdmin()));
+    if (filter !== 'all') markLeadsSeen('leads', nowIn(filter), () => canProcessLeads());
     main.querySelector('#search').addEventListener('input', (e) => { leadsView.q = e.target.value; draw(); });
     main.querySelector('#mine')?.addEventListener('change', (e) => { leadsView.mine = e.target.checked; viewLeads(filter); });
     // Период меняет и счётчики на вкладках — перерисовываем страницу

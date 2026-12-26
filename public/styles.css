@@ -1900,3 +1900,6 @@ dialog.an-dialog { width: min(680px, 94vw); }
 .service-off { color: var(--red); margin: 8px 0 0; }
 .segment label:has(input:disabled:not(:checked)) { opacity: .55; cursor: not-allowed; }
 .prod-save { display: grid; gap: 10px; }
+.install-row[data-open] { cursor: pointer; }
+.install-row[data-open]:hover { border-color: var(--text-2); }
+.install-no a { color: inherit; }
