@@ -222,7 +222,7 @@
           <nav class="nav">
             <a href="#/profile" class="nav-me ${active === 'profile' ? 'active' : ''}" title="${esc(t('navProfile'))}">${avatarHtml(state.user, 'avatar avatar-nav')}<span>${esc(fullNameOf(state.user))}</span></a>
             ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
-            ${has('calls') ? link('calls', 'calls', 'call', 'navCalls') : ''}
+            ${has('calls') ? `<a href="#/calls" class="${active === 'calls' ? 'active' : ''}" title="${esc(t('navCalls'))}">${icon('call')}<span>${t('navCalls')}</span><span class="nav-badge" id="calls-badge" hidden></span></a>` : ''}
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
             ${has('design') ? `<a href="#/design" class="${active === 'design' ? 'active' : ''}" title="${esc(t('navDesign'))}">${icon('pen')}<span>${t('navDesign')}</span><span class="nav-badge" id="design-badge" hidden></span></a>` : ''}
             ${has('print') ? `<a href="#/print" class="${active === 'print' ? 'active' : ''}" title="${esc(workTitle('print'))}">${icon('printer')}<span>${workTitle('print')}</span><span class="nav-badge" id="print-badge" hidden></span></a>` : ''}
@@ -2320,7 +2320,8 @@
     set('design-badge', c.design || 0);
     set('print-badge', c.print || 0);
     set('cut-badge', c.cut || 0);
-    const all = (c.new || 0) + (c.projects || 0) + (c.done || 0) + (c.design || 0) + (c.print || 0) + (c.cut || 0);
+    set('calls-badge', c.calls || 0);
+    const all = (c.new || 0) + (c.projects || 0) + (c.done || 0) + (c.design || 0) + (c.print || 0) + (c.cut || 0) + (c.calls || 0);
     const dot = document.getElementById('burger-dot');
     if (dot) dot.hidden = !all;
     document.title = (all ? `(${all}) ` : '') + 'LevelPrint CRM';
@@ -2783,9 +2784,18 @@
       $('#calls-tabs').innerHTML = CALL_FILTERS.map((f) => { const n = l.filter(callFits(f)).length; return `<a role="tab" href="#/calls/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('callFlt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`; }).join('');
       drawList();
     };
+    // Раздел открыт — показанные звонки просмотрены, цифра в меню гаснет
+    let seenId = -1;
+    const markSeen = async () => {
+      if (data.max_id === seenId || document.hidden) return;
+      seenId = data.max_id;
+      try { await api('POST', '/api/seen', { section: 'calls', id: seenId }); } catch {}
+      refreshBadge();
+    };
     draw();
+    markSeen();
     // Новые звонки появляются сами, пока страница открыта
-    const refresh = async () => { const d = await load(); if (!main.isConnected) return; const changed = JSON.stringify(d) !== JSON.stringify(data); data = d; if (changed) draw(); };
+    const refresh = async () => { const d = await load(); if (!main.isConnected) return; const changed = JSON.stringify(d) !== JSON.stringify(data); data = d; if (changed) draw(); markSeen(); };
     clearInterval(window.__callsTimer);
     window.__callsTimer = setInterval(() => { if (!main.isConnected) return clearInterval(window.__callsTimer); if (!document.hidden) refresh().catch(() => {}); }, 30000);
     $('#calls-sync').addEventListener('click', async (e) => {

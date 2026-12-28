@@ -1263,7 +1263,8 @@ route('GET', '/api/leads/counts', (req) => {
   const design = canSection(u, 'design') ? db.prepare("SELECT COUNT(*) AS c FROM leads WHERE design_status = 'new' AND id > ?").get(seen.seen_design_id).c : 0;
   const prodNew = (kind, seenId) => (workKinds(u).includes(kind)
     ? db.prepare(`SELECT COUNT(*) AS c FROM leads l WHERE l.prod_status = 'new' AND ${WORK_OF_KIND} AND l.id > ?`).get(kind, kind, seenId).c : 0);
-  return { new: unseenLeads(u, 'leads', true).size, projects, done, design: unseenLeads(u, 'design', true).size, print: unseenLeads(u, 'print', true).size, cut: unseenLeads(u, 'cut', true).size };
+  return { new: unseenLeads(u, 'leads', true).size, projects, done, design: unseenLeads(u, 'design', true).size, print: unseenLeads(u, 'print', true).size, cut: unseenLeads(u, 'cut', true).size,
+    calls: canSection(u, 'calls') ? db.prepare("SELECT COUNT(*) AS c FROM calls WHERE id > (SELECT seen_call_id FROM users WHERE id = ?2) AND (?1 = '' OR line_key = ?1)").get(callLine(), u.id).c : 0 };
 });
 // ---------- Новое для сотрудника (красные значки) ----------
 // Какие события важны в разделе: менеджеру — всё по его заказам, дизайнеру — отправка, дополнения, подтверждение КП и оплата,
@@ -1323,8 +1324,11 @@ route('POST', '/api/seen-leads', async (req) => {
 });
 route('POST', '/api/seen', async (req) => {
   const u = requireUser(req);
-  const { section } = await readBody(req);
-  if (section === 'leads' && canSection(u, 'leads')) {
+  const { section, id } = await readBody(req);
+  if (section === 'calls' && canSection(u, 'calls')) {
+    // id — последний звонок на момент загрузки списка: пришедший после него останется новым
+    db.prepare('UPDATE users SET seen_call_id = MAX(seen_call_id, MIN(?, (SELECT COALESCE(MAX(id), 0) FROM calls))) WHERE id = ?').run(Math.max(0, Math.floor(Number(id)) || 0), u.id);
+  } else if (section === 'leads' && canSection(u, 'leads')) {
     db.prepare('UPDATE users SET seen_lead_id = (SELECT COALESCE(MAX(id), 0) FROM leads) WHERE id = ?').run(u.id);
   } else if (section === 'projects' && canSection(u, 'projects')) {
     db.prepare('UPDATE users SET seen_project_id = (SELECT COALESCE(MAX(id), 0) FROM projects) WHERE id = ?').run(u.id);
@@ -3103,6 +3107,11 @@ db.exec(`
 // Номер (SIM), через который прошёл звонок: телефон + слот; слот не определён — по самому номеру
 if (!hasColumn('calls', 'line_key')) db.exec("ALTER TABLE calls ADD COLUMN line_key TEXT NOT NULL DEFAULT ''");
 if (!hasColumn('calls', 'sim')) db.exec('ALTER TABLE calls ADD COLUMN sim INTEGER');
+// Последний просмотренный звонок (красная цифра в меню); уже загруженные звонки новыми не считаются
+if (!hasColumn('users', 'seen_call_id')) {
+  db.exec('ALTER TABLE users ADD COLUMN seen_call_id INTEGER NOT NULL DEFAULT 0');
+  db.exec('UPDATE users SET seen_call_id = (SELECT COALESCE(MAX(id), 0) FROM calls)');
+}
 const settingJson = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value || 'null'); } catch { return null; } };
 const saveSetting = (key, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(v));
 const MZ_FIRST_DAYS = 90;          // при первом подключении — звонки за последние 90 дней
@@ -3160,6 +3169,8 @@ function syncCalls() {
         if (!data.results.length || next <= offset) break;
         offset = next;
       }
+      // Первая загрузка — это прошлые звонки, а не новые
+      if (!Number(st.cursor)) db.exec('UPDATE users SET seen_call_id = (SELECT COALESCE(MAX(id), 0) FROM calls)');
       saveSetting('mz_state', { cursor: max, last_ok: Date.now(), error: '' });
     } catch (err) {
       if (!(err instanceof HttpError)) console.error('calls:', err);
@@ -3184,6 +3195,7 @@ route('GET', '/api/calls', (req) => {
   // Дни — по времени Ташкента
   const day = (v, add) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') && !Number.isNaN(Date.parse(v)) ? Math.floor((Date.parse(v) - TASHKENT) / 1000) + add : null);
   const from = day(q.get('from'), 0) ?? 0, to = day(q.get('to'), 86400) ?? 9e12;
+  const maxId = db.prepare('SELECT COALESCE(MAX(id), 0) AS m FROM calls').get().m;
   const list = db.prepare(`${CALLS_SQL} WHERE (?1 = '' OR c.line_key = ?1) AND c.ts >= ?2 AND c.ts < ?3 ORDER BY c.ts DESC, c.id DESC LIMIT ?4`).all(callLine(), from, to, CALLS_MAX + 1);
   const more = list.length > CALLS_MAX;
   if (more) list.pop();
@@ -3198,7 +3210,7 @@ route('GET', '/api/calls', (req) => {
     known.set(k, x);
   }
   const clients = canSection(u, 'clients');
-  return { ...callsState(), choose_line: !callLine() && callLines().length > 1, more, list: list.map(({ phone_key, ...c }) => {
+  return { ...callsState(), max_id: maxId, choose_line: !callLine() && callLines().length > 1, more, list: list.map(({ phone_key, ...c }) => {
     const x = known.get(phone_key);
     return { ...c, client: x ? x.client : '', orders: x ? x.orders.slice(0, 5) : [], active: !!x && x.orders.some((o) => ['new', 'in_work', 'agreed'].includes(o.status)), client_key: x && x.won && clients ? 'p' + phone_key : '' };
   }) };
@@ -3377,7 +3389,7 @@ route('POST', '/api/users', async (req) => {
   const role = FULL_POSITIONS.includes(position) ? 'admin' : 'employee';
   const { lastInsertRowid } = db.prepare('INSERT INTO users (name, first_name, last_name, phone, login, pass_hash, role, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)')
     .run(fullName(first, last), first, last, phone, login, hashPassword(password), role, position);
-  db.prepare("UPDATE users SET seen_since = datetime('now') WHERE id = ?").run(lastInsertRowid);
+  db.prepare("UPDATE users SET seen_since = datetime('now'), seen_call_id = (SELECT COALESCE(MAX(id), 0) FROM calls) WHERE id = ?").run(lastInsertRowid);
   return { id: Number(lastInsertRowid) };
 });
 route('PUT', '/api/users/:id', async (req, p) => {
