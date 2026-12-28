@@ -1489,9 +1489,8 @@ tr.age-day .age-text { color: #a00000; }
 @media (min-width: 1101px) { .tabs:not(.tabs-big) a { padding: 9px 8px; } }
 @media (max-width: 640px) { .tabs a { font-size: 16px; } }
 
-/* Красные значки «новое» на вкладках и новые строки списка */
+/* Красные значки «новое» на вкладках */
 .tabs .count.hot { background: var(--red); color: #fff; font-weight: 600; }
-tr.row-hot td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 /* Колонка «Фото для КП» */
 .leads-table th.kp-col, .leads-table td.kp-col { text-align: center; white-space: nowrap; }
 /* Дизайн для КП: большой плюс для загрузки */
@@ -1511,21 +1510,6 @@ tr.row-hot td:first-child { box-shadow: inset 3px 0 0 var(--red); }
 .of-confirm p { margin: 0; }
 .design-files + .kp-plus { min-height: 110px; }
 .design-files + .kp-plus span { font-size: 44px; }
-/* Заказ с новым — заметная строка: красный фон и точка у номера */
-tr.row-hot > td { background: var(--red-soft) !important; }
-tr.row-hot td:first-child b::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--red); margin-right: 6px; vertical-align: middle; animation: hot-pulse 1.4s ease-in-out infinite; }
-@keyframes hot-pulse { 50% { opacity: .35; } }
-[data-theme="dark"] tr.row-hot > td { background: rgba(217, 38, 28, .16) !important; }
-
-/* Телефон: строка с новым — карточка целиком красноватая, без полос между ячейками */
-@media (max-width: 800px) {
-  table.m-cards tr.row-hot { background: var(--red-soft) !important; box-shadow: inset 4px 0 0 var(--red); }
-  table.m-cards tr.row-hot > td { background: transparent !important; }
-  table.m-cards tr.row-hot td:first-child { box-shadow: none; }
-  [data-theme="dark"] table.m-cards tr.row-hot { background: rgba(217, 38, 28, .16) !important; }
-  [data-theme="dark"] table.m-cards tr.row-hot > td { background: transparent !important; }
-}
-
 /* Детали заказа на печать и на резку — под карточкой клиента */
 .lead-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
 .prod-form { display: flex; flex-direction: column; gap: 16px; }
@@ -1546,8 +1530,7 @@ tr.row-hot td:first-child b::before { content: ''; display: inline-block; width:
 .prod-form .print-width label, .prod-form .print-more > label, .prod-form .cut-more > label { display: block; margin: 12px 0 6px; }
 .prod-form .print-more > label:first-child, .prod-form .cut-more > label:first-child { margin-top: 0; }
 .prod-form select.invalid { outline: 2px solid var(--red); outline-offset: 2px; }
-/* Красная цифра у заказа, в котором новое (вместо мигающей точки) */
-tr.row-hot td:first-child b::before { content: none; animation: none; }
+/* Красная цифра у заказа: сколько новой информации (сама строка не подсвечивается) */
 .row-badge { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; height: 20px; padding: 0 6px; margin-left: 6px;
   border-radius: 10px; background: var(--red); color: #fff; font-size: 14px; font-weight: 700; line-height: 1; vertical-align: middle; }
 td.m-no { white-space: nowrap; }

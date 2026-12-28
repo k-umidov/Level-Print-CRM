@@ -2464,7 +2464,7 @@
     return `<div class="table-wrap"><table class="table leads-table m-cards">
       <thead><tr><th style="width:64px">№</th><th>${t('colCreated')}</th><th>${t('client')}</th><th>${t('clientPhone')}</th><th>${t('service')}</th><th>${t('manager')}</th><th class="num">${t('colTotal')}</th>${opt.kp ? `<th class="kp-col">${t('kpImgCol')}</th>` : ''}<th>${t(opt.stage ? 'colStage' : 'colStatus')}</th>${isAdmin() ? '<th style="width:44px"></th>' : ''}</tr></thead>
       <tbody>${list.length ? list.map((l) => `
-        <tr class="${rowOpen(l) ? 'click' : ''} ${ageClass(l)} ${l.unseen ? 'row-hot' : ''}" ${rowOpen(l) ? `data-lead="${l.id}" data-step="${leadStepTab(l)}"${l.work_stage === 'done' && l.project_id ? ` data-href="#/project/${Number(l.project_id)}"` : ''}` : ''} ${l.status === 'new' && l.created_at ? `data-age="${esc(l.created_at)}"` : ''}>
+        <tr class="${rowOpen(l) ? 'click' : ''} ${ageClass(l)}" ${rowOpen(l) ? `data-lead="${l.id}" data-step="${leadStepTab(l)}"${l.work_stage === 'done' && l.project_id ? ` data-href="#/project/${Number(l.project_id)}"` : ''}` : ''} ${l.status === 'new' && l.created_at ? `data-age="${esc(l.created_at)}"` : ''}>
           <td class="m-no"><b>${leadNo(l.id)}</b>${hotBadge(l.unseen)}</td>
           <td class="muted small m-date">${when(l.created_at)}${l.status === 'new' && l.created_at ? `<div class="age-text">${ageText(l.created_at)}</div>` : ''}</td>
           <td class="m-title">${esc(leadClient(l) || '—')}</td>
@@ -5017,7 +5017,7 @@ ${plotFieldsHtml(lead, dis)}
         <tbody>${rows.length ? rows.map((d) => {
           const isNew = d.design_status === 'new';
           const yn = (v) => (v ? `<span class="tag ok">${t('yes')}</span>` : `<span class="tag lead-lost">${t('no')}</span>`);
-          return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.design_sent_at }) : ''} ${d.unseen ? 'row-hot' : ''}" data-design="${d.id}" data-step="${designStepTab(d)}" ${isNew ? `data-age="${esc(d.design_sent_at)}"` : ''}>
+          return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.design_sent_at }) : ''}" data-design="${d.id}" data-step="${designStepTab(d)}" ${isNew ? `data-age="${esc(d.design_sent_at)}"` : ''}>
             <td class="m-no"><b>${leadNo(d.id)}</b>${hotBadge(d.unseen)}</td>
             <td class="muted small m-date">${when(d.design_sent_at)}${isNew ? `<div class="age-text">${ageText(d.design_sent_at)}</div>` : ''}</td>
             <td class="m-title">${esc(d.service || '—')}${d.details ? `<div class="muted small clamp2">${esc(d.details)}</div>` : ''}</td>
@@ -5315,7 +5315,7 @@ ${plotFieldsHtml(lead, dis)}
         <thead><tr><th style="width:64px">№</th><th>${t('colReceived')}</th><th>${t('service')}</th><th>${t(sec === 'cut' ? 'cutInfo' : 'printInfo')}</th><th>${t('colStatus')}</th></tr></thead>
         <tbody>${rows.length ? rows.map((d) => {
           const isNew = d.prod_status === 'new';
-          return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.prod_sent_at }) : ''} ${d.unseen ? 'row-hot' : ''}" data-work="${d.id}" data-step="${workStepTab(d)}" ${isNew ? `data-age="${esc(d.prod_sent_at)}"` : ''}>
+          return `<tr class="click ${isNew ? ageClass({ status: 'new', created_at: d.prod_sent_at }) : ''}" data-work="${d.id}" data-step="${workStepTab(d)}" ${isNew ? `data-age="${esc(d.prod_sent_at)}"` : ''}>
             <td class="m-no"><b>${leadNo(d.id)}</b>${hotBadge(d.unseen)}</td>
             <td class="muted small m-date">${when(d.prod_sent_at)}${isNew ? `<div class="age-text">${ageText(d.prod_sent_at)}</div>` : ''}</td>
             <td class="m-title">${esc(d.service || '—')}</td>
