@@ -574,7 +574,7 @@ db.prepare(`UPDATE users SET role = CASE WHEN position IN (${FULL_POSITIONS.map(
 // Проекты и готовые проекты — только руководство (директор, финансовый директор, администратор)
 const SECTIONS = {
   sales: ['leads', 'template'],
-  callcenter: ['callcenter', 'leads'],
+  callcenter: ['callcenter', 'calls', 'leads'],
   supply: ['materials', 'pricelist'],
   // Печатник и фрезеровщик/лазерщик — только свои заказы на производство (без данных клиента)
   printer: ['print'],

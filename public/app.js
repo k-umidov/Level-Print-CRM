@@ -2775,7 +2775,7 @@
       const l = data.list, inc = l.filter(callFits('in')), missed = l.filter(callFits('missed')), back = l.filter(callFits('back')), waits = inc.filter((c) => c.wait_s != null);
       $('#calls-state').innerHTML = data.error ? `<span class="call-need">${t('err_' + data.error)}</span>` : data.last_ok ? t('callsUpdated', { d: new Date(data.last_ok).toLocaleString('ru-RU', DT) }) : t('callsHint');
       $('#calls-sync').hidden = !data.connected;
-      $('#calls-off').innerHTML = data.connected ? (data.choose_line ? `<div class="card"><p>${t('callsChooseLine')}</p><a class="btn-link primary" href="#/admin">${t('mzLineGo')}</a></div>` : '') : `<div class="card empty-state"><h2>${t('callsOffTitle')}</h2><p class="muted">${t(isAdmin() ? 'callsOffAdmin' : 'callsOffText')}</p>${isAdmin() ? `<a class="btn-link primary" href="#/admin">${t('navAdmin')}</a>` : ''}</div>`;
+      $('#calls-off').innerHTML = data.connected ? (data.choose_line && isAdmin() ? `<div class="card"><p>${t('callsChooseLine')}</p><a class="btn-link primary" href="#/admin">${t('mzLineGo')}</a></div>` : '') : `<div class="card empty-state"><h2>${t('callsOffTitle')}</h2><p class="muted">${t(isAdmin() ? 'callsOffAdmin' : 'callsOffText')}</p>${isAdmin() ? `<a class="btn-link primary" href="#/admin">${t('navAdmin')}</a>` : ''}</div>`;
       const stat = (label, v, sub = '') => `<div class="stat"><span class="muted">${t(label)}</span><b>${v}</b>${sub ? `<span class="muted small">${sub}</span>` : ''}</div>`;
       $('#calls-stats').innerHTML = stat('callsTotal', l.length, t('callsOutN', { n: l.filter(callFits('out')).length })) + stat('callsAnswered', inc.length)
         + stat('callsMissed', missed.length, t('callsBackN', { n: back.length }))
