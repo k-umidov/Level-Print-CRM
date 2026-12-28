@@ -150,6 +150,7 @@
     folder: '<path d="M5 4h4l3 3h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2"/>',
     box: '<path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3M12 12l8-4.5M12 12v9M12 12L4 7.5"/>',
     phone: '<path d="M4 13a8 8 0 0 1 16 0"/><rect x="2.5" y="13" width="4" height="6" rx="1.5"/><rect x="17.5" y="13" width="4" height="6" rx="1.5"/><path d="M19.5 19v.5a2.5 2.5 0 0 1-2.5 2.5h-4"/>',
+    call: '<path d="M5 4h4l1.7 4.2-2.2 1.6a12 12 0 0 0 5.7 5.7l1.6-2.2L20 15v4a1.8 1.8 0 0 1-2 1.8A15.5 15.5 0 0 1 3.2 6 1.8 1.8 0 0 1 5 4z"/><path d="M14.5 4.5a6 6 0 0 1 5 5"/>',
     user: '<circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/>',
     inbox: '<path d="M3 13h5l1.5 3h5L16 13h5"/><path d="M5.5 5h13L21 13v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-5z"/>',
     bell: '<path d="M6 16v-5a6 6 0 0 1 12 0v5l2 2H4z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>',
@@ -221,6 +222,7 @@
           <nav class="nav">
             <a href="#/profile" class="nav-me ${active === 'profile' ? 'active' : ''}" title="${esc(t('navProfile'))}">${avatarHtml(state.user, 'avatar avatar-nav')}<span>${esc(fullNameOf(state.user))}</span></a>
             ${has('callcenter') ? link('callcenter', 'callcenter', 'phone', 'navCallCenter') : ''}
+            ${has('calls') ? link('calls', 'calls', 'call', 'navCalls') : ''}
             ${has('leads') ? `<a href="#/leads" class="${active === 'leads' ? 'active' : ''}" title="${esc(t('navLeads'))}">${icon('inbox')}<span>${t('navLeads')}</span><span class="nav-badge" id="lead-badge" hidden></span></a>` : ''}
             ${has('design') ? `<a href="#/design" class="${active === 'design' ? 'active' : ''}" title="${esc(t('navDesign'))}">${icon('pen')}<span>${t('navDesign')}</span><span class="nav-badge" id="design-badge" hidden></span></a>` : ''}
             ${has('print') ? `<a href="#/print" class="${active === 'print' ? 'active' : ''}" title="${esc(workTitle('print'))}">${icon('printer')}<span>${workTitle('print')}</span><span class="nav-badge" id="print-badge" hidden></span></a>` : ''}
@@ -2577,6 +2579,8 @@
     };
     form.phone.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(checkPhone, 400); });
     form.phone.addEventListener('blur', checkPhone);
+    // «Создать заказ» из раздела «Звонки»: номер уже подставлен
+    if (state.newOrderPhone) { form.phone.value = state.newOrderPhone; state.newOrderPhone = ''; checkPhone(); }
 
     form.addEventListener('submit', async (ev) => {
       ev.preventDefault();
@@ -2693,6 +2697,121 @@
       main.querySelector(sel).addEventListener('change', (e) => { leadsView[key] = e.target.value; viewLeads(filter); });
     }
     main.querySelector('#order').addEventListener('change', (e) => { leadsView.order = e.target.value; draw(); });
+  }
+
+  // ---------- Звонки ----------
+  // Список звонков call-центра из «Моих звонков» (без записей разговоров): вкладки, период, поиск и сортировка по любой колонке
+  const CALL_FILTERS = ['all', 'in', 'out', 'missed', 'back'];
+  const callsView = { q: '', period: 'week', from: '', to: '', sort: 'at', dir: -1 };
+  const isMissed = (c) => c.direction === 'in' && !c.answered;
+  const callFits = (f) => (c) => (f === 'all' ? true : f === 'missed' ? isMissed(c) : f === 'back' ? isMissed(c) && !c.back_at && !!c.phone : f === 'in' ? c.direction === 'in' && !!c.answered : c.direction === 'out');
+  const secText = (n) => {
+    if (n == null) return '—';
+    const h = Math.floor(n / 3600), m = Math.floor((n % 3600) / 60), s = n % 60;
+    return h ? t('durH', { h, m }) : m ? t('durM', { m, s }) : t('durS', { s });
+  };
+  // Номер call-центра: сам номер, а если сервис его не знает — SIM 1 / SIM 2
+  const lineName = (c) => [c.line || (c.sim ? `SIM ${c.sim}` : t('lineUnknown')), c.line && c.sim ? `SIM ${c.sim}` : ''].filter(Boolean).join(' · ');
+  const callKind = (c) => (isMissed(c) ? 'missed' : c.direction === 'in' ? 'in' : c.answered ? 'out' : 'noanswer');
+  const callTag = (c) => `<span class="tag call-${callKind(c)}">${t('call_' + callKind(c))}</span>`;
+  const callBack = (c) => (!isMissed(c) ? '' : c.back_at ? `<div class="muted small">${t('callBackAt', { d: when(c.back_at) })}</div>` : c.phone ? `<div class="small call-need">${t('callNoBack')}</div>` : '');
+  const callName = (c) => c.client || c.contact || '';
+  const callPhone = (c) => (c.phone ? `<a href="tel:${esc(telHref(c.phone))}">${esc(c.phone)}</a>` : `<span class="muted">${t('callHidden')}</span>`);
+  // Колонки: ключ, подпись, значение для сортировки; пустые значения всегда внизу
+  const CALL_COLS = [
+    ['at', 'callColAt', (c) => c.at], ['kind', 'callColKind', (c) => ['missed', 'noanswer', 'in', 'out'].indexOf(callKind(c))],
+    ['client', 'client', (c) => callName(c).toLowerCase() || null], ['phone', 'clientPhone', (c) => telHref(c.phone) || null],
+    ['wait', 'callColWait', (c) => c.wait_s], ['talk', 'callColTalk', (c) => (c.answered ? c.talk_s : null)],
+  ];
+  async function viewCalls(filter = 'all') {
+    if (!CALL_FILTERS.includes(filter)) filter = 'all';
+    const load = () => { const r = periodRange(callsView); return api('GET', '/api/calls' + (r ? `?from=${r[0]}&to=${r[1]}` : '')); };
+    let data = await load();
+    const sorts = CALL_COLS.flatMap(([k, label]) => [-1, 1].map((d) => [`${k}:${d}`, k === 'at' ? t(d < 0 ? 'sortNewest' : 'sortOldest') : `${t(label)} ${d < 0 ? '↓' : '↑'}`]));
+    const main = shell('calls', `
+      <div class="page-head"><div><h1>${t('callsTitle')}</h1><div class="muted" id="calls-state"></div></div>
+        <div class="actions"><button type="button" id="calls-sync" hidden>${t('callsRefresh')}</button></div></div>
+      <div id="calls-off"></div>
+      <div class="stats stats-5" id="calls-stats"></div>
+      <nav class="tabs" role="tablist" id="calls-tabs"></nav>
+      <div class="card">
+        <div class="toolbar">
+          <input id="search" type="search" placeholder="${esc(t('searchCalls'))}" value="${esc(callsView.q)}" aria-label="${esc(t('search'))}">
+        </div>
+        <div class="toolbar period-bar">
+          <select id="period" aria-label="${esc(t('period'))}">${PERIODS.map((p) => `<option value="${p}" ${p === callsView.period ? 'selected' : ''}>${t('per_' + p)}</option>`).join('')}</select>
+          <span class="period-dates" ${callsView.period === 'range' ? '' : 'hidden'}>
+            <label>${t('dateFrom')} <input type="date" id="d-from" value="${esc(callsView.from)}"></label>
+            <label>${t('dateTo')} <input type="date" id="d-to" value="${esc(callsView.to)}"></label>
+          </span>
+          <select id="calls-sort" aria-label="${esc(t('sortLabel'))}">${sorts.map(([v, l]) => `<option value="${v}">${esc(l)}</option>`).join('')}</select>
+        </div>
+        <div id="list"></div>
+      </div>`);
+    const $ = (s) => main.querySelector(s);
+    const drawList = () => {
+      const val = CALL_COLS.find(([k]) => k === callsView.sort)[2];
+      const rows = searchList(data.list.filter(callFits(filter)), callsView.q, (c) => `${callName(c)} ${c.contact} ${c.phone} ${telHref(c.phone)} ${c.orders.map((o) => leadNo(o.id)).join(' ')}`)
+        .map((c) => [c, val(c)]).sort(([a, x], [b, y]) => {
+          if (x == null || y == null) return (x == null) - (y == null) || String(b.at).localeCompare(String(a.at));
+          const d = typeof x === 'number' ? x - y : String(x).localeCompare(String(y));
+          return d ? d * callsView.dir : String(b.at).localeCompare(String(a.at)) || b.id - a.id;
+        }).map(([c]) => c);
+      $('#calls-sort').value = `${callsView.sort}:${callsView.dir}`;
+      $('#list').innerHTML = `${data.more ? `<p class="muted small">${t('callsMore', { n: data.list.length })}</p>` : ''}<div class="table-wrap"><table class="table m-cards calls-table">
+        <thead><tr>${CALL_COLS.map(([k, label]) => `<th ${callsView.sort === k ? `aria-sort="${callsView.dir > 0 ? 'ascending' : 'descending'}"` : ''}><button type="button" class="th-sort" data-sort="${k}">${t(label)}<i aria-hidden="true">${callsView.sort === k ? (callsView.dir > 0 ? '↑' : '↓') : ''}</i></button></th>`).join('')}<th>${t('callColOrder')}</th></tr></thead>
+        <tbody>${rows.length ? rows.map((c) => `<tr>
+          <td class="m-date"><b>${when(c.at)}</b>${data.choose_line ? `<div class="muted small">${esc(lineName(c))}</div>` : ''}</td>
+          <td class="m-status">${callTag(c)}${callBack(c)}</td>
+          <td class="m-title">${callName(c) ? (c.client_key ? `<a href="#/client/${encodeURIComponent(c.client_key)}">${esc(callName(c))}</a>` : esc(callName(c))) : `<span class="muted">${t('callNew')}</span>`}</td>
+          <td data-label="${esc(t('clientPhone'))}">${callPhone(c)}</td>
+          <td data-label="${esc(t('callColWait'))}">${secText(c.wait_s)}</td>
+          <td data-label="${esc(t('callColTalk'))}">${c.answered ? secText(c.talk_s) : '—'}</td>
+          <td data-label="${esc(t('callColOrder'))}"><div class="call-orders">${c.orders.map((o) => (canProcessLeads() ? `<a href="#/lead/${Number(o.id)}">№${leadNo(o.id)}</a>` : `<span>№${leadNo(o.id)}</span>`)).join(' ')}${!c.active && c.phone && has('callcenter') ? `<button type="button" data-new-order="${esc(c.phone)}">${t('callNewOrder')}</button>` : c.orders.length ? '' : '—'}</div></td>
+        </tr>`).join('') : `<tr><td colspan="7" class="empty">${t(data.list.length ? 'noResults' : 'callsNone')}</td></tr>`}</tbody></table></div>`;
+    };
+    const draw = () => {
+      const l = data.list, inc = l.filter(callFits('in')), missed = l.filter(callFits('missed')), back = l.filter(callFits('back')), waits = inc.filter((c) => c.wait_s != null);
+      $('#calls-state').innerHTML = data.error ? `<span class="call-need">${t('err_' + data.error)}</span>` : data.last_ok ? t('callsUpdated', { d: new Date(data.last_ok).toLocaleString('ru-RU', DT) }) : t('callsHint');
+      $('#calls-sync').hidden = !data.connected;
+      $('#calls-off').innerHTML = data.connected ? (data.choose_line ? `<div class="card"><p>${t('callsChooseLine')}</p><a class="btn-link primary" href="#/admin">${t('mzLineGo')}</a></div>` : '') : `<div class="card empty-state"><h2>${t('callsOffTitle')}</h2><p class="muted">${t(isAdmin() ? 'callsOffAdmin' : 'callsOffText')}</p>${isAdmin() ? `<a class="btn-link primary" href="#/admin">${t('navAdmin')}</a>` : ''}</div>`;
+      const stat = (label, v, sub = '') => `<div class="stat"><span class="muted">${t(label)}</span><b>${v}</b>${sub ? `<span class="muted small">${sub}</span>` : ''}</div>`;
+      $('#calls-stats').innerHTML = stat('callsTotal', l.length, t('callsOutN', { n: l.filter(callFits('out')).length })) + stat('callsAnswered', inc.length)
+        + stat('callsMissed', missed.length, t('callsBackN', { n: back.length }))
+        + stat('callsAvgWait', secText(waits.length ? Math.round(waits.reduce((s, c) => s + c.wait_s, 0) / waits.length) : null))
+        + stat('callsTalk', secText(l.reduce((s, c) => s + (c.answered ? c.talk_s : 0), 0)));
+      $('#calls-tabs').innerHTML = CALL_FILTERS.map((f) => { const n = l.filter(callFits(f)).length; return `<a role="tab" href="#/calls/${f}" class="${f === filter ? 'on' : ''}" aria-selected="${f === filter}">${t('callFlt_' + f)}${n ? ` <span class="count">${n}</span>` : ''}</a>`; }).join('');
+      drawList();
+    };
+    draw();
+    // Новые звонки появляются сами, пока страница открыта
+    const refresh = async () => { const d = await load(); if (!main.isConnected) return; const changed = JSON.stringify(d) !== JSON.stringify(data); data = d; if (changed) draw(); };
+    clearInterval(window.__callsTimer);
+    window.__callsTimer = setInterval(() => { if (!main.isConnected) return clearInterval(window.__callsTimer); if (!document.hidden) refresh().catch(() => {}); }, 30000);
+    $('#calls-sync').addEventListener('click', async (e) => {
+      const b = e.currentTarget;
+      b.disabled = true;
+      try { const s = await api('POST', '/api/calls/sync', {}); await refresh(); if (s.error) toast(t('err_' + s.error), true); } catch (err) { fail(err); }
+      b.disabled = false;
+    });
+    $('#search').addEventListener('input', (e) => { callsView.q = e.target.value; drawList(); });
+    $('#calls-sort').addEventListener('change', (e) => { const [k, d] = e.target.value.split(':'); callsView.sort = k; callsView.dir = Number(d); drawList(); });
+    $('#list').addEventListener('click', (e) => {
+      const th = e.target.closest('[data-sort]'), nw = e.target.closest('[data-new-order]');
+      if (th) {
+        const k = th.dataset.sort;
+        // Время, ожидание и разговор — сначала большие; остальное — по порядку
+        if (callsView.sort === k) callsView.dir *= -1; else { callsView.sort = k; callsView.dir = ['at', 'wait', 'talk'].includes(k) ? -1 : 1; }
+        drawList();
+        $(`[data-sort="${k}"]`)?.focus();
+      } else if (nw) { state.newOrderPhone = nw.dataset.newOrder; location.hash = '#/callcenter'; }
+    });
+    $('#period').addEventListener('change', (e) => {
+      callsView.period = e.target.value;
+      if (callsView.period === 'range' && !callsView.from && !callsView.to) callsView.from = callsView.to = isoDay(new Date());
+      viewCalls(filter).catch(fail);
+    });
+    for (const [sel, key] of [['#d-from', 'from'], ['#d-to', 'to']]) $(sel).addEventListener('change', (e) => { callsView[key] = e.target.value; viewCalls(filter).catch(fail); });
   }
 
   // ---------- Карточка заявки ----------
@@ -4206,6 +4325,12 @@ ${plotFieldsHtml(lead, dis)}
             <td class="m-status">${statusTag(l.status)}</td>
             <td class="num" data-label="${esc(t('colTotal'))}">${l.total ? money(l.total) : '—'}</td>
             <td class="muted small" data-label="${esc(t('colCreated'))}">${when(l.at)}</td></tr>`).join('')}</tbody>
+        </table></div></div>` : ''}
+      ${c.calls && c.calls.length ? `<h2 class="client-h2">${t('callsTitle')} (${c.calls.length === 50 ? t('callsLast50') : c.calls.length})</h2>
+        <div class="card client-calls"><div class="table-wrap"><table class="table m-cards calls-table">
+          <thead><tr><th>${t('callColAt')}</th><th>${t('callColKind')}</th><th>${t('callColWait')}</th><th>${t('callColTalk')}</th></tr></thead>
+          <tbody>${c.calls.map((x) => `<tr><td class="m-date"><b>${when(x.at)}</b></td><td class="m-status">${callTag(x)}${callBack(x)}</td>
+            <td data-label="${esc(t('callColWait'))}">${secText(x.wait_s)}</td><td data-label="${esc(t('callColTalk'))}">${x.answered ? secText(x.talk_s) : '—'}</td></tr>`).join('')}</tbody>
         </table></div></div>` : ''}`);
     // Нажатие на «Оплачено» / «Долг» — только такие заказы; повторное нажатие или «Заказов» — все
     const titles = { all: `${t('clientOrdersTitle')} (${c.orders})`, paid: `${t('clientPaidTitle')} (${nPaid})`, debt: `${t('clientDebtTitle')} (${nDebt})` };
@@ -4683,7 +4808,7 @@ ${plotFieldsHtml(lead, dis)}
   // ---------- Админ-панель ----------
   async function viewAdmin() {
     if (!isAdmin()) { location.hash = homeHash(); return; }
-    const [stats, users, copies] = await Promise.all([api('GET', '/api/stats'), api('GET', '/api/users'), api('GET', '/api/admin/backups')]);
+    const [stats, users, copies, mz] = await Promise.all([api('GET', '/api/stats'), api('GET', '/api/users'), api('GET', '/api/admin/backups'), api('GET', '/api/admin/calls')]);
     const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',') + '\u00a0' + t('mb');
     const copyRow = (c) => `<li><div><b>${new Date(c.at).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b>
       <span class="tag">${t('copy_' + c.kind)}</span><div class="muted small">${t('copyInfo', { l: c.leads, f: c.files, s: mb(c.size) })}</div></div>
@@ -4751,6 +4876,21 @@ ${plotFieldsHtml(lead, dis)}
           }).join('')}</tbody>
         </table></div>
       </div>
+      <form class="card" id="mz-form" novalidate>
+        <h2>${t('mzTitle')} <span class="tag ${mz.connected ? 'ok' : ''}">${t(mz.connected ? 'mzOn' : 'mzOff')}</span></h2>
+        <p class="muted small">${t('mzText')}</p>
+        <div class="form-grid">
+          <div><label for="mz-domain">${t('mzDomain')}</label><input id="mz-domain" name="domain" value="${esc(mz.domain)}" placeholder="levelprint.moizvonki.ru" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+          <div><label for="mz-user">${t('mzUser')}</label><input id="mz-user" name="user" value="${esc(mz.user)}" inputmode="email" autocomplete="off" autocapitalize="off" spellcheck="false"></div>
+          <div><label for="mz-key">${t('mzKey')}</label><input id="mz-key" name="key" type="password" autocomplete="new-password" placeholder="${esc(mz.connected ? t('mzKeySaved') : '')}"></div>
+        </div>
+        ${mz.connected || mz.total ? `<p class="muted small">${t('mzInfo', { n: mz.total })}${mz.last_ok ? ' · ' + t('callsUpdated', { d: new Date(mz.last_ok).toLocaleString('ru-RU', DT) }) : ''}</p>` : ''}
+        <div class="form-actions"><button class="primary" type="submit">${t(mz.connected ? 'mzSave' : 'mzConnect')}</button>${mz.connected ? `<button type="button" id="mz-off">${t('mzDisconnect')}</button>` : ''}</div>
+        ${mz.lines.length ? `<div class="mz-line"><label for="mz-line">${t('mzLine')}</label>
+          <select id="mz-line"><option value="">${t('mzLineAll')}</option>${mz.lines.map((l) => `<option value="${esc(l.key)}" ${l.key === mz.line ? 'selected' : ''}>${esc(lineName(l))}${new Set(mz.lines.map((x) => x.employee)).size > 1 ? ' · ' + esc(l.employee) : ''} — ${t('mzLineN', { n: l.n })}</option>`).join('')}</select>
+          <p class="muted small">${t('mzLineHint')}</p></div>` : mz.connected ? `<p class="muted small">${t('mzLineLater')}</p>` : ''}
+        <div class="error" id="mz-error">${mz.connected && mz.error ? t('err_' + mz.error) : ''}</div>
+      </form>
       <div class="card" id="copies">
         <h2>${t('copyTitle')}</h2>
         <p class="muted small">${t('copyText')}</p>
@@ -4767,6 +4907,23 @@ ${plotFieldsHtml(lead, dis)}
       </div>
       `);
 
+    // Подключение «Моих звонков»: сервер проверяет данные и сразу загружает звонки
+    const mzForm = main.querySelector('#mz-form');
+    mzForm.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const btn = mzForm.querySelector('[type="submit"]'), errEl = main.querySelector('#mz-error');
+      btn.disabled = true;
+      errEl.textContent = '';
+      try { const r = await api('PUT', '/api/admin/calls', Object.fromEntries(new FormData(mzForm))); toast(t('mzDone', { n: r.total })); if (location.hash === '#/admin') viewAdmin(); }
+      catch (err) { errEl.textContent = errText(err); btn.disabled = false; }
+    });
+    main.querySelector('#mz-line')?.addEventListener('change', async (e) => {
+      try { await api('PUT', '/api/admin/calls/line', { line: e.target.value }); toast(t('saved')); } catch (err) { fail(err); viewAdmin(); }
+    });
+    main.querySelector('#mz-off')?.addEventListener('click', async () => {
+      if (!(await confirmBox(t('mzOffConfirm')))) return;
+      try { await api('DELETE', '/api/admin/calls'); toast(t('saved')); viewAdmin(); } catch (err) { fail(err); }
+    });
     main.querySelector('#copy-now').addEventListener('click', async (e) => {
       e.currentTarget.disabled = true;
       try { await api('POST', '/api/admin/backups', {}); toast(t('copyDone')); } catch (err) { fail(err); }
@@ -5422,7 +5579,7 @@ ${plotFieldsHtml(lead, dis)}
   // ---------- Маршрутизация ----------
   // Какой раздел нужен для страницы
   const sectionOf = (h) => (/^(lead|leads)(\/|$)/.test(h) ? 'leads' : /^design(-order)?(\/|$)/.test(h) ? 'design' : /^print(-order)?(\/|$)/.test(h) ? 'print' : /^cut(-order)?(\/|$)/.test(h) ? 'cut' : /^(project\/|projects(\/\w+)?$|new$|done$)/.test(h) ? 'projects'
-    : h === 'callcenter' ? 'callcenter' : h === 'clients' || /^client\//.test(h) ? 'clients' : /^analytics(\/\w+)?$/.test(h) ? 'analytics' : /^template(\/\d+)?$/.test(h) ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
+    : h === 'callcenter' ? 'callcenter' : /^calls(\/\w+)?$/.test(h) ? 'calls' : h === 'clients' || /^client\//.test(h) ? 'clients' : /^analytics(\/\w+)?$/.test(h) ? 'analytics' : /^template(\/\d+)?$/.test(h) ? 'template' : h === 'calc' ? 'calc' : h === 'materials' ? 'materials' : h === 'pricelist' ? 'pricelist' : h === 'admin' ? 'admin' : null);
   async function route() {
     if (!state.user) return;
     const h = location.hash.replace(/^#\/?/, '');
@@ -5450,6 +5607,7 @@ ${plotFieldsHtml(lead, dis)}
       else if (lm) await viewLead(Number(lm[1]), lm[2]);
       else if (ls) { await viewLeads(ls[1]); if (canProcessLeads()) markSeen('leads'); }
       else if (h === 'callcenter') await viewCallCenter();
+      else if (/^calls(\/\w+)?$/.test(h)) await viewCalls(h.split('/')[1]);
       else if (h === 'done') { await viewDone(); markSeen('done'); }
       else if (h === 'clients') await viewClients();
       else if (/^client\/.+/.test(h)) await viewClient(decodeURIComponent(h.slice(7)));

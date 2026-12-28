@@ -1888,3 +1888,18 @@ dialog.an-dialog { width: min(680px, 94vw); }
 .install-no a { color: inherit; }
 .install-rule { margin-top: 6px; }
 .timeline .ev { overflow-wrap: anywhere; }
+
+/* Звонки: виды звонка, сортировка по заголовкам */
+.th-sort { background: none; border: 0; padding: 0; height: auto; min-height: 0; font: inherit; color: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; text-align: left; white-space: nowrap; }
+.main button.th-sort:hover { background: none; color: var(--text); }
+.th-sort i { font-style: normal; min-width: 12px; }
+.call-missed { background: var(--red-soft); color: var(--red); }
+.call-need { color: var(--red); }
+.calls-table td { vertical-align: top; }
+.calls-table td a { color: inherit; text-underline-offset: 3px; }
+.call-orders { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.main .call-orders button { height: auto; min-height: 32px; padding: 4px 10px; font-size: 14px; }
+@media (max-width: 800px) { .calls-table .call-orders { justify-content: flex-end; } .main .call-orders button { min-height: 44px; } }
+#mz-form h2 .tag { vertical-align: middle; margin-left: 6px; }
+.mz-line { margin-top: 14px; }
+.mz-line select { max-width: 460px; }

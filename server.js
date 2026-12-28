@@ -584,7 +584,7 @@ const SECTIONS = {
   designer: ['design'],
 };
 // calc — отдельный калькулятор для быстрого расчёта (только интерфейс, данные хранятся в браузере сотрудника)
-const ALL_SECTIONS = ['callcenter', 'leads', 'design', 'print', 'cut', 'projects', 'template', 'calc', 'clients', 'analytics', 'materials', 'pricelist', 'admin'];
+const ALL_SECTIONS = ['callcenter', 'calls', 'leads', 'design', 'print', 'cut', 'projects', 'template', 'calc', 'clients', 'analytics', 'materials', 'pricelist', 'admin'];
 const isFull = (u) => FULL_POSITIONS.includes(u.position);
 const sectionsOf = (u) => (isFull(u) ? ALL_SECTIONS : SECTIONS[u.position] || []);
 const canSection = (u, sec) => sectionsOf(u).includes(sec);
@@ -2882,7 +2882,8 @@ route('GET', '/api/client', (req) => {
     .filter((l) => !won.has(l.id) && phoneKey(l.phone) === pk)
     .map((l) => ({ id: l.id, status: l.status, at: l.created_at, service: l.service, lost_reason: l.lost_reason || '', manager: l.manager_name || '',
       total: calcTotals('leads', l.id, settings).total, ...workStageOf(l) })) : [];
-  return { ...c, other };
+  const calls = pk ? db.prepare(`${CALLS_SQL} WHERE c.phone_key = ?2 AND (?1 = '' OR c.line_key = ?1) ORDER BY c.ts DESC LIMIT 50`).all(callLine(), pk).map(({ phone_key, ...x }) => x) : [];
+  return { ...c, other, calls };
 });
 // Клиенты из принятых заказов (заявки «Принят» и старые проекты), объединение по телефону
 function buildClients() {
@@ -3073,6 +3074,179 @@ route('POST', '/api/admin/clear-orders', async (req) => {
   for (const f of files) fs.rm(path.join(UPLOADS, path.basename(f.file)), { force: true }, () => {});
   console.log(`clear-orders by user ${u.id}: ${counts.leads} leads, ${counts.projects} projects; backup ${backup}`);
   return { ...counts, backup: path.basename(backup) };
+});
+
+// ---------- Звонки ----------
+// Список звонков с телефона call-центра (Android) через сервис «Мои звонки» (moizvonki.ru): сайт сам раз в минуту
+// забирает новые звонки (calls.list), поэтому работает и на локальном компьютере. Записи разговоров не загружаются (просьба владельца).
+// Адрес аккаунта, логин и ключ API — settings.mz (вводятся в админ-панели, ключ наружу не отдаётся), ход загрузки — settings.mz_state.
+db.exec(`
+  CREATE TABLE IF NOT EXISTS calls (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    account TEXT NOT NULL,
+    ext_id INTEGER NOT NULL,
+    direction TEXT NOT NULL,
+    answered INTEGER NOT NULL DEFAULT 0,
+    phone TEXT NOT NULL DEFAULT '',
+    phone_key TEXT NOT NULL DEFAULT '',
+    contact TEXT NOT NULL DEFAULT '',
+    ts INTEGER NOT NULL,
+    wait_s INTEGER,
+    talk_s INTEGER NOT NULL DEFAULT 0,
+    line TEXT NOT NULL DEFAULT '',
+    employee TEXT NOT NULL DEFAULT '',
+    UNIQUE (account, ext_id)
+  );
+  CREATE INDEX IF NOT EXISTS calls_ts ON calls(ts);
+  CREATE INDEX IF NOT EXISTS calls_phone ON calls(phone_key, ts);
+`);
+// Номер (SIM), через который прошёл звонок: телефон + слот; слот не определён — по самому номеру
+if (!hasColumn('calls', 'line_key')) db.exec("ALTER TABLE calls ADD COLUMN line_key TEXT NOT NULL DEFAULT ''");
+if (!hasColumn('calls', 'sim')) db.exec('ALTER TABLE calls ADD COLUMN sim INTEGER');
+const settingJson = (key) => { try { return JSON.parse(db.prepare('SELECT value FROM settings WHERE key = ?').get(key)?.value || 'null'); } catch { return null; } };
+const saveSetting = (key, v) => db.prepare('INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(v));
+const MZ_FIRST_DAYS = 90;          // при первом подключении — звонки за последние 90 дней
+// LP_MZ_URL — только для проверки на поддельном сервисе
+const mzUrl = (cfg) => process.env.LP_MZ_URL || `https://${cfg.domain}.moizvonki.ru/api/v1`;
+async function mzCall(cfg, action, params) {
+  let res, text;
+  try {
+    res = await fetch(mzUrl(cfg), { method: 'POST', headers: { 'Content-Type': 'application/json' }, redirect: 'manual', signal: AbortSignal.timeout(20000),
+      body: JSON.stringify({ user_name: cfg.user, api_key: cfg.key, action, ...params }) });
+    text = await res.text();
+  } catch (err) { console.error('calls:', err.message); throw new HttpError(502, 'mz_network'); }
+  if (res.status !== 200) { console.error('calls: http', res.status); throw new HttpError(502, res.status >= 500 ? 'mz_network' : 'mz_auth'); }
+  let data;
+  try { data = JSON.parse(text); } catch { throw new HttpError(502, 'mz_auth'); }
+  if (!data || !Array.isArray(data.results)) throw new HttpError(502, 'mz_auth');
+  return data;
+}
+function saveCall(account, c) {
+  const int = (v) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n > 0 ? n : 0; };
+  const extId = int(c.db_call_id), ts = int(c.start_time);
+  if (!extId || !ts) return 0;
+  const incoming = Number(c.direction) === 0, answered = Number(c.answered) === 1;
+  const ans = int(c.answer_time), end = int(c.end_time);
+  // Сколько говорили — от ответа до конца; сколько ждал клиент — только у входящих (до ответа, у пропущенного — до сброса)
+  const talk = !answered ? 0 : ans >= ts && end >= ans ? end - ans : int(c.duration);
+  const wait = !incoming ? null : answered ? (ans >= ts ? ans - ts : null) : end >= ts ? end - ts : null;
+  const phone = str(c.client_number, 40), line = str(c.src_number, 40), employee = str(c.user_account, 120);
+  const sim = ['0', '1', '2', '3'].includes(String(c.src_slot ?? '')) ? Number(c.src_slot) + 1 : null;
+  const lineKey = `${employee}|${sim ? 'sim' + sim : phoneKey(line) || '?'}`;
+  db.prepare(`INSERT INTO calls (account, ext_id, direction, answered, phone, phone_key, contact, ts, wait_s, talk_s, line, employee, line_key, sim) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(account, ext_id) DO UPDATE SET direction = excluded.direction, answered = excluded.answered, contact = excluded.contact, wait_s = excluded.wait_s, talk_s = excluded.talk_s`)
+    .run(account, extId, incoming ? 'in' : 'out', answered ? 1 : 0, phone, phoneKey(phone), str(c.client_name, 120), ts, wait, talk, line, employee, lineKey, sim);
+  return extId;
+}
+let mzBusy = null;
+// Забрать новые звонки. Курсор (последний номер звонка) сдвигается, только когда загружены все страницы, — оборвалось на середине, повторим
+function syncCalls() {
+  if (mzBusy) return mzBusy;
+  const cfg = settingJson('mz');
+  if (!cfg || !cfg.key) return Promise.resolve();
+  const same = () => { const now = settingJson('mz'); return !!now && now.domain === cfg.domain && now.user === cfg.user && now.key === cfg.key; };
+  mzBusy = (async () => {
+    const st = settingJson('mz_state') || {};
+    try {
+      let max = Number(st.cursor) || 0, offset = 0;
+      const base = max ? { from_id: max + 1 } : { from_date: Math.floor(Date.now() / 1000) - MZ_FIRST_DAYS * 86400 };
+      for (let page = 0; ; page++) {
+        if (page >= 500) throw new HttpError(502, 'mz_network');
+        const data = await mzCall(cfg, 'calls.list', { ...base, from_offset: offset, max_results: 100, supervised: 1 });
+        if (!same()) return;       // пока ждали ответа, подключение поменяли или отключили
+        db.exec('BEGIN');
+        try { for (const c of data.results) if (c && typeof c === 'object') max = Math.max(max, saveCall(cfg.domain, c)); db.exec('COMMIT'); } catch (err) { db.exec('ROLLBACK'); throw err; }
+        const next = Number(data.results_next_offset) || 0;
+        if (!data.results.length || next <= offset) break;
+        offset = next;
+      }
+      saveSetting('mz_state', { cursor: max, last_ok: Date.now(), error: '' });
+    } catch (err) {
+      if (!(err instanceof HttpError)) console.error('calls:', err);
+      if (same()) saveSetting('mz_state', { ...st, error: err instanceof HttpError ? err.code : 'mz_network' });
+    }
+  })().finally(() => { mzBusy = null; });
+  return mzBusy;
+}
+const callsState = () => { const cfg = settingJson('mz'), st = settingJson('mz_state') || {}; return { connected: !!(cfg && cfg.key), last_ok: st.last_ok || 0, error: st.error || '' }; };
+// В телефоне два номера: показываются звонки только выбранного (settings.mz_line, выбор — в админ-панели); '' — все
+const callLine = () => String(settingJson('mz_line') || '');
+const callLines = () => db.prepare(`SELECT c.line_key AS key, c.employee, MAX(c.sim) AS sim, COUNT(*) AS n,
+  COALESCE((SELECT b.line FROM calls b WHERE b.line_key = c.line_key AND b.line <> '' ORDER BY b.ts DESC LIMIT 1), '') AS line FROM calls c GROUP BY c.line_key ORDER BY n DESC`).all();
+// ?1 — выбранный номер. Пропущенный: клиенту потом перезвонили (исходящий) или он дозвонился сам
+const CALLS_SQL = `SELECT c.id, c.direction, c.answered, c.phone, c.phone_key, c.contact, c.wait_s, c.talk_s, c.line, c.sim, c.employee, datetime(c.ts, 'unixepoch') AS at,
+  CASE WHEN c.direction = 'in' AND c.answered = 0 AND c.phone_key <> '' THEN (SELECT datetime(MIN(b.ts), 'unixepoch') FROM calls b WHERE b.phone_key = c.phone_key AND b.ts > c.ts AND (?1 = '' OR b.line_key = ?1) AND (b.direction = 'out' OR b.answered = 1)) END AS back_at
+  FROM calls c`;
+const CALLS_MAX = 3000;
+route('GET', '/api/calls', (req) => {
+  const u = requireSection(req, 'calls');
+  const q = new URL(req.url, 'http://x').searchParams;
+  // Дни — по времени Ташкента
+  const day = (v, add) => (/^\d{4}-\d{2}-\d{2}$/.test(v || '') && !Number.isNaN(Date.parse(v)) ? Math.floor((Date.parse(v) - TASHKENT) / 1000) + add : null);
+  const from = day(q.get('from'), 0) ?? 0, to = day(q.get('to'), 86400) ?? 9e12;
+  const list = db.prepare(`${CALLS_SQL} WHERE (?1 = '' OR c.line_key = ?1) AND c.ts >= ?2 AND c.ts < ?3 ORDER BY c.ts DESC, c.id DESC LIMIT ?4`).all(callLine(), from, to, CALLS_MAX + 1);
+  const more = list.length > CALLS_MAX;
+  if (more) list.pop();
+  // Клиент и его заказы — по последним 9 цифрам номера
+  const known = new Map();
+  for (const l of db.prepare('SELECT id, phone, client_name, company, status, manager_id FROM leads ORDER BY id DESC').all()) {
+    const k = phoneKey(l.phone);
+    if (k.length < 7) continue;
+    const x = known.get(k) || { client: [l.company, l.client_name].filter(Boolean).join(' · '), orders: [], won: false };
+    x.orders.push({ id: l.id, status: l.status });
+    if (l.status === 'won') x.won = true;
+    known.set(k, x);
+  }
+  const clients = canSection(u, 'clients');
+  return { ...callsState(), choose_line: !callLine() && callLines().length > 1, more, list: list.map(({ phone_key, ...c }) => {
+    const x = known.get(phone_key);
+    return { ...c, client: x ? x.client : '', orders: x ? x.orders.slice(0, 5) : [], active: !!x && x.orders.some((o) => ['new', 'in_work', 'agreed'].includes(o.status)), client_key: x && x.won && clients ? 'p' + phone_key : '' };
+  }) };
+});
+let mzManual = 0;
+route('POST', '/api/calls/sync', async (req) => {
+  requireSection(req, 'calls');
+  if (Date.now() - mzManual > 5000) { mzManual = Date.now(); await syncCalls(); }
+  return callsState();
+});
+// Подключение — только руководство. Ключ в ответе не возвращается
+const mzInfo = () => {
+  const cfg = settingJson('mz') || {};
+  return { ...callsState(), domain: cfg.domain || '', user: cfg.user || '', total: db.prepare('SELECT COUNT(*) AS c FROM calls').get().c, line: callLine(), lines: callLines() };
+};
+route('GET', '/api/admin/calls', (req) => { requireAdmin(req); return mzInfo(); });
+route('PUT', '/api/admin/calls', async (req) => {
+  requireAdmin(req);
+  const b = await readBody(req), old = settingJson('mz') || {};
+  // Адрес можно вставить целиком: https://levelprint.moizvonki.ru/… → levelprint
+  const domain = str(b.domain, 200).toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.moizvonki\.ru$/, '');
+  if (!/^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/.test(domain) || domain === 'www') throw new HttpError(400, 'mz_domain');
+  const user = str(b.user, 120);
+  if (!user) throw new HttpError(400, 'mz_user');
+  const sameAcc = old.domain === domain && old.user === user;
+  const key = str(b.key, 200) || (sameAcc ? old.key || '' : '');
+  if (!key) throw new HttpError(400, 'mz_key');
+  const cfg = { domain, user, key };
+  await mzCall(cfg, 'calls.list', { from_date: Math.floor(Date.now() / 1000) - 86400, max_results: 1, supervised: 1 });   // проверка до сохранения
+  saveSetting('mz', cfg);
+  if (old.domain !== domain || old.user !== user) saveSetting('mz_state', {});
+  if (old.domain && old.domain !== domain) saveSetting('mz_line', '');
+  if (mzBusy) await mzBusy;
+  await syncCalls();
+  return mzInfo();
+});
+route('PUT', '/api/admin/calls/line', async (req) => {
+  requireAdmin(req);
+  const line = str((await readBody(req)).line, 200);
+  if (line && !callLines().some((l) => l.key === line)) throw new HttpError(400, 'mz_line');
+  saveSetting('mz_line', line);
+  return mzInfo();
+});
+// Отключить: ключ удаляется, загруженные звонки остаются
+route('DELETE', '/api/admin/calls', (req) => {
+  requireAdmin(req);
+  db.prepare("DELETE FROM settings WHERE key = 'mz'").run();
+  return mzInfo();
 });
 
 // ---------- Ежедневная копия базы ----------
@@ -3458,6 +3632,8 @@ cleanParts();
 setInterval(cleanParts, 36e5).unref();
 // Недоделанные копии (сайт остановили посреди копирования) убираются; ежедневная — вскоре после запуска, дальше проверка каждые 30 минут
 try { for (const n of fs.readdirSync(COPIES)) if (n.startsWith('tmp-') && Date.now() - fs.statSync(path.join(COPIES, n)).mtimeMs > 36e5) fs.rmSync(path.join(COPIES, n), { recursive: true, force: true }); } catch {}
+setTimeout(syncCalls, 3000).unref();
+setInterval(syncCalls, 6e4).unref();
 setTimeout(dailyCopy, 5000).unref();
 setInterval(dailyCopy, 18e5).unref();
 // Большой файл может идти дольше 5 минут; вместо общего срока — обрыв, если 2 минуты нет никакого обмена
