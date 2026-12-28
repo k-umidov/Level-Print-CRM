@@ -5140,6 +5140,8 @@ ${plotFieldsHtml(lead, dis)}
     // Варианты 1–3 (последняя картинка каждого); старые картинки без варианта — списком выше
     const kpVar = [1, 2, 3].map((v) => d.design_kp.filter((f) => f.variant === v).pop() || null);
     const kpOld = d.design_kp.filter((f) => !f.variant);
+    // Отправить можно только все три варианта
+    const kpLeft = kpVar.map((f, i) => (f ? '' : t('kpVariantN', { n: i + 1 }))).filter(Boolean);
     const kp = `
       <div class="card">
         <h2>${t('designKpUploadTitle')}</h2>
@@ -5156,7 +5158,7 @@ ${plotFieldsHtml(lead, dis)}
             : `<div class="kp-slot kp-slot-empty">—</div>`}
           <div class="kp-var-name">${t('kpVariantN', { n: i + 1 })}</div></div>`).join('')}</div>`
           : kpOld.length ? '' : `<div class="receipt-empty">${t('designKpNone')}</div>`}
-        ${canKp ? `<div class="form-actions kp-send-row">${kpUnsent ? `<span class="muted small">${t('designKpUnsent', { n: kpUnsent })}</span>` : ''}<button type="button" class="primary" id="kp-send" ${kpUnsent ? '' : 'disabled'}>${t('designKpSend')}</button></div>` : ''}
+        ${canKp ? `<div class="form-actions kp-send-row">${kpUnsent ? `<span class="small ${kpLeft.length ? 'service-off' : 'muted'}">${kpLeft.length ? t('designKpLeft', { s: kpLeft.join(', ') }) : t('designKpUnsent', { n: kpUnsent })}</span>` : ''}<button type="button" class="primary" id="kp-send" ${kpUnsent && !kpLeft.length ? '' : 'disabled'}>${t('designKpSend')}</button></div>` : ''}
       </div>
       <div class="card">
         <h2>${t('designKpTitle')}</h2>

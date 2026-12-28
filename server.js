@@ -2448,6 +2448,8 @@ route('POST', '/api/design/:id/kp-send', (req, p) => {
   if (!['kp', 'final'].includes(lead.design_status)) throw new HttpError(409, 'bad_stage');
   const fresh = db.prepare("SELECT id FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' AND kp_sent = 0 ORDER BY id").all(lead.id);
   if (!fresh.length) throw new HttpError(409, 'design_kp_required');
+  // Клиенту всегда предлагаются три варианта: 1, 2 и 3
+  if (db.prepare("SELECT COUNT(DISTINCT variant) AS c FROM lead_photos WHERE lead_id = ? AND purpose = 'design_kp' AND variant IN (1, 2, 3)").get(lead.id).c < 3) throw new HttpError(409, 'design_kp_three');
   const cur = getLead(lead.id);
   if (cur.status !== 'won') {
     let o = {};
