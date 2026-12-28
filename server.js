@@ -406,9 +406,10 @@ db.exec(`
   );
   CREATE INDEX IF NOT EXISTS project_events_project ON project_events(project_id);
 `);
+const hasInstallPhotos = (projectId) => !!projectId && !!db.prepare("SELECT 1 FROM project_photos WHERE project_id = ? AND purpose = 'result'").get(projectId);
 // Этап проекта считается сам по заказу: дизайн → печать / резка → оплата → монтаж («Готово» — только кнопкой)
 function projectStageInfo(pr) {
-  const l = pr.lead_id ? db.prepare('SELECT id, design_status, design_target, design_targets, prod_status FROM leads WHERE id = ?').get(pr.lead_id) : null;
+  const l = pr.lead_id ? db.prepare('SELECT id, install, design_status, design_target, design_targets, prod_status FROM leads WHERE id = ?').get(pr.lead_id) : null;
   // Печать и резка могут идти одновременно — этап производства, пока не закончили все получатели
   const states = l ? prodStates(l) : [], busy = states.find((x) => x.status !== 'done');
   const kinds = states.length ? states.map((x) => x.kind) : l ? targetsOf(l) : [];
@@ -416,13 +417,24 @@ function projectStageInfo(pr) {
   if (l && l.design_status) path.push('design');
   if (l && (l.prod_status || (l.design_status && l.design_target))) path.push(...kinds.map(stageOfKind));
   if (pr.lead_id) path.push('payment');
-  path.push('install');
   let stage = 'install';
   if (pr.stage === 'done') stage = 'done';
   else if (l && ['new', 'kp', 'final'].includes(l.design_status)) stage = 'design';
   else if (busy) stage = stageOfKind(busy.kind);
   else if (pr.lead_id && !paidInFull(pr.lead_id)) stage = 'payment';
+  // Установка не нужна — этапа «Монтаж» нет (кроме заказов, которые на монтаже уже были)
+  if (!l || l.install === 1 || stage === 'install' || hasInstallPhotos(pr.id)) path.push('install');
   return { stage, path };
+}
+// Установка не нужна («Нет» или не выбрано): заказ не идёт на монтаж — когда дизайн, печать и резка готовы и оплачено 100%, он завершается сам
+function autoFinish(leadId, userId) {
+  const l = db.prepare(`SELECT l.id, l.install, l.design_status, l.design_target, l.prod_status, p.id AS project_id, p.stage FROM leads l JOIN projects p ON p.lead_id = l.id
+    WHERE l.id = ? AND l.status = 'won'`).get(leadId);
+  if (!l || l.stage === 'done' || l.install === 1) return false;
+  if (['new', 'kp', 'final'].includes(l.design_status) || !prodAllDone(l) || !paidInFull(l.id)) return false;
+  db.prepare("UPDATE projects SET stage = 'done', done_at = datetime('now') WHERE id = ?").run(l.project_id);
+  projectEvent(l.project_id, userId, 'done');
+  return true;
 }
 const projectEvent = (projectId, userId, kind, text = '') =>
   db.prepare('INSERT INTO project_events (project_id, user_id, kind, text) VALUES (?, ?, ?, ?)').run(projectId, userId, kind, String(text).slice(0, 500));
@@ -781,6 +793,7 @@ route('GET', '/api/projects/:id', (req, p) => {
   const si = projectStageInfo(project);
   project.stage = si.stage;
   project.stage_path = si.path;
+  project.need_photo = needInstallPhoto(project.lead_id);
   // Дизайн и производство из заказа: дизайн для КП, готовый дизайн, готовая печать / резка
   if (project.lead_id) {
     const l = db.prepare(`SELECT l.design_status, l.design_target, l.design_targets, l.design_comment_cut, l.prod_status, l.design_comment, l.design_done_at, l.prod_done_at,
@@ -830,14 +843,15 @@ route('PUT', '/api/projects/:id/stage', (req, p) => {
   // Этап считается сам (projectStageInfo) — вручную не меняется
   throw new HttpError(409, 'stage_auto');
 });
-// Завершить можно только с фото готового результата
+// Завершить можно только с фото монтажа (если установка нужна)
+const needInstallPhoto = (leadId) => !leadId || db.prepare('SELECT install FROM leads WHERE id = ?').get(leadId)?.install === 1;
 route('POST', '/api/projects/:id/complete', (req, p) => {
   const { u, pr } = productionProject(req, p.id);
   if (pr.stage === 'done') throw new HttpError(409, 'project_done');
   const leadId = db.prepare('SELECT lead_id FROM projects WHERE id = ?').get(p.id).lead_id;
   if (leadId && !paidInFull(leadId)) throw new HttpError(409, 'final_payment_required');
   if (projectStageInfo({ stage: pr.stage, lead_id: leadId }).stage !== 'install') throw new HttpError(409, 'install_not_ready');
-  if (!db.prepare("SELECT 1 FROM project_photos WHERE project_id = ? AND purpose = 'result'").get(p.id)) throw new HttpError(409, 'result_photo_required');
+  if (needInstallPhoto(leadId) && !hasInstallPhotos(p.id)) throw new HttpError(409, 'result_photo_required');
   db.prepare("UPDATE projects SET stage = 'done', done_at = datetime('now') WHERE id = ?").run(p.id);
   projectEvent(p.id, u.id, 'done');
   return { ok: true };
@@ -1202,7 +1216,13 @@ function currentStage(l) {
   if (busy) return { work_stage: busy.kind === 'cutter' ? 'cut' : 'print', work_sub: busy.status };
   // Печать / резка готова, а проекта ещё нет (ждёт оплату) — заказ остаётся в своей вкладке со статусом «Готово»
   if (st.length && !l.project_id) return { work_stage: st[0].kind === 'cutter' ? 'cut' : 'print', work_sub: 'done' };
-  if (l.project_id && l.project_stage != null) return { work_stage: 'install', work_sub: paidInFull(l.id) ? 'install' : 'payment' };
+  if (l.project_id && l.project_stage != null) {
+    const paid = paidInFull(l.id);
+    // Установка не нужна: на монтаж заказ не идёт — остаётся во вкладке печати / резки, пока не оплачен полностью
+    // (оплаченный завершается сам — autoFinish; на монтаже он только если руководство вернуло его в работу)
+    if (l.install !== 1 && !paid) return st.length ? { work_stage: stageOfKind(st[0].kind), work_sub: 'payment' } : { work_stage: '', work_sub: '' };
+    return { work_stage: 'install', work_sub: paid ? 'install' : 'payment' };
+  }
   return { work_stage: '', work_sub: '' };
 }
 // Все этапы, через которые заказ уже прошёл или проходит: заказ остаётся в каждой такой вкладке,
@@ -1213,7 +1233,7 @@ function stagesOf(l, cur) {
   if (l.design_status) st.design = l.design_status;
   for (const x of prodStates(l)) st[stageOfKind(x.kind)] = x.status;
   if (cur.work_stage === 'install') st.install = cur.work_sub;
-  if (cur.work_stage === 'done') { st.install = 'done'; st.finished = cur.work_sub || 'done'; }
+  if (cur.work_stage === 'done') { if (l.install === 1 || hasInstallPhotos(l.project_id)) st.install = 'done'; st.finished = cur.work_sub || 'done'; }
   return st;
 }
 // Этап заказа + фото монтажа, если заказ на монтаже
@@ -1496,7 +1516,34 @@ route('PUT', '/api/leads/:id/prod', async (req, p) => {
     if (serviceTargets(next).includes(tg) || targetsOf(cur).includes(tg) || db.prepare("SELECT 1 FROM lead_notes WHERE lead_id = ? AND kind = 'to_prod' AND target = ?").get(cur.id, tg)) continue;
     db.prepare("DELETE FROM lead_prod WHERE lead_id = ? AND kind = ? AND status = 'new'").run(cur.id, tg);
   }
-  return { ok: true };
+  return { ok: true, finished: autoFinish(cur.id, u.id) };
+});
+// Оплаченный заказ: «Нужна установка?» и локацию можно менять на любом этапе. «Нет» — монтажа не будет (готовый и оплаченный завершается сразу),
+// «Да» — заказ пойдёт на монтаж; заказ, завершённый без установки, возвращается на монтаж
+route('PUT', '/api/leads/:id/install', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  const b = await readBody(req);
+  const cur = getLead(p.id);
+  if (cur.status !== 'won') throw new HttpError(409, 'lead_closed');
+  if (![0, 1, '0', '1'].includes(b.install)) throw new HttpError(400, 'install_required');
+  const install = Number(b.install), loc = install === 1 ? str(b.install_location, 300) : '';
+  const pr = db.prepare('SELECT id, stage, location FROM projects WHERE lead_id = ?').get(cur.id);
+  const done = !!pr && pr.stage === 'done';
+  if (done && (cur.install === 1 || hasInstallPhotos(pr.id))) throw new HttpError(409, 'project_done');
+  if (cur.install !== install || (cur.install_location || '') !== loc) {
+    db.prepare('UPDATE leads SET install = ?, install_location = ? WHERE id = ?').run(install, loc, cur.id);
+    // Локация проекта — копия локации заказа, пока её не поменяли в самом проекте
+    if (pr && (pr.location || '') === (cur.install_location || '')) db.prepare('UPDATE projects SET location = ? WHERE id = ?').run(loc, pr.id);
+    leadEvent(cur.id, u.id, 'edited');
+  }
+  let reopened = false;
+  if (done && install === 1) {
+    db.prepare("UPDATE projects SET stage = 'install', done_at = '' WHERE id = ?").run(pr.id);
+    projectEvent(pr.id, u.id, 'reopen');
+    reopened = true;
+  }
+  return { ok: true, reopened, finished: autoFinish(cur.id, u.id) };
 });
 // Смена статуса. В «Принят» заявка переходит только через создание проекта (POST /convert).
 route('POST', '/api/leads/:id/status', async (req, p) => {
@@ -1569,6 +1616,7 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   db.prepare('UPDATE projects SET offer = ? WHERE id = ?').run(lead.offer || '', projectId);
   leadEvent(lead.id, u.id, 'won', number);
   projectEvent(projectId, u.id, 'created', String(lead.id));
+  autoFinish(lead.id, u.id);
   return { project_id: projectId, number };
 });
 // Калькуляция заявки: менять может менеджер, пока заявка не закрыта
@@ -1831,6 +1879,8 @@ async function addFinalReceipt(req, u, lead) {
     .run(lead.id, file, mime, original.slice(0, 200), u.id);
   if (pr) projectEvent(pr.id, u.id, 'receipt_final', original.slice(0, 200));
   leadEvent(lead.id, u.id, 'receipt_final', original.slice(0, 200));
+  // Чеков несколько — заказ завершится после последнего (x-more: дальше есть ещё файлы)
+  if (!req.headers['x-more']) autoFinish(lead.id, u.id);
   return { id: Number(lastInsertRowid) };
 }
 route('POST', '/api/projects/:id/receipts', async (req, p) => {
@@ -2566,6 +2616,7 @@ route('POST', '/api/work/:id/stage', async (req, p) => {
     db.prepare(`UPDATE lead_prod SET status = ?, user_id = COALESCE(user_id, ?), done_at = ${stage === 'done' ? "datetime('now')" : "''"} WHERE lead_id = ? AND kind = ?`).run(stage, u.id, lead.id, kind);
   }
   leadEvent(lead.id, u.id, 'prod', stage);
+  if (stage === 'done') autoFinish(lead.id, u.id);
   return { ok: true };
 });
 // Фото готового результата
@@ -2800,7 +2851,7 @@ route('POST', '/api/leads/:id/finish', (req, p) => {
   if (!paidInFull(l.id)) throw new HttpError(409, 'final_payment_required');
   // Печать и резка должны быть готовы у всех получателей
   if (!prodAllDone(db.prepare('SELECT id, design_target, prod_status FROM leads WHERE id = ?').get(l.id))) throw new HttpError(409, 'prod_not_done');
-  if (!db.prepare("SELECT 1 FROM project_photos WHERE project_id = ? AND purpose = 'result'").get(l.project_id)) throw new HttpError(409, 'install_photo_required');
+  if (needInstallPhoto(l.id) && !hasInstallPhotos(l.project_id)) throw new HttpError(409, 'install_photo_required');
   db.prepare("UPDATE projects SET stage = 'done', done_at = datetime('now') WHERE id = ?").run(l.project_id);
   projectEvent(l.project_id, u.id, 'done');
   return { ok: true };
@@ -2822,7 +2873,7 @@ route('GET', '/api/client', (req) => {
   const settings = getSettings();
   const won = new Set(c.list.map((o) => o.lead_id).filter(Boolean));
   const pk = key.startsWith('p') ? key.slice(1) : '';
-  const other = pk ? db.prepare(`SELECT l.id, l.status, l.created_at, l.service, l.lost_reason, l.design_status, l.prod_status, l.prod_sent_at, l.prod_done_at, l.design_target, l.design_targets, l.phone,
+  const other = pk ? db.prepare(`SELECT l.id, l.status, l.created_at, l.service, l.lost_reason, l.install, l.design_status, l.prod_status, l.prod_sent_at, l.prod_done_at, l.design_target, l.design_targets, l.phone,
       p.id AS project_id, p.stage AS project_stage, p.done_at AS project_done_at, m.name AS manager_name
     FROM leads l LEFT JOIN projects p ON p.lead_id = l.id LEFT JOIN users m ON m.id = l.manager_id
     WHERE l.status != 'won' ORDER BY l.id DESC`).all()
@@ -3392,6 +3443,10 @@ db.exec(`
     return st;
   };
 }
+
+// Заказы без установки, готовые и оплаченные до появления этого правила, — сразу в завершённые (кроме возвращённых в работу руководством)
+for (const r of db.prepare(`SELECT p.lead_id FROM projects p JOIN leads l ON l.id = p.lead_id WHERE p.stage <> 'done' AND l.status = 'won' AND COALESCE(l.install, 0) <> 1
+  AND NOT EXISTS (SELECT 1 FROM project_events e WHERE e.project_id = p.id AND e.kind = 'reopen')`).all()) autoFinish(r.lead_id, null);
 
 // Просроченные входы удаляются при запуске и раз в час
 const cleanSessions = () => db.prepare('DELETE FROM sessions WHERE expires_at < ?').run(Date.now());

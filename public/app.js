@@ -443,6 +443,7 @@
         </div>
       </div>` : '';
     const path = project.stage_path || STAGES;
+    const showInstall = path.includes('install') || results.length > 0;   // установка не нужна — блока монтажа нет
     const cur = path.indexOf(project.stage);
     const designHtml = designs.length || !(ld && ld.design_status) ? `
       <div class="design-block ${project.stage === 'design' ? 'is-current' : ''} ${designs.length ? 'has-design' : 'no-design'}">
@@ -468,7 +469,7 @@
         <ol class="steps pj-steps">${path.map((st, i) => `<li class="${i < cur ? 'done' : i === cur ? 'on' : ''}">${t('stage_' + st)}</li>`).join('')}</ol>`}
       ${prodHtml}
       ${designHtml}
-      <div class="result-block">
+      ${showInstall ? `<div class="result-block">
         <div class="photos-head"><h3>${t('installPhotos')}</h3>${can ? `<label class="upload-btn"><input type="file" id="rs-input" accept="image/*" multiple hidden>${t('installUpload')}</label>` : ''}</div>
         ${done ? '' : atInstall ? `<p class="muted small" style="margin:-4px 0 10px">${t('installHint')}</p>`
           : `<div class="install-wait">${t('installWait', { s: `<b>${t('stage_' + project.stage)}</b>` })}</div>`}
@@ -479,7 +480,7 @@
             ${can || (done && isAdmin()) ? `<button class="icon ph-del" data-del-result title="${t('delete')}" aria-label="${t('delete')}">✕</button>` : ''}
           </figure>`).join('')}</div>` : `<div class="receipt-empty">${t('installNone')}</div>`}
         ${can ? `<div class="form-actions"><button type="button" class="primary" id="pj-complete">✓ ${t('completeProject')}</button></div>` : ''}
-      </div>
+      </div>` : ''}
       ${(project.events || []).length ? `<details class="pj-history"><summary>${t('history')} (${project.events.length})</summary><ul class="timeline">${project.events.map(pevHtml).join('')}</ul></details>` : ''}
     </div>`;
   }
@@ -538,7 +539,7 @@
         location.hash = `#/project/${id}/payment`;
         return;
       }
-      if (!(project.results || []).length) {
+      if (project.need_photo && !(project.results || []).length) {
         toast(t('err_result_photo_required'), true);
         main.querySelector('.result-block')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
         return;
@@ -604,6 +605,44 @@
     });
   }
 
+  // «Нужна установка?» и локация (необязательно). save — оплаченный заказ: меняется на любом этапе, со своей кнопкой «Сохранить»
+  const canInstallEdit = (l) => canProcessLeads() && l.status === 'won' && (!l.project_done || l.install !== 1);
+  const installFieldsHtml = (lead, work, save) => {
+    const dis = work || save ? '' : 'disabled';
+    return `<div class="wide install-q"><span class="label">${t('installNeeded')}</span>
+        <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('installNeeded'))}">
+          <label class="${lead.install === 1 ? 'on' : ''}"><input type="radio" name="install" value="1" ${lead.install === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
+          <label class="${lead.install === 0 ? 'on' : ''}"><input type="radio" name="install" value="0" ${lead.install === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
+        </div>
+        ${dis ? '' : `<div class="muted small install-rule">${t(lead.project_done ? 'installRuleDone' : 'installRule')}</div>`}</div>
+      <div class="wide install-loc" ${lead.install === 1 ? '' : 'hidden'}><label for="w-loc">${t('installLocationOpt')}</label><input id="w-loc" name="install_location" value="${esc(lead.install_location || '')}" placeholder="${esc(t('installLocationPh'))}" maxlength="300" ${dis}></div>
+      ${save ? `<div class="wide install-save" hidden><button type="button" class="primary" data-install-save>${t('save')}</button></div>` : ''}`;
+  };
+  function bindInstallFields(root, leadId) {
+    const val = () => root.querySelector('input[name="install"]:checked')?.value;
+    const loc = root.querySelector('input[name="install_location"]'), box = root.querySelector('.install-save');
+    const now = () => `${val() ?? ''}|${val() === '1' ? loc.value.trim() : ''}`, was = now();
+    const sync = () => { if (box) box.hidden = now() === was; };
+    root.querySelectorAll('input[name="install"]').forEach((r) => r.addEventListener('change', () => {
+      root.querySelectorAll('.install-q label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
+      root.querySelector('.install-loc').hidden = val() !== '1';
+      sync();
+    }));
+    loc.addEventListener('input', sync);
+    box?.querySelector('button').addEventListener('click', async (ev) => {
+      const b = ev.currentTarget;
+      b.disabled = true;
+      try {
+        const r = await api('PUT', `/api/leads/${Number(leadId)}/install`, { install: val(), install_location: loc.value });
+        toast(t(r.finished ? 'installFinished' : r.reopened ? 'installReopened' : 'saved'));
+        refreshBadge();
+        if (r.finished) location.hash = '#/leads/finished';
+        else if (r.reopened) location.hash = '#/leads/install';
+        else route();
+      } catch (err) { b.disabled = false; fail(err); }
+    });
+  }
+
   // Вкладка «Заказ» в проекте: все данные заказа, только просмотр (у всех, и у руководства)
   async function projectOrderView(project, body) {
     const l = await api('GET', `/api/leads/${Number(project.lead_id)}`);
@@ -611,6 +650,8 @@
     const yn = (v) => (v === 1 ? t('yes') : v === 0 ? t('no') : '');
     const type = l.client_type || (l.company ? 'company' : 'private');
     const prod = prodDetailsKv(l);
+    // Заказ завершён без установки — её ещё можно включить, тогда он вернётся на монтаж
+    const instEdit = project.stage === 'done' && !(project.results || []).length && canInstallEdit(l);
     body.innerHTML = `
       <div class="calc-lock no-print">🔒 ${t('orderViewOnly')}</div>
       <div class="order-view">
@@ -635,17 +676,19 @@
             ${row('clientOrderDetails', l.details ? `<span class="pre">${esc(l.details)}</span>` : '—')}
             ${hasSizes(l) ? sizesKv(l) : ''}
             ${row('prodDays', l.prod_days ? t('prodDaysN', { n: l.prod_days }) : '')}
-            ${row('installNeeded', yn(l.install))}
+            ${instEdit ? '' : row('installNeeded', yn(l.install))}
             ${row('installLocation', l.install === 1 ? esc(l.install_location) : '')}
             ${row('designNeed', yn(l.design_need))}
             ${row('designSample', yn(l.design_sample))}
           </dl>
+          ${instEdit ? `<div class="form-grid" id="pj-install">${installFieldsHtml(l, false, true)}</div>` : ''}
           ${designFilesHtml(l.design_samples || [], designFileUrl)}
           ${notesHtml(l.notes)}
         </div>
         ${prod ? `<div class="card"><dl class="kv">${prod}</dl></div>` : ''}
       </div>
       ${l.events.length ? `<div class="card"><details class="pj-history"><summary>${t('history')} (${l.events.length})</summary><ul class="timeline">${l.events.map(eventHtml).join('')}</ul></details></div>` : ''}`;
+    if (instEdit) bindInstallFields(body.querySelector('#pj-install'), l.id);
   }
 
   // КП из заявки внутри проекта: только просмотр и PDF
@@ -2336,7 +2379,7 @@
         <div class="install-photos">${ph.length ? ph.map((pid) => `<figure><a href="/api/photos/${Number(pid)}" target="_blank" rel="noopener"><img src="/api/photos/${Number(pid)}" alt="${esc(t('installPhotos'))}" loading="lazy"></a>${can ? `<button type="button" class="icon ph-del" data-install-del="${Number(pid)}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}</figure>`).join('') : `<span class="muted small">${t('installNone')}</span>`}</div>
         ${can ? `<div class="install-actions"><span class="muted small install-status"></span>
           <label class="upload-btn"><input type="file" accept="image/*" multiple hidden data-install-upload>${t('installUpload')}</label>
-          ${ph.length ? `<button type="button" class="primary" data-install-finish>✓ ${t('installFinish')}</button>` : ''}</div>` : ''}
+          ${ph.length || l.install !== 1 ? `<button type="button" class="primary" data-install-finish>✓ ${t('installFinish')}</button>` : ''}</div>` : ''}
       </div>`;
     }).join('')}</div>`;
   }
@@ -2398,6 +2441,8 @@
   // f — вкладка этапа: показываем состояние именно этого этапа (пройден — «Готово»); без f — текущий этап заказа
   const stageDoneTag = () => `<span class="tag ok">✓ ${t('stageReady')}</span>`;
   function workStageHtml(l, f) {
+    // Установка не нужна, всё готово, но оплачено не полностью
+    if (l.work_sub === 'payment' && l.work_stage !== 'install' && (!f || f === l.work_stage)) return `${stageDoneTag()} ${stageTag('payment')}`;
     if (f && f !== 'finished' && l.stages[f] === 'done') return stageDoneTag();
     if (!f && l.stages) {
       // Печать и резка одновременно — видны обе
@@ -2727,7 +2772,7 @@
       if (st) st.textContent = t('receiptUploading', { i: i + 1, n: files.length });
       try {
         const file = f.type === 'application/pdf' ? f : await shrinkImage(f);
-        const res = await fetch(`/api/leads/${leadId}/final-receipt`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name) }, body: file });
+        const res = await fetch(`/api/leads/${leadId}/final-receipt`, { method: 'POST', headers: { 'Content-Type': file.type || 'application/octet-stream', 'X-File-Name': encodeURIComponent(f.name), ...(i < files.length - 1 ? { 'X-More': '1' } : {}) }, body: file });
         if (!res.ok) { const d = await res.json().catch(() => ({})); throw Object.assign(new Error(d.error), { code: d.error }); }
         ok++;
       } catch (err) { toast(errText(err), true); }
@@ -3200,12 +3245,7 @@ ${plotFieldsHtml(lead, dis)}
               <option value="" ${lead.prod_days ? '' : 'selected'}>${t('prodDaysChoose')}</option>
               ${Array.from({ length: 30 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(lead.prod_days) === n ? 'selected' : ''}>${t('prodDaysN', { n })}</option>`).join('')}
             </select></div>
-            <div class="wide"><span class="label">${t('installNeeded')}</span>
-              <div class="segment yes-no" role="radiogroup" aria-label="${esc(t('installNeeded'))}">
-                <label class="${lead.install === 1 ? 'on' : ''}"><input type="radio" name="install" value="1" ${lead.install === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
-                <label class="${lead.install === 0 ? 'on' : ''}"><input type="radio" name="install" value="0" ${lead.install === 0 ? 'checked' : ''} ${dis}> ${t('no')}</label>
-              </div></div>
-            <div class="wide install-loc" ${lead.install === 1 ? '' : 'hidden'}><label for="w-loc">${t('installLocation')}</label><input id="w-loc" name="install_location" value="${esc(lead.install_location || '')}" placeholder="${esc(t('installLocationPh'))}" maxlength="300" ${dis}></div>
+            ${installFieldsHtml(lead, work, can && canInstallEdit(lead))}
             <div class="wide"><span class="label">${t('designNeed')}</span>
               <div class="segment yes-no" role="radiogroup" data-yn="design_need">
                 <label class="${lead.design_need === 1 ? 'on' : ''}"><input type="radio" name="design_need" value="1" ${lead.design_need === 1 ? 'checked' : ''} ${dis}${lead.design_status ? ' disabled' : ''}> ${t('yes')}</label>
@@ -3376,12 +3416,7 @@ ${plotFieldsHtml(lead, dis)}
       return d;
     };
     // Установка: «Да» — появляется поле локации клиента
-    wForm?.querySelectorAll('input[name="install"]').forEach((r) => r.addEventListener('change', () => {
-      const yes = wForm.install.value === '1';
-      wForm.querySelectorAll('.yes-no label').forEach((l) => l.classList.toggle('on', l.querySelector('input').checked));
-      wForm.querySelector('.install-loc').hidden = !yes;
-      if (yes) wForm.install_location.focus();
-    }));
+    if (wForm) bindInstallFields(wForm, id);
     // strict — для «Готово» и «Сохранить»: срок изготовления и «Нужна установка?» обязательны (отказ их не требует)
     const saveWork = async (silent, strict) => {
       if (!work || !wForm) return true;
@@ -3400,7 +3435,7 @@ ${plotFieldsHtml(lead, dis)}
       if (!prodCheck()) return;
       const b = ev.currentTarget;
       b.disabled = true;
-      try { await api('PUT', `/api/leads/${id}/prod`, prodData()); toast(t('saved')); refreshBadge(); route(); }
+      try { const r = await api('PUT', `/api/leads/${id}/prod`, prodData()); toast(t(r.finished ? 'installFinished' : 'saved')); refreshBadge(); route(); }
       catch (err) { b.disabled = false; main.querySelector('#prod-error').textContent = errText(err); }
     });
     // Материалы с размерами: «+ Добавить материал» — ещё одна такая же форма

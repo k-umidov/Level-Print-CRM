@@ -1903,3 +1903,5 @@ dialog.an-dialog { width: min(680px, 94vw); }
 .install-row[data-open] { cursor: pointer; }
 .install-row[data-open]:hover { border-color: var(--text-2); }
 .install-no a { color: inherit; }
+.install-rule { margin-top: 6px; }
+.timeline .ev { overflow-wrap: anywhere; }
