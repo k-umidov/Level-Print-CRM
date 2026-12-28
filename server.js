@@ -1765,7 +1765,7 @@ function cleanOffer(offer) {
   if (Array.isArray(o.priceRows)) {
     const num = (v) => (v != null && v !== '' && Number.isFinite(Number(v)) ? Math.round(Number(v) * 100) / 100 : null);
     o.priceRows = o.priceRows.slice(0, 50).map((x) => ({
-      text: String((x && x.text) ?? '').slice(0, 500), unit: String((x && x.unit) ?? '').slice(0, 20),
+      text: String((x && x.text) ?? '').slice(0, 3000), unit: String((x && x.unit) ?? '').slice(0, 20),
       qty: num(x && x.qty), price: num(x && x.price), sum: num(x && x.sum), ...(x && x.mat ? { mat: String(x.mat).slice(0, 300) } : {}),
     }));
   } else delete o.priceRows;
@@ -1799,7 +1799,7 @@ route('PUT', '/api/leads/:id/offer', async (req, p) => {
   offerLead(req, p.id);
   const b = await readBody(req);
   const json = JSON.stringify(cleanOffer(b.offer));
-  if (json.length > 100000) throw new HttpError(413, 'too_large');
+  if (json.length > 400000) throw new HttpError(413, 'too_large');
   db.prepare('UPDATE leads SET offer = ? WHERE id = ?').run(json, p.id);
   return { ok: true };
 });
@@ -3426,7 +3426,20 @@ route('DELETE', '/api/users/:id', (req, p) => {
 });
 // Перевод текстов КП между русским и узбекским через Google Переводчик
 const TR_LANGS = ['ru', 'uz'];
+// Длинный текст переводится частями по строкам — адрес запроса не бесконечный
 async function googleTranslate(text, from, to) {
+  if (text.length > 1200) {
+    const parts = [];
+    for (const line of text.split('\n')) {
+      const last = parts.length - 1;
+      if (last >= 0 && parts[last].length + line.length < 1200) parts[last] += '\n' + line; else parts.push(line);
+    }
+    if (parts.length > 1) {
+      const out = [];
+      for (const x of parts) out.push(x.trim() ? await googleTranslate(x, from, to) : x);
+      return out.join('\n');
+    }
+  }
   const url = `https://translate.googleapis.com/translate_a/single?client=gtx&dt=t&sl=${from}&tl=${to}&q=${encodeURIComponent(text)}`;
   const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
   if (!res.ok) throw new Error('translate http ' + res.status);

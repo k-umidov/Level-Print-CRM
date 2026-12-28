@@ -705,7 +705,8 @@
         <span class="muted small">${t('projectOfferNote', { n: leadNo(project.lead_id) })}</span>
         <div class="of-actions"><button class="primary" id="of-pdf">${t('ofSavePdf')}</button></div>
       </div>
-      <div class="offer-wrap">${offerSheetHtml(o)}</div>`;
+      <div id="of-doc"></div>`;
+    showOffer(body.querySelector('#of-doc'), o);
     bindSaveButton(body.querySelector('#of-pdf'), async () => {
       const slug = String(project.name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
       return { blob: await offerPdfBlob(o), name: `${o.lang === 'uz' ? 'Tijorat-taklifi' : 'KP'}-${project.number}${slug ? '-' + slug : ''}.pdf`, title: t('ofSavePdf') };
@@ -1682,12 +1683,17 @@
   // Номер изображения — только число: в КП нельзя подложить HTML через photo_id
   const photoNo = (id) => Math.max(0, parseInt(id, 10) || 0);
   let offerPhotoUrl = (id) => `/api/photos/${photoNo(id)}`;
+  // Текст позиции: каждая строка отдельно, пустые строки — небольшой отступ, а не целая строка
+  const offerLines = (text) => { let gap = false; return text.split('\n').map((l) => { if (!l.trim()) { gap = true; return ''; } const h = `<div class="of-ln${gap ? ' of-gap' : ''}">${esc(l.trim())}</div>`; gap = false; return h; }).join(''); };
   function offerSheetHtml(o) {
+    // Колонка цены, где не заполнено ни одной цены, в документ не выводится — место отдаётся названию
+    const showPrice = o.showPrice && (o.priceRows || []).some((x) => x.price != null);
+    const cols = priceSpan({ ...o, showPrice });
     const L = o.lang === 'uz' ? 'uz' : 'ru', d = (k, v) => docT(L, k, v);
     const c = companyFor(L), fx = fixedOffer(L);
     const tot = offerTotals(o);
     const v = fmt(state.settings.vat);
-    const span = priceSpan(o) > 1 ? ` colspan="${priceSpan(o)}"` : ''; // итоговые строки — под названием и включёнными колонками
+    const span = cols > 1 ? ` colspan="${cols}"` : ''; // итоговые строки — под названием и включёнными колонками
     const req = [
       [c.name, c.address && `${d('address')}: ${c.address}`].filter(Boolean).join(' · '),
       [c.account && `${d('account')}: ${c.account}`, c.bank && `${d('bank')}: ${c.bank}`, c.mfo && `${d('mfo')}: ${c.mfo}`].filter(Boolean).join(' · '),
@@ -1712,10 +1718,10 @@
         <div class="of-imgs of-n-${Math.min(shown.length, 6)}">${imgs}</div>
         <p class="of-visual">${esc(OFFER_FIXED[L].visual)}</p>` : ''}
         <h2 class="of-h2">${d('price')}</h2>
-        <table class="of-table of-total ${priceSpan(o) > 1 ? 'cols' : ''}">
+        <table class="of-table of-total ${cols > 1 ? 'cols' : ''}">
           <tbody>
-            ${priceSpan(o) > 1 ? `<tr class="of-phead"><th>${d('name')}</th>${o.showUnit ? `<th class="c-unit">${d('unit')}</th>` : ''}${o.showQty ? `<th class="c-qty">${d('qty')}</th>` : ''}${o.showPrice ? `<th class="c-money">${d('unitPrice')}</th>` : ''}<th class="c-money">${d('sum')}</th></tr>` : ''}
-            ${(o.priceRows || []).filter((x) => x.text.trim() || x.sum != null).map((x, i) => `<tr class="of-prow"><td>${i + 1}. ${esc(x.text.trim()).replace(/\n/g, '<br>')}</td>${o.showUnit ? `<td class="c-unit">${esc(docUnit(L, x.unit))}</td>` : ''}${o.showQty ? `<td class="num c-qty">${x.qty != null ? fmt(x.qty) : ''}</td>` : ''}${o.showPrice ? `<td class="num">${x.price != null ? fmt(x.price) : ''}</td>` : ''}<td class="num">${x.sum != null ? `${fmt(x.sum)} ${d('cur')}` : ''}</td></tr>`).join('')}
+            ${cols > 1 ? `<tr class="of-phead"><th>${d('name')}</th>${o.showUnit ? `<th class="c-unit">${d('unit')}</th>` : ''}${o.showQty ? `<th class="c-qty">${d('qty')}</th>` : ''}${showPrice ? `<th class="c-money">${d('unitPrice').replace(' ', '&nbsp;')}</th>` : ''}<th class="c-money">${d('sum')}</th></tr>` : ''}
+            ${(o.priceRows || []).filter((x) => x.text.trim() || x.sum != null).map((x, i) => `<tr class="of-prow"><td>${offerLines(`${i + 1}. ${x.text.trim()}`)}</td>${o.showUnit ? `<td class="c-unit">${esc(docUnit(L, x.unit))}</td>` : ''}${o.showQty ? `<td class="num c-qty">${x.qty != null ? fmt(x.qty) : ''}</td>` : ''}${showPrice ? `<td class="num c-money">${x.price != null ? fmt(x.price) : ''}</td>` : ''}<td class="num c-money">${x.sum != null ? `${fmt(x.sum)} ${d('cur')}` : ''}</td></tr>`).join('')}
             ${o.vat || tot.discount ? `<tr class="of-sum"><td${span}>${d('itogo')}</td><td class="num">${fmt(tot.sum)} ${d('cur')}</td></tr>` : ''}
             ${tot.discount ? `<tr class="of-sum of-disc"><td${span}>${d('discount')}</td><td class="num">−${fmt(tot.discount)} ${d('cur')}</td></tr>` : ''}
             ${o.vat ? `<tr class="of-sum"><td${span}>${d('vatCol', { v })}</td><td class="num">${fmt(tot.vat)} ${d('cur')}</td></tr>` : ''}
@@ -1775,80 +1781,166 @@
         padding: `${p[0] + dy}px ${p[1] + dx}px ${p[2] + dy}px ${p[3] + dx}px` });
     }
   }
-  // Во сколько раз уменьшить лист, чтобы он поместился на одну страницу A4 (297 мм ≈ 1122 px)
-  const A4_RATIO = (296.5 / 210) * 0.99;   // чуть меньше A4 — небольшой запас снизу
-  // Возвращает k ≥ 1: во сколько раз шире нужно разложить лист, чтобы он стал пропорций A4
-  function fitWidthFactor(sheet) {
-    const saved = { width: sheet.style.width, minHeight: sheet.style.minHeight };
+  // Раскладка КП по листам A4. Масштаб k: лист шириной 210·k мм сжимается (k > 1) или увеличивается (k < 1) до A4,
+  // то есть чем меньше k, тем крупнее шрифт. Мало текста — шрифт крупнее; много — не мельче OF_K.max, дальше — следующий лист
+  const OF_K = { min: 0.88, soft: 1.2, max: 1.3, pages: [0.95, 1, 1.06, 1.12] };
+  const OF_H = 296.5; // мм, чуть меньше 297 — запас на округление
+  function layoutOffer(sheet, fitOne) {
+    // Пропорции логотипа известны сразу — копии листа не ждут загрузки картинки
+    const logo = sheet.querySelector('.of-head img');
+    if (logo?.naturalHeight) logo.style.aspectRatio = `${logo.naturalWidth} / ${logo.naturalHeight}`;
+    const imgs = sheet.querySelector('.of-imgs');
+    const imgH = imgs ? parseFloat(getComputedStyle(imgs).getPropertyValue('--of-h')) || 0 : 0;
+    const setImg = (x) => { if (imgH) imgs.style.setProperty('--of-h', `${Math.max(imgH * x, Math.min(imgH, 30)).toFixed(1)}mm`); };
     sheet.style.minHeight = '0';
-    const ratioAt = (k) => { sheet.style.width = `${210 * k}mm`; return sheet.scrollHeight / sheet.offsetWidth; };
-    let k = 1;
-    if (ratioAt(1) > A4_RATIO) {
-      let lo = 1, hi = 1.25;
-      while (ratioAt(hi) > A4_RATIO && hi < 3) { lo = hi; hi = Math.min(3, hi * 1.25); }
-      for (let i = 0; i < 14; i++) { const mid = (lo + hi) / 2; if (ratioAt(mid) > A4_RATIO) lo = mid; else hi = mid; }
-      k = hi;
+    const fits = (k) => { sheet.style.width = `${210 * k}mm`; return sheet.scrollHeight / sheet.offsetWidth <= OF_H / 210; };
+    // Наименьший k от lo до hi, при котором всё помещается (hi уже подходит)
+    const smallest = (lo, hi) => { if (fits(lo)) return lo; for (let i = 0; i < 10; i++) { const m = (lo + hi) / 2; if (fits(m)) hi = m; else lo = m; } return hi; };
+    let k = 0;
+    if (fits(1)) k = smallest(OF_K.min, 1);
+    else if (fitOne) {
+      // Сначала уменьшаем изображение и отступы и только потом — немного шрифт
+      sheet.classList.add('of-tight');
+      for (const x of imgH ? [1, 0.85, 0.7] : [1]) { setImg(x); if (fits(1)) { k = 1; break; } }
+      if (!k && fits(OF_K.soft)) k = smallest(1, OF_K.soft);
+      if (!k) { setImg(0.55); if (fits(OF_K.max)) k = smallest(1, OF_K.max); }
+      if (!k) { setImg(1); sheet.classList.remove('of-tight'); }
     }
-    sheet.style.width = saved.width; sheet.style.minHeight = saved.minHeight;
-    return k;
+    const size = (el, kk) => { Object.assign(el.style, { width: `${210 * kk}mm`, minHeight: '0', height: `${OF_H * kk}mm`, overflow: 'hidden' }); el.dataset.k = kk; };
+    if (k) { size(sheet, k); return [sheet]; }
+    // Много текста: самый крупный шрифт из тех, при которых листов меньше всего
+    const box = sheet.parentNode, src = sheet.cloneNode(true);
+    let best = null;
+    for (const kk of OF_K.pages) {
+      const copy = src.cloneNode(true); box.insertBefore(copy, sheet);
+      const pages = splitOffer(copy, kk, size);
+      if (!best || pages.length < best.length) { best?.forEach((p) => p.remove()); best = pages; } else pages.forEach((p) => p.remove());
+    }
+    sheet.remove();
+    return best;
   }
-  // Раскладывает лист под A4: ширина 210·k мм, высота ровно 297·k мм
-  function layoutForA4(sheet, k) {
+  // Несколько листов: заголовок не отрывается от своего блока, позиция таблицы не режется посередине,
+  // шапка таблицы повторяется, итоги, оплата и подпись не разрываются
+  function splitOffer(sheet, k, size) {
+    const pages = [], blocks = [...sheet.children], box = sheet.parentNode;
     sheet.style.width = `${210 * k}mm`;
-    // 296,5 мм вместо 297 — запас на округление, чтобы не появилась пустая вторая страница
-    sheet.style.minHeight = `${296.5 * k}mm`;
-    sheet.style.height = `${296.5 * k}mm`;
-    sheet.style.overflow = 'hidden';
+    // Ширина столбцов — одна и та же на всех листах
+    const first = sheet.querySelector('.of-total tr'), cw = first ? [...first.children].map((c) => c.getBoundingClientRect().width) : [], cwAll = cw.reduce((s, x) => s + x, 0);
+    let page = null;
+    const newPage = () => {
+      page = sheet.cloneNode(false); size(page, k); page.classList.add('of-page');
+      if (pages.length) page.style.paddingTop = `${12 * k}mm`;
+      box.insertBefore(page, sheet); pages.push(page);
+    };
+    const mm = () => page.offsetHeight / OF_H;
+    const over = () => { const last = page.lastElementChild; return !!last && last.getBoundingClientRect().bottom - page.getBoundingClientRect().top > page.offsetHeight - 13 * mm(); };
+    // Блок целиком: не помещается — на следующий лист
+    const put = (els) => {
+      page.append(...els);
+      if (over() && page.children.length > els.length) { newPage(); page.append(...els); }
+    };
+    const putTable = (h2, table) => {
+      const rows = [...table.querySelectorAll('tr')], head = rows.filter((r) => r.classList.contains('of-phead'));
+      const items = rows.filter((r) => r.classList.contains('of-prow')), sums = rows.filter((r) => !head.includes(r) && !items.includes(r));
+      let tb = null, count = 0;
+      const open = (withHead = true) => {
+        const tab = table.cloneNode(false); tb = document.createElement('tbody');
+        const cg = document.createElement('colgroup');
+        for (const w of cw) { const c = document.createElement('col'); c.style.width = `${w / cwAll * 100}%`; cg.append(c); }
+        tab.style.tableLayout = 'fixed'; tab.append(cg, tb);
+        if (withHead) tb.append(...head.map((r) => r.cloneNode(true)));
+        page.append(tab); count = 0;
+      };
+      page.append(h2); open();
+      // Название, шапка и начало первой позиции — вместе
+      const next = (withHead) => { if (!count) { const tab = tb.parentNode; tab.remove(); if (h2.parentNode === page && page.lastElementChild === h2) { newPage(); page.append(h2); } else newPage(); } else newPage(); open(withHead); };
+      for (let row of items) {
+        for (;;) {
+          tb.append(row);
+          if (!over()) { count++; break; }
+          row.remove();
+          const fresh = pages.length > 1 && !count && page.children.length <= 2;
+          if (!fresh) {
+            // Помещается ли позиция целиком на чистый лист — тогда просто переносим
+            next();
+            continue;
+          }
+          // Позиция длиннее целого листа: делим её текст по словам
+          const rest = row.cloneNode(true); [...rest.children].slice(1).forEach((td) => { td.textContent = ''; });
+          const words = [...row.children[0].querySelectorAll('.of-ln')].flatMap((ln, i) => ln.textContent.split(/(?<=\s)/).map((w, j) => ({ w, ln: i, gap: ln.classList.contains('of-gap') && !j })));
+          const fill = (tr, list) => {
+            const td = tr.children[0]; td.textContent = ''; let cur = null, no = -1;
+            for (const x of list) { if (x.ln !== no) { cur = document.createElement('div'); cur.className = `of-ln${x.gap ? ' of-gap' : ''}`; td.append(cur); no = x.ln; } cur.append(x.w); }
+          };
+          tb.append(row);
+          let lo = 1, hi = words.length;
+          while (lo < hi) { const m = Math.ceil((lo + hi) / 2); fill(row, words.slice(0, m)); if (over()) hi = m - 1; else lo = m; }
+          fill(row, words.slice(0, lo)); count++;
+          if (lo >= words.length) break;
+          fill(rest, words.slice(lo)); row = rest; next();
+        }
+      }
+      tb.append(...sums);
+      if (over()) {
+        // Итоги не остаются одни: с ними переходит последняя позиция
+        sums.forEach((r) => r.remove());
+        const last = count > 1 ? tb.lastElementChild : null;
+        next(!!last); tb.append(...(last ? [last] : []), ...sums);
+        if (last && over()) { last.remove(); pages[pages.length - 2].querySelector('.of-total tbody').append(last); tb.querySelector('.of-phead')?.remove(); }
+      }
+    };
+    newPage();
+    for (let i = 0; i < blocks.length; i++) {
+      const b = blocks[i], group = [b];
+      if (b.matches('.of-h2') && blocks[i + 1]?.matches('.of-total')) { putTable(b, blocks[++i]); continue; }
+      if (b.matches('.of-h2')) { group.push(blocks[++i]); if (blocks[i + 1]?.matches('.of-visual')) group.push(blocks[++i]); }
+      if (b.matches('.of-paysec') && blocks[i + 1]) group.push(blocks[++i]);
+      put(group.filter(Boolean));
+    }
+    sheet.remove();
+    pages.forEach((p, i) => { const n = document.createElement('div'); n.className = 'of-pageno'; n.textContent = `${i + 1} / ${pages.length}`; p.append(n); });
+    return pages;
+  }
+  // «Документ» на экране — те же листы, что и в PDF
+  async function showOffer(area, o) {
+    area.innerHTML = `<div class="offer-wrap">${offerSheetHtml(o)}</div>`;
+    const sheet = area.querySelector('.offer-sheet');
+    await waitImages(sheet);
+    if (!sheet.isConnected) return;
+    const pages = layoutOffer(sheet, o.fitOne !== false);
+    pages.forEach((p) => { p.style.zoom = 1 / Number(p.dataset.k); });
+    if (pages.length > 1 && o.fitOne !== false) area.insertAdjacentHTML('afterbegin', `<p class="muted small no-print">${t('ofPagesNote', { n: pages.length })}</p>`);
   }
 
-  // Рисует КП в картинку. При «на один лист» — ровно в пропорциях A4 на всю страницу.
-  async function renderOfferCanvas(o, scale = 2) {
-    await loadScript('/vendor/html2canvas.min.js');
+  async function offerPdfBlob(o) {
+    await Promise.all([loadScript('/vendor/jspdf.umd.min.js'), loadScript('/vendor/html2canvas.min.js')]);
+    // Листы раскладываются вне экрана в натуральном размере, каждый рисуется отдельно
     const holder = document.createElement('div');
     holder.style.cssText = 'position:fixed;left:-10000px;top:0;width:auto;background:#fff;';
     holder.innerHTML = offerSheetHtml(o);
     document.body.appendChild(holder);
     try {
       const sheet = holder.querySelector('.offer-sheet');
-      sheet.style.boxShadow = 'none';
-      sheet.style.margin = '0';
+      Object.assign(sheet.style, { boxShadow: 'none', margin: '0' });
       await waitImages(sheet);
-      if (o.fitOne !== false) layoutForA4(sheet, fitWidthFactor(sheet));
-      keepProportions(sheet);
-      // iPhone рисует холст не больше ~16,7 млн точек — иначе PDF пустой или не создаётся
-      scale = Math.min(scale, Math.sqrt(14e6 / Math.max(1, sheet.offsetWidth * sheet.offsetHeight)));
-      return await window.html2canvas(sheet, {
-        scale, backgroundColor: '#ffffff', useCORS: true, logging: false,
-        width: sheet.offsetWidth, height: sheet.offsetHeight, windowWidth: sheet.offsetWidth + 40, scrollX: 0, scrollY: 0,
-      });
-    } finally { holder.remove(); }
-  }
-
-  async function offerPdfBlob(o) {
-    await loadScript('/vendor/jspdf.umd.min.js');
-    // Рисуем лист вне экрана в натуральном размере
-    {
-      const canvas = await renderOfferCanvas(o, 2.5);
+      const pages = layoutOffer(sheet, o.fitOne !== false);
+      await waitImages(holder);
       const { jsPDF } = window.jspdf;
       const pdf = new jsPDF({ orientation: 'p', unit: 'mm', format: 'a4', compress: true });
-      const pageW = 210, pageH = 297;
-      const imgH = canvas.height * pageW / canvas.width;
-      if (o.fitOne !== false || imgH <= pageH + 0.5) {
-        // Один лист: лист уже разложен в пропорциях A4 — занимает всю страницу
-        pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pageW, pageH);
-      } else {
-        // Несколько листов: режем картинку по высоте страницы
-        const pxPerPage = Math.floor(canvas.width * pageH / pageW);
-        for (let y = 0, page = 0; y < canvas.height; y += pxPerPage, page++) {
-          const part = document.createElement('canvas');
-          part.width = canvas.width; part.height = Math.min(pxPerPage, canvas.height - y);
-          part.getContext('2d').drawImage(canvas, 0, y, canvas.width, part.height, 0, 0, canvas.width, part.height);
-          if (page) pdf.addPage();
-          pdf.addImage(part.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, pageW, part.height * pageW / canvas.width);
-        }
+      for (const [i, page] of pages.entries()) {
+        keepProportions(page);
+        const w = page.offsetWidth, h = page.offsetHeight;
+        // iPhone рисует холст не больше ~16,7 млн точек — иначе PDF пустой или не создаётся
+        const canvas = await window.html2canvas(page, {
+          scale: Math.min(2.5, Math.sqrt(14e6 / Math.max(1, w * h))), backgroundColor: '#ffffff', useCORS: true, logging: false,
+          width: w, height: h, windowWidth: w + 40, scrollX: 0, scrollY: 0,
+        });
+        if (i) pdf.addPage();
+        pdf.addImage(canvas.toDataURL('image/jpeg', 0.92), 'JPEG', 0, 0, 210, 297);
+        canvas.width = canvas.height = 0; // сразу освобождаем память телефона
       }
       return pdf.output('blob');
-    }
+    } finally { holder.remove(); }
   }
   // Картинка: на телефоне открываем меню «Поделиться» (там «Сохранить изображение» в Фото),
   // иначе (или если меню недоступно) — обычное скачивание файла
@@ -2105,7 +2197,7 @@
         pricesEl.innerHTML = o.priceRows.map((x, i) => `
           <div class="of-price-row" data-i="${i}">
             <span class="muted">${i + 1}.</span>
-            <textarea data-k="text" rows="1" maxlength="500" placeholder="${esc(t('ofPriceTextPh'))}">${esc(x.text)}</textarea>
+            <textarea data-k="text" rows="1" maxlength="3000" placeholder="${esc(t('ofPriceTextPh'))}">${esc(x.text)}</textarea>
             ${o.showUnit ? unitSelect(`data-k="unit" aria-label="${esc(t('unit'))}"`, x.unit, true) : ''}
             ${o.showQty ? `<input data-k="qty" inputmode="decimal" maxlength="12" placeholder="${esc(t('colQty'))}" aria-label="${esc(t('colQty'))}" value="${x.qty != null ? esc(fmt(x.qty)) : ''}">` : ''}
             ${o.showPrice ? `<input data-k="price" inputmode="decimal" maxlength="20" placeholder="${esc(t('ofUnitPrice'))}" aria-label="${esc(t('ofUnitPrice'))}" value="${x.price != null ? esc(fmt(x.price)) : ''}">` : ''}
@@ -2247,7 +2339,7 @@
       });
     };
 
-    const drawDoc = () => { area.innerHTML = `<div class="offer-wrap">${offerSheetHtml(o)}</div>`; };
+    const drawDoc = () => showOffer(area, o);
     const draw = () => {
       body.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('on', b.dataset.view === view));
       body.querySelectorAll('[data-lang-doc]').forEach((b) => b.classList.toggle('on', b.dataset.langDoc === o.lang));
@@ -2256,7 +2348,7 @@
     body.querySelectorAll('[data-view]').forEach((b) => b.addEventListener('click', () => { view = b.dataset.view; draw(); }));
     const fitEl = body.querySelector('#of-fit');
     fitEl.checked = o.fitOne !== false;
-    fitEl.addEventListener('change', () => { o.fitOne = fitEl.checked; saveSoon(); });
+    fitEl.addEventListener('change', () => { o.fitOne = fitEl.checked; saveSoon(); if (view === 'doc') drawDoc(); });
     const pdfName = () => {
       const slug = String(project.name || '').replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-+|-+$/g, '').slice(0, 40);
       return `${o.lang === 'uz' ? 'Tijorat-taklifi' : 'KP'}-${project.number}${slug ? '-' + slug : ''}.pdf`;

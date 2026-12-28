@@ -1903,3 +1903,41 @@ dialog.an-dialog { width: min(680px, 94vw); }
 #mz-form h2 .tag { vertical-align: middle; margin-left: 6px; }
 .mz-line { margin-top: 14px; }
 .mz-line select { max-width: 460px; }
+
+/* КП: шрифт таблицы крупнее; колонки единиц, количества и сумм — по содержимому, остальное место — названию */
+.of-table { font-size: 11.5pt; }
+.of-table .of-grand td { font-size: 12pt; }
+.of-req { font-size: 9pt; }
+.of-table.of-total.cols .c-unit, .of-table.of-total.cols .c-qty, .of-table.of-total.cols .c-money { width: 1%; white-space: nowrap; }
+.of-table.of-total.cols .of-phead th { white-space: normal; vertical-align: middle; }
+.of-table.of-total.cols td:first-child { overflow-wrap: anywhere; }
+.of-ln.of-gap { margin-top: 1.2mm; }
+/* КП на нескольких листах */
+.offer-sheet.of-page { position: relative; }
+.offer-wrap .of-page + .of-page { margin-top: 8mm; }
+.of-pageno { position: absolute; left: 0; right: 0; bottom: 4.5mm; text-align: center; font-size: 9pt; color: #777; }
+/* КП: реквизиты и QR — ниже, чтобы оплата и подпись занимали меньше места */
+.of-head { padding: 5mm 0 4mm; }
+.of-qr .of-pay { gap: 3mm; }
+.of-qr .of-pay img:not(.pay-logo) { width: 25mm; height: 25mm; }
+.of-qr .of-pay img.pay-logo { max-width: 25mm; }
+.of-qr .of-pay img.pay-logo[src*="logo-uzum-kp"] { height: 11mm; max-width: 25mm; }
+.of-sign { margin-top: 5mm; }
+.of-exec { margin-top: 3mm; }
+.of-tight .of-head { padding: 3mm 0 2.5mm; }
+
+.of-tight .of-req { padding: 1.5mm 0; line-height: 1.35; }
+.of-tight .of-meta { margin: 2.5mm 0 1.5mm; }
+.of-tight .of-title { margin: 0 0 2mm; }
+.of-tight .of-intro { margin-bottom: 1.5mm; }
+.of-tight .of-imgs { margin: 2mm 0 3mm; }
+.of-tight .of-h2 { margin: 2.5mm 0 1.5mm; }
+.of-tight .of-visual { margin-bottom: 2mm; }
+.of-exec { display: flex; flex-wrap: wrap; gap: 0 8mm; }
+.of-bank th, .of-bank td { padding-top: .4mm; padding-bottom: .4mm; line-height: 1.3; }
+.of-tight .of-head img { width: 48mm; }
+.of-tight .of-bank, .of-tight .of-qr { padding: 2mm 3mm; }
+.of-tight .of-sign { margin-top: 3mm; }
+.of-tight .of-sign-row { margin-top: 2.5mm; }
+.of-tight .of-exec { margin-top: 2mm; }
+.offer-sheet.of-page .of-table.of-total.cols :is(td, th):is(.c-unit, .c-qty, .c-money, :first-child) { width: auto; }
