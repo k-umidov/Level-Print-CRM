@@ -567,7 +567,7 @@ function requireUser(req) {
 // Полный доступ: администратор, директор, финансовый директор.
 // Менеджер по продажам — заявки и проекты; оператор call-центра — call-центр и заявки;
 // снабженец, печатник, работник — проекты, материалы и прайс-лист (как раньше).
-// Полный доступ (все разделы, удаление заявок и проектов, админ-панель) — только у этих должностей
+// Полный доступ (все разделы, удаление заявок и проектов) — только у этих должностей; админ-панель — isSiteAdmin
 const FULL_POSITIONS = ['director', 'cfo', 'administrator'];
 // Права определяются должностью: приводим поле role в соответствие (старые записи)
 db.prepare(`UPDATE users SET role = CASE WHEN position IN (${FULL_POSITIONS.map(() => '?').join(', ')}) THEN 'admin' ELSE 'employee' END`).run(...FULL_POSITIONS);
@@ -586,7 +586,11 @@ const SECTIONS = {
 // calc — отдельный калькулятор для быстрого расчёта (только интерфейс, данные хранятся в браузере сотрудника)
 const ALL_SECTIONS = ['callcenter', 'calls', 'leads', 'design', 'print', 'cut', 'projects', 'template', 'calc', 'clients', 'analytics', 'materials', 'pricelist', 'admin'];
 const isFull = (u) => FULL_POSITIONS.includes(u.position);
-const sectionsOf = (u) => (isFull(u) ? ALL_SECTIONS : SECTIONS[u.position] || []);
+// Админ-панель — только администратор сайта (просьба владельца). Пока ни одного администратора нет
+// (старая база, где есть только директор), её открывает руководство — иначе панель не открыл бы никто.
+const isSiteAdmin = (u) => u.position === 'administrator'
+  || (isFull(u) && !db.prepare("SELECT 1 FROM users WHERE position = 'administrator' AND active = 1").get());
+const sectionsOf = (u) => (isFull(u) ? ALL_SECTIONS.filter((x) => x !== 'admin' || isSiteAdmin(u)) : SECTIONS[u.position] || []);
 const canSection = (u, sec) => sectionsOf(u).includes(sec);
 function requireSection(req, sec) {
   const u = requireUser(req);
@@ -602,6 +606,11 @@ function requireCatalog(req) {
 function requireAdmin(req) {
   const u = requireUser(req);
   if (!isFull(u)) throw new HttpError(403, 'forbidden');
+  return u;
+}
+function requireSiteAdmin(req) {
+  const u = requireUser(req);
+  if (!isSiteAdmin(u)) throw new HttpError(403, 'forbidden');
   return u;
 }
 function getSettings() {
@@ -669,7 +678,7 @@ route('POST', '/api/setup', async (req, _p, res) => {
   const first = str(b.first_name, 80), last = str(b.last_name, 80), login = str(b.login, 50), password = String(b.password || '');
   if (!first || !login) throw new HttpError(400, 'required');
   if (password.length < 6) throw new HttpError(400, 'short_password');
-  const { lastInsertRowid } = db.prepare("INSERT INTO users (name, first_name, last_name, login, pass_hash, role, position) VALUES (?, ?, ?, ?, ?, 'admin', 'director')")
+  const { lastInsertRowid } = db.prepare("INSERT INTO users (name, first_name, last_name, login, pass_hash, role, position) VALUES (?, ?, ?, ?, ?, 'admin', 'administrator')")
     .run(fullName(first, last), first, last, login, hashPassword(password));
   const token = createSession(Number(lastInsertRowid));
   send(res, 200, { ok: true }, { 'Set-Cookie': sessionCookie(token, SESSION_DAYS * 86400, req) });
@@ -3100,7 +3109,7 @@ route('GET', '/api/templates/:id', (req, p) => {
 // Начать с чистого листа: удалить ВСЕ заявки и проекты (с файлами). Только руководство, с подтверждением словом.
 // Перед удалением база копируется в data/backup/. Сотрудники, материалы, прайс-лист и настройки остаются.
 route('POST', '/api/admin/clear-orders', async (req) => {
-  const u = requireAdmin(req);
+  const u = requireSiteAdmin(req);
   const b = await readBody(req);
   if (String(b.confirm || '').trim().toUpperCase() !== 'УДАЛИТЬ') throw new HttpError(400, 'confirm_required');
   const backupDir = path.join(DATA_DIR, 'backup');
@@ -3268,9 +3277,9 @@ const mzInfo = () => {
   const cfg = settingJson('mz') || {};
   return { ...callsState(), domain: cfg.domain || '', user: cfg.user || '', total: db.prepare('SELECT COUNT(*) AS c FROM calls').get().c, line: callLine(), lines: callLines() };
 };
-route('GET', '/api/admin/calls', (req) => { requireAdmin(req); return mzInfo(); });
+route('GET', '/api/admin/calls', (req) => { requireSiteAdmin(req); return mzInfo(); });
 route('PUT', '/api/admin/calls', async (req) => {
-  requireAdmin(req);
+  requireSiteAdmin(req);
   const b = await readBody(req), old = settingJson('mz') || {};
   // Адрес можно вставить целиком: https://levelprint.moizvonki.ru/… → levelprint
   const domain = str(b.domain, 200).toLowerCase().replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/\.moizvonki\.ru$/, '');
@@ -3290,7 +3299,7 @@ route('PUT', '/api/admin/calls', async (req) => {
   return mzInfo();
 });
 route('PUT', '/api/admin/calls/line', async (req) => {
-  requireAdmin(req);
+  requireSiteAdmin(req);
   const line = str((await readBody(req)).line, 200);
   if (line && !callLines().some((l) => l.key === line)) throw new HttpError(400, 'mz_line');
   saveSetting('mz_line', line);
@@ -3298,7 +3307,7 @@ route('PUT', '/api/admin/calls/line', async (req) => {
 });
 // Отключить: ключ удаляется, загруженные звонки остаются
 route('DELETE', '/api/admin/calls', (req) => {
-  requireAdmin(req);
+  requireSiteAdmin(req);
   db.prepare("DELETE FROM settings WHERE key = 'mz'").run();
   return mzInfo();
 });
@@ -3372,11 +3381,11 @@ const dailyCopy = () => {
   if (!copyBusy && (!last || Math.floor((last.at + shift) / 864e5) < day)) makeCopy('auto').catch(() => {});
 };
 route('GET', '/api/admin/backups', (req) => {
-  requireAdmin(req);
+  requireSiteAdmin(req);
   return { list: listCopies(), error: copyError };
 });
 route('POST', '/api/admin/backups', (req) => {
-  requireAdmin(req);
+  requireSiteAdmin(req);
   return makeCopy('manual');
 });
 // Скачать копию одним архивом .tar (открывается в Windows 11 и macOS): внутри папка data — база и файлы
@@ -3389,7 +3398,7 @@ const tarHeader = (name, size, at) => {
   return h;
 };
 route('GET', '/api/admin/backups/download', async (req, p, res) => {
-  const u = requireAdmin(req);
+  const u = requireSiteAdmin(req);
   const id = new URL(req.url, 'http://x').searchParams.get('id') || '';
   const copy = COPY_RE.test(id) && listCopies().find((x) => x.id === id);
   if (!copy) throw new HttpError(404, 'not_found');
@@ -3415,11 +3424,11 @@ route('GET', '/api/admin/backups/download', async (req, p, res) => {
 
 // Админ-панель: сотрудники и настройки
 route('GET', '/api/users', (req) => {
-  requireAdmin(req);
+  requireSiteAdmin(req);
   return db.prepare('SELECT id, name, first_name, last_name, phone, login, role, position, active, profile_done, avatar FROM users ORDER BY id').all();
 });
 route('POST', '/api/users', async (req) => {
-  requireAdmin(req);
+  requireSiteAdmin(req);
   const b = await readBody(req);
   const first = str(b.first_name, 80), last = str(b.last_name, 80), phone = str(b.phone, 40), login = str(b.login, 50), password = String(b.password || '');
   if (!first || !login) throw new HttpError(400, 'required');
@@ -3435,7 +3444,7 @@ route('POST', '/api/users', async (req) => {
   return { id: Number(lastInsertRowid) };
 });
 route('PUT', '/api/users/:id', async (req, p) => {
-  const me = requireAdmin(req);
+  const me = requireSiteAdmin(req);
   const b = await readBody(req);
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(p.id);
   if (!user) throw new HttpError(404, 'not_found');
@@ -3447,7 +3456,7 @@ route('PUT', '/api/users/:id', async (req, p) => {
   const role = FULL_POSITIONS.includes(position) ? 'admin' : 'employee';
   const active = b.active === undefined ? user.active : (b.active ? 1 : 0);
   // Нельзя отнять права или заблокировать самого себя — иначе можно остаться без администратора
-  if (user.id === me.id && (!isFull({ role, position }) || !active)) throw new HttpError(400, 'self_lock');
+  if (user.id === me.id && (!isFull({ role, position }) || (user.position === 'administrator' && position !== 'administrator') || !active)) throw new HttpError(400, 'self_lock');
   db.prepare('UPDATE users SET name = ?, first_name = ?, last_name = ?, phone = ?, role = ?, position = ?, active = ? WHERE id = ?')
     .run(name, first, last, phone, role, position, active, p.id);
   if (b.password) {
@@ -3460,7 +3469,7 @@ route('PUT', '/api/users/:id', async (req, p) => {
   return { ok: true };
 });
 route('DELETE', '/api/users/:id', (req, p) => {
-  const me = requireAdmin(req);
+  const me = requireSiteAdmin(req);
   if (Number(p.id) === me.id) throw new HttpError(400, 'self_lock');
   removeAvatarFile(db.prepare('SELECT avatar FROM users WHERE id = ?').get(p.id)?.avatar);
   db.prepare('DELETE FROM users WHERE id = ?').run(p.id);
@@ -3506,7 +3515,7 @@ route('POST', '/api/translate', async (req) => {
 });
 
 route('PUT', '/api/company', async (req) => {
-  requireAdmin(req);
+  requireSiteAdmin(req);
   const b = await readBody(req);
   const next = {};
   for (const k of COMPANY_KEYS) next[k] = str(b[k] ?? COMPANY_DEFAULT[k], 300);
@@ -3514,7 +3523,7 @@ route('PUT', '/api/company', async (req) => {
   return getCompany();
 });
 route('PUT', '/api/settings', async (req) => {
-  requireAdmin(req);
+  requireSiteAdmin(req);
   const b = await readBody(req);
   const margin = num(b.margin), vat = num(b.vat);
   if (margin <= 0 || vat > 100) throw new HttpError(400, 'bad_number');
@@ -3550,7 +3559,7 @@ route('DELETE', '/api/pricelist/:id', (req, p) => {
 });
 
 route('GET', '/api/stats', (req) => {
-  requireAdmin(req);
+  requireSiteAdmin(req);
   const c = (sql) => db.prepare(sql).get().c;
   return {
     projects: c('SELECT COUNT(*) AS c FROM projects'),

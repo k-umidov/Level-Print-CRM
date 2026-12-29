@@ -116,7 +116,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
 
 ### Profile
 - On first login every employee must fill in their profile (first name, last name, phone) before using the system.
-- Profile photo and password change. The position is set only by management.
+- Profile photo and password change. The position is set only by the administrator.
 
 ---
 
@@ -150,7 +150,8 @@ Access is checked on the **server**. A closed section does not open even by a di
 
 | Position | Sections |
 |---|---|
-| Director, Financial director, Administrator | Everything: projects, finished projects, project templates, client base, admin panel; deleting any requests and projects (also won requests and finished projects); clearing all orders; reopening finished projects |
+| Administrator | Everything below plus the admin panel (staff accounts, company details, settings, backups, call service, clearing all orders). While there is no active administrator, management can open the panel |
+| Director, Financial director, Administrator | Everything except the admin panel: projects, finished projects, project templates, client base; deleting any requests and projects (also won requests and finished projects); reopening finished projects |
 | Sales manager | Orders (requests), project templates (of their own orders); calculations, offers, payments (first and second receipt), closing orders. No access to projects or the calculator |
 | Call center operator | Call center and a short list of requests (no prices, offers, payments or projects; request cards do not open) |
 | Supply manager, Printer, Worker | Materials and price list |
@@ -212,7 +213,7 @@ levelprint-crm/
    - macOS / Linux: `npm start`.
 3. Open http://localhost:3000.
 
-On the first start, with an empty database, the site asks to create the first user, who becomes the director with full access. All other employees are added by management in the admin panel; there is no public registration.
+On the first start, with an empty database, the site asks to create the first user, who becomes the administrator with full access. All other employees are added by the administrator in the admin panel; there is no public registration.
 
 ---
 
@@ -251,7 +252,7 @@ Browsers pick up the new version automatically. The page is never cached, and `a
 
 - Everything is stored in `data/levelprint.db` (SQLite). Uploaded photos, receipts and design files are in `data/uploads/`.
 - The `data/` folder is excluded from git. It contains employee logins and password hashes, so never publish it.
-- **Automatic backup:** once a day (after 02:00 Tashkent time) the server saves the database and all uploaded files to `data/backup/copies/`. The last 14 daily and 5 manual copies are kept; management can create and download them (`.tar`) in the admin panel.
+- **Automatic backup:** once a day (after 02:00 Tashkent time) the server saves the database and all uploaded files to `data/backup/copies/`. The last 14 daily and 5 manual copies are kept; the administrator can create and download them (`.tar`) in the admin panel.
 - **Manual backup:** stop the application, copy the whole `data/` folder, then start the application again.
 - The database schema updates itself on start. New tables and columns are added; existing ones are never removed.
 

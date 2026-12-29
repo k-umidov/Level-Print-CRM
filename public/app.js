@@ -233,7 +233,7 @@
             ${has('analytics') ? link('analytics', 'analytics', 'chart', 'navAnalytics') : ''}
             ${has('materials') ? link('materials', 'materials', 'layers', 'navMaterials') : ''}
             ${has('pricelist') ? link('pricelist', 'pricelist', 'price', 'navPrice') : ''}
-            ${isAdmin() ? link('admin', 'admin', 'settings', 'navAdmin') : ''}
+            ${has('admin') ? link('admin', 'admin', 'settings', 'navAdmin') : ''}
           </nav>
           <div class="bottom">
             <div><button type="button" class="logout-btn" id="logout">${t('logout')}</button></div>
@@ -2135,7 +2135,7 @@
           <div class="of-req-preview">
             <img src="/offer-logo.png" alt="LevelPrint by Sports Unlimited"><div>
             <b>${esc(c.name)}</b><br>${esc(c.address)}<br>${d('account')}: ${esc(c.account)} · ${esc(c.bank)} · ${d('mfo')}: ${esc(c.mfo)}<br>${d('inn')}: ${esc(c.inn)} · ${d('oked')}: ${esc(c.oked)}</div>
-          </div>`, isAdmin() ? t('ofHeaderHintAdmin') : t('ofHeaderHint'))}
+          </div>`, has('admin') ? t('ofHeaderHintAdmin') : t('ofHeaderHint'))}
         ${section(t('ofSecTo'), `<div class="form-grid">${stat(t('ofRegNo'), '№ ' + o.regNo)}${stat(t('ofCity'), o.city)}${stat(t('ofDate'), o.date)}${stat(t('ofTo'), o.to)}</div>`, t('ofLockedHint'))}
         ${section(t('ofSecText'), `<div class="form-grid">
           ${stat(t('ofTitle'), F.title, true)}
@@ -2175,7 +2175,7 @@
           </div>`)}
         ${section(t('ofSecSign'), `<div class="form-grid">${stat(t('ofClosing'), F.closing)}${stat(t('ofSignerTitle'), fixedOffer(L).signerTitle)}${stat(t('ofSignerName'), fixedOffer(L).signerName)}
           <div><label for="of-exec">${t('ofExecutor')}</label><input id="of-exec" maxlength="120" value="${esc(o.executor)}" placeholder="${esc(state.company.executor || '')}" ${project.executor != null ? 'readonly class="locked"' : ''}></div>
-          <div><label for="of-exec-phone">${t('ofExecutorPhone')}</label><input id="of-exec-phone" type="tel" inputmode="tel" maxlength="60" value="${esc(o.executorPhone)}" placeholder="+998 90 123 45 67"></div>${project.executor != null ? `<div class="wide muted small">${t('ofExecutorAuto')}</div>` : ''}</div>`, t(isAdmin() ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
+          <div><label for="of-exec-phone">${t('ofExecutorPhone')}</label><input id="of-exec-phone" type="tel" inputmode="tel" maxlength="60" value="${esc(o.executorPhone)}" placeholder="+998 90 123 45 67"></div>${project.executor != null ? `<div class="wide muted small">${t('ofExecutorAuto')}</div>` : ''}</div>`, t(has('admin') ? 'ofFixedHintAdmin' : 'ofFixedHint'))}`;
 
       // bullets — то, что показывает документ: обновляем вместе с текстом, иначе список менялся только после перезагрузки
       area.querySelector('#of-what').addEventListener('input', (e) => { o.what = e.target.value; o.bullets = o.what.trim(); saveSoon(); });
@@ -2867,7 +2867,7 @@
       const l = data.list, inc = l.filter(callFits('in')), missed = l.filter(callFits('missed')), back = l.filter(callFits('back')), waits = inc.filter((c) => c.wait_s != null);
       $('#calls-state').innerHTML = data.error ? `<span class="call-need">${t('err_' + data.error)}</span>` : data.last_ok ? t('callsUpdated', { d: new Date(data.last_ok).toLocaleString('ru-RU', DT) }) : t('callsHint');
       $('#calls-sync').hidden = !data.connected;
-      $('#calls-off').innerHTML = data.connected ? (data.choose_line && isAdmin() ? `<div class="card"><p>${t('callsChooseLine')}</p><a class="btn-link primary" href="#/admin">${t('mzLineGo')}</a></div>` : '') : `<div class="card empty-state"><h2>${t('callsOffTitle')}</h2><p class="muted">${t(isAdmin() ? 'callsOffAdmin' : 'callsOffText')}</p>${isAdmin() ? `<a class="btn-link primary" href="#/admin">${t('navAdmin')}</a>` : ''}</div>`;
+      $('#calls-off').innerHTML = data.connected ? (data.choose_line && has('admin') ? `<div class="card"><p>${t('callsChooseLine')}</p><a class="btn-link primary" href="#/admin">${t('mzLineGo')}</a></div>` : '') : `<div class="card empty-state"><h2>${t('callsOffTitle')}</h2><p class="muted">${t(has('admin') ? 'callsOffAdmin' : 'callsOffText')}</p>${has('admin') ? `<a class="btn-link primary" href="#/admin">${t('navAdmin')}</a>` : ''}</div>`;
       const stat = (label, v, sub = '') => `<div class="stat"><span class="muted">${t(label)}</span><b>${v}</b>${sub ? `<span class="muted small">${sub}</span>` : ''}</div>`;
       $('#calls-stats').innerHTML = stat('callsTotal', l.length, t('callsOutN', { n: l.filter(callFits('out')).length })) + stat('callsAnswered', inc.length)
         + stat('callsMissed', missed.length, t('callsBackN', { n: back.length }))
@@ -4920,7 +4920,7 @@ ${plotFieldsHtml(lead, dis)}
 
   // ---------- Админ-панель ----------
   async function viewAdmin() {
-    if (!isAdmin()) { location.hash = homeHash(); return; }
+    if (!has('admin')) { location.hash = homeHash(); return; }
     const [stats, users, copies, mz] = await Promise.all([api('GET', '/api/stats'), api('GET', '/api/users'), api('GET', '/api/admin/backups'), api('GET', '/api/admin/calls')]);
     const mb = (n) => (n / 1048576).toFixed(n < 10485760 ? 1 : 0).replace('.', ',') + '\u00a0' + t('mb');
     const copyRow = (c) => `<li><div><b>${new Date(c.at).toLocaleString('ru-RU', { timeZone: 'Asia/Tashkent', day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}</b>
@@ -4979,7 +4979,7 @@ ${plotFieldsHtml(lead, dis)}
               <td data-label="${esc(t('clientPhone'))}">${u.phone ? `<a href="tel:${esc(telHref(u.phone))}">${esc(u.phone)}</a>` : '<span class="muted">—</span>'}</td>
               <td data-label="${esc(t('login'))}">${esc(u.login)}</td>
               <td data-label="${esc(t('position'))}">${t('pos_' + (u.position || 'worker'))}</td>
-              <td data-label="${esc(t('access'))}">${t(FULL_POSITIONS.includes(u.position) ? 'accessFull' : 'accessLimited')}<div class="muted small">${t('secs_' + (FULL_POSITIONS.includes(u.position) ? 'full' : (u.position || 'worker')))}</div></td>
+              <td data-label="${esc(t('access'))}">${t(FULL_POSITIONS.includes(u.position) ? 'accessFull' : 'accessLimited')}<div class="muted small">${t('secs_' + (u.position === 'administrator' ? 'full' : FULL_POSITIONS.includes(u.position) ? 'manage' : (u.position || 'worker')))}</div></td>
               <td data-label="${esc(t('status'))}"><span class="tag ${u.active ? 'ok' : 'red'}">${t(u.active ? 'active' : 'blocked')}</span></td>
               <td class="num m-actions">
                 <button data-act="edit">${t('edit')}</button>
@@ -5078,7 +5078,7 @@ ${plotFieldsHtml(lead, dis)}
     const uForm = main.querySelector('#user-form');
     // Подсказка: какие разделы получит сотрудник с этой должностью
     uForm.querySelector('#u-pos').addEventListener('change', (e) => {
-      uForm.querySelector('#u-secs').textContent = t('secs_' + (FULL_POSITIONS.includes(e.target.value) ? 'full' : e.target.value));
+      uForm.querySelector('#u-secs').textContent = t('secs_' + (e.target.value === 'administrator' ? 'full' : FULL_POSITIONS.includes(e.target.value) ? 'manage' : e.target.value));
     });
     uForm.addEventListener('submit', async (ev) => {
       ev.preventDefault();
