@@ -211,7 +211,7 @@ if (!hasColumn('lead_receipts', 'kind')) db.exec("ALTER TABLE lead_receipts ADD 
 if (!hasColumn('leads', 'tpl_img_scale')) db.exec('ALTER TABLE leads ADD COLUMN tpl_img_scale INTEGER NOT NULL DEFAULT 100');
 if (!hasColumn('leads', 'pay_percent')) db.exec('ALTER TABLE leads ADD COLUMN pay_percent REAL');
 if (!hasColumn('leads', 'pay_method')) db.exec("ALTER TABLE leads ADD COLUMN pay_method TEXT NOT NULL DEFAULT ''");
-const PAY_METHODS = ['transfer', 'click', 'payme', 'uzum'];
+const PAY_METHODS = ['transfer', 'click', 'payme', 'uzum', 'cash'];
 // Калькуляция внутри заявки: своя маржа, НДС и позиции. При создании проекта переносится в проект.
 // Тип клиента: company — компания (название обязательно), private — частное лицо. Пусто — старые заявки.
 // Детали заказа: срок изготовления (дней), нужна ли установка (1 — да, 0 — нет, NULL — не указано) и адрес установки
@@ -1280,7 +1280,7 @@ route('GET', '/api/leads/counts', (req) => {
 // печатнику / фрезеровщику — пришедший файл и дополнительные файлы для него
 const ACT_SQL = {
   leads: '1 = 1',
-  design: "(e.kind IN ('design_sent', 'note_design', 'kp_confirmed', 'details_edited', 'receipt', 'receipt_final', 'lost') OR (e.kind = 'note_file' AND e.text = 'design'))",
+  design: "(e.kind IN ('design_sent', 'note_design', 'kp_confirmed', 'details_edited', 'receipt', 'receipt_final', 'cash', 'cash_final', 'lost') OR (e.kind = 'note_file' AND e.text = 'design'))",
   print: "((e.kind = 'design' AND e.text = 'done') OR (e.kind IN ('note_prod', 'note_prod_m', 'prod_edited', 'note_file') AND e.text = 'printer') OR e.kind = 'lost')",
   cut: "((e.kind = 'design' AND e.text = 'done') OR (e.kind IN ('note_prod', 'note_prod_m', 'prod_edited', 'note_file') AND e.text = 'cutter') OR e.kind = 'lost')",
 };
@@ -1609,7 +1609,7 @@ route('POST', '/api/leads/:id/convert', async (req, p) => {
   if (lead.status !== 'agreed') throw new HttpError(409, 'lead_not_agreed');
   if (!PAY_METHODS.includes(lead.pay_method)) throw new HttpError(409, 'pay_method_required');
   if (!(lead.pay_percent > 0)) throw new HttpError(409, 'pay_percent_required');
-  if (!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(lead.id)) throw new HttpError(409, 'receipt_required');
+  if (!db.prepare("SELECT 1 FROM lead_receipts WHERE lead_id = ? AND kind = 'first'").get(lead.id)) throw new HttpError(409, 'receipt_required');
   requireCalc(lead);
   // Проект создаётся автоматически: код = номер заявки (0001), название = услуга и клиент.
   // Если такой код уже занят (например, старый проект), добавляется -2, -3…
@@ -1706,6 +1706,17 @@ function receiptsOf(leadId) {
   return db.prepare(`SELECT r.id, r.mime, r.original_name, r.created_at, r.kind, u.name AS user_name
     FROM lead_receipts r LEFT JOIN users u ON u.id = r.uploaded_by WHERE r.lead_id = ? ORDER BY r.id`).all(leadId);
 }
+// Наличные: чека нет, вместо него — запись без файла (mime 'cash'), поэтому все проверки оплаты работают как с чеком.
+// Первая оплата: запись появляется, когда выбраны «Наличные» и процент, и исчезает, если способ оплаты сменили
+const CASH = 'cash';
+function syncCash(leadId, userId) {
+  const l = getLead(leadId), want = l.pay_method === 'cash' && l.pay_percent > 0;
+  const has = db.prepare("SELECT 1 FROM lead_receipts WHERE lead_id = ? AND kind = 'first' AND mime = ?").get(leadId, CASH);
+  if (want && !has) {
+    db.prepare("INSERT INTO lead_receipts (lead_id, file, mime, original_name, uploaded_by) VALUES (?, '', ?, '', ?)").run(leadId, CASH, userId);
+    leadEvent(leadId, userId, 'cash', String(l.pay_percent));
+  } else if (!want && has) db.prepare("DELETE FROM lead_receipts WHERE lead_id = ? AND kind = 'first' AND mime = ?").run(leadId, CASH);
+}
 // Чек добавляет менеджер, пока заявка в работе или ждёт оплаты
 function receiptLead(req, leadId) {
   const u = requireSection(req, 'leads');
@@ -1750,6 +1761,7 @@ route('PUT', '/api/leads/:id/pay-percent', async (req, p) => {
   if (getLead(p.id).pay_percent !== pct) {
     db.prepare('UPDATE leads SET pay_percent = ? WHERE id = ?').run(pct, p.id);
     leadEvent(p.id, u.id, 'pay_percent', String(pct));
+    syncCash(p.id, u.id);
   }
   return { ok: true };
 });
@@ -1760,6 +1772,7 @@ route('PUT', '/api/leads/:id/pay-method', async (req, p) => {
   if (getLead(p.id).pay_method !== b.pay_method) {
     db.prepare('UPDATE leads SET pay_method = ? WHERE id = ?').run(b.pay_method, p.id);
     leadEvent(p.id, u.id, 'pay_method', b.pay_method);
+    syncCash(p.id, u.id);
   }
   return { ok: true };
 });
@@ -1914,11 +1927,28 @@ route('POST', '/api/leads/:id/final-receipt', async (req, p) => {
   if (!['agreed', 'won'].includes(lead.status)) throw new HttpError(409, 'pay_after_offer');
   return addFinalReceipt(req, u, lead);
 });
+// Остаток получен наличными — чек не нужен
+route('POST', '/api/leads/:id/final-cash', async (req, p) => {
+  const u = requireSection(req, 'leads');
+  if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
+  await readBody(req);
+  const lead = getLead(p.id);
+  if (!['agreed', 'won'].includes(lead.status)) throw new HttpError(409, 'pay_after_offer');
+  const pr = db.prepare('SELECT id, stage FROM projects WHERE lead_id = ?').get(lead.id);
+  if (pr && pr.stage === 'done') throw new HttpError(409, 'project_done');
+  if (paidInFull(lead.id)) throw new HttpError(409, lead.pay_percent == null ? 'pay_percent_required' : 'already_paid');
+  if (!db.prepare("SELECT 1 FROM lead_receipts WHERE lead_id = ? AND kind = 'first'").get(lead.id)) throw new HttpError(409, 'receipt_required');
+  db.prepare("INSERT INTO lead_receipts (lead_id, file, mime, original_name, uploaded_by, kind) VALUES (?, '', ?, '', ?, 'final')").run(lead.id, CASH, u.id);
+  if (pr) projectEvent(pr.id, u.id, 'cash_final');
+  leadEvent(lead.id, u.id, 'cash_final');
+  autoFinish(lead.id, u.id);
+  return { ok: true };
+});
 route('GET', '/api/receipts/:id', (req, p, res) => {
   const u = requireUser(req);
   if (!canSeeLeadFiles(u)) throw new HttpError(403, 'forbidden');
   const r = db.prepare('SELECT * FROM lead_receipts WHERE id = ?').get(p.id);
-  if (!r) throw new HttpError(404, 'not_found');
+  if (!r || !r.file) throw new HttpError(404, 'not_found');
   const full = path.join(UPLOADS, r.file);
   if (!fs.existsSync(full)) throw new HttpError(404, 'not_found');
   res.writeHead(200, { 'Content-Type': r.mime, 'Content-Disposition': 'inline', 'Cache-Control': 'private, max-age=86400',
@@ -1928,23 +1958,26 @@ route('GET', '/api/receipts/:id', (req, p, res) => {
 route('DELETE', '/api/receipts/:id', (req, p) => {
   const r = db.prepare('SELECT * FROM lead_receipts WHERE id = ?').get(p.id);
   if (!r) throw new HttpError(404, 'not_found');
+  const cash = r.mime === CASH;
+  // Первая оплата наличными убирается только сменой способа оплаты
+  if (cash && r.kind !== 'final') throw new HttpError(409, 'cash_by_method');
   let u;
   if (r.kind === 'final') {
     u = requireSection(req, 'leads');
     if (!canProcessLeads(u)) throw new HttpError(403, 'forbidden');
     const pr = db.prepare('SELECT id, stage FROM projects WHERE lead_id = ?').get(r.lead_id);
     if (pr && pr.stage === 'done') throw new HttpError(409, 'project_done');
-    if (pr) projectEvent(pr.id, u.id, 'receipt_final_del', r.original_name);
+    if (pr) projectEvent(pr.id, u.id, cash ? 'cash_final_del' : 'receipt_final_del', r.original_name);
   } else u = receiptLead(req, r.lead_id);
   db.prepare('DELETE FROM lead_receipts WHERE id = ?').run(p.id);
-  fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
-  leadEvent(r.lead_id, u.id, 'receipt_del', r.original_name);
+  if (r.file) fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
+  leadEvent(r.lead_id, u.id, cash ? 'cash_final_del' : 'receipt_del', r.original_name);
   return { ok: true };
 });
 
 route('DELETE', '/api/leads/:id', (req, p) => {
   requireAdmin(req);
-  for (const r of db.prepare('SELECT file FROM lead_receipts WHERE lead_id = ? UNION ALL SELECT file FROM lead_photos WHERE lead_id = ? UNION ALL SELECT file FROM lead_design_files WHERE lead_id = ?').all(p.id, p.id, p.id)) fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
+  for (const r of db.prepare('SELECT file FROM lead_receipts WHERE lead_id = ? AND length(file) > 0 UNION ALL SELECT file FROM lead_photos WHERE lead_id = ? UNION ALL SELECT file FROM lead_design_files WHERE lead_id = ?').all(p.id, p.id, p.id)) fs.rm(path.join(UPLOADS, r.file), { force: true }, () => {});
   db.prepare('DELETE FROM leads WHERE id = ?').run(p.id);
   return { ok: true };
 });
@@ -2140,7 +2173,8 @@ function itemMatState(it, mats) {
   return m.qty && matCalc(it, it.unit, m.qty).qty === it.qty ? 'ok' : 'qty';
 }
 const leadItems = (id) => db.prepare('SELECT * FROM lead_items WHERE lead_id = ? ORDER BY id').all(id);
-const hasReceipts = (id) => !!db.prepare('SELECT 1 FROM lead_receipts WHERE lead_id = ?').get(id);
+// (наличные не считаются: чека с суммой нет, поэтому калькуляция сверяется до самого создания проекта)
+const hasReceipts = (id) => !!db.prepare("SELECT 1 FROM lead_receipts WHERE lead_id = ? AND file <> ''").get(id);
 // Количество в заказе изменилось — калькуляция пересчитывается (после первого чека — уже нет)
 function syncCalc(id) {
   if (hasReceipts(id)) return 0;
@@ -3116,7 +3150,7 @@ route('POST', '/api/admin/clear-orders', async (req) => {
   fs.mkdirSync(backupDir, { recursive: true });
   const backup = path.join(backupDir, `levelprint-before-clear-${new Date().toISOString().replace(/[:.]/g, '-')}.db`);
   db.prepare('VACUUM INTO ?').run(backup);
-  const files = db.prepare(`SELECT file FROM project_photos UNION ALL SELECT file FROM lead_receipts UNION ALL SELECT file FROM lead_photos UNION ALL SELECT file FROM lead_design_files`).all();
+  const files = db.prepare(`SELECT file FROM project_photos UNION ALL SELECT file FROM lead_receipts WHERE file <> '' UNION ALL SELECT file FROM lead_photos UNION ALL SELECT file FROM lead_design_files`).all();
   const counts = { leads: db.prepare('SELECT COUNT(*) AS c FROM leads').get().c, projects: db.prepare('SELECT COUNT(*) AS c FROM projects').get().c };
   db.exec('BEGIN');
   try {

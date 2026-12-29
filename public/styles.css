@@ -1942,3 +1942,10 @@ dialog.an-dialog { width: min(680px, 94vw); }
 .of-tight .of-sign-row { margin-top: 2.5mm; }
 .of-tight .of-exec { margin-top: 2mm; }
 .offer-sheet.of-page .of-table.of-total.cols :is(td, th):is(.c-unit, .c-qty, .c-money, :first-child) { width: auto; }
+/* Наличные: пятый способ оплаты и слово вместо чека */
+.pay-methods { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+@media (max-width: 640px) { .pay-methods { grid-template-columns: repeat(2, minmax(0, 1fr)); } .pay-methods > :last-child { grid-column: 1 / -1; } }
+.receipt-view.cash { aspect-ratio: auto; height: 84px; }
+.receipt-pdf.cash { font-size: 20px; letter-spacing: 0; color: var(--text); }
+.pay-rest-btns { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.os-cash { width: 100%; padding: 40px 8px; text-align: center; font-size: 30px; font-weight: 700; color: #111; }

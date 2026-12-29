@@ -40,7 +40,7 @@ The interface is available in **Russian** and **Uzbek (Latin)**, has light and d
   - the manager's notes: order details, sizes and a call-back reminder (overdue reminders are highlighted);
   - a separate **Calculation** tab: materials from the database, items from the price list or manual lines, with a margin per project and per line; the **VAT 12%** switch sits in the totals, right above "Total to pay";
   - an optional **Commercial offer** tab (see below);
-  - a separate **Payment** tab (opens when the client agrees): method (bank transfer, Click, Payme, Uzum Bank), prepaid percentage (30%, 50%, 100% or custom) and the payment receipt (photo or PDF);
+  - a separate **Payment** tab (opens when the client agrees): method (bank transfer, Click, Payme, Uzum Bank, or cash — no receipt needed), prepaid percentage (30%, 50%, 100% or custom) and the payment receipt (photo or PDF);
   - a history of every action and free comments.
 - Closing a request as **Lost** requires a reason (too expensive, chose a competitor, timing, no longer relevant, unreachable, other) and a comment.
 

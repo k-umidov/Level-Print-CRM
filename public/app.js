@@ -404,6 +404,7 @@
       : e.kind === 'stage' ? t('pev_stage', { s: `<b>${t('stage_' + e.text)}</b>` })
         : e.kind === 'receipt_final' ? t('pev_receipt_final') + (e.text ? ` <span class="muted small">${esc(e.text)}</span>` : '')
         : e.kind === 'receipt_final_del' ? t('pev_receipt_final_del')
+        : e.kind === 'cash_final' || e.kind === 'cash_final_del' ? t('ev_' + e.kind)
         : e.kind === 'design' ? t('pev_design') + (e.text ? ` <span class="muted small">${esc(e.text)}</span>` : '')
         : e.kind === 'design_del' ? t('pev_design_del') + (e.text ? ` <span class="muted small">${esc(e.text)}</span>` : '')
         : e.kind === 'done' ? `<b>${t('pev_done')}</b>` : e.kind === 'reopen' ? t('pev_reopen') : esc(e.text);
@@ -576,13 +577,14 @@
         <div class="final-pay ${project.paid_full ? '' : 'need'}" id="final-pay">
           <div class="photos-head">
             <h3 class="pay-receipts-title" style="margin:0">${t('receiptSecond', { p: fmt(100 - pct) })}</h3>
-            ${canFinal ? `<label class="upload-btn"><input type="file" id="fr-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptSecondUpload')}</label>` : ''}
+            ${canFinal ? (project.paid_full ? `<label class="upload-btn"><input type="file" id="fr-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptSecondUpload')}</label>` : `<div class="pay-rest-btns"><label class="upload-btn"><input type="file" id="fr-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptSecondUpload')}</label>${cashRestBtn(project)}</div>`) : ''}
           </div>
           ${project.paid_full ? '' : `<p class="muted small" style="margin:4px 0 10px">${t('receiptSecondHint')}</p>`}
           <div class="muted small" id="fr-status"></div>
           ${receiptsHtml((project.receipts || []).filter((r) => r.kind === 'final'), canFinal)}
         </div>` : ''}
       </div>`;
+    bindCashRest(body, project.lead_id);
     body.querySelector('#fr-input')?.addEventListener('change', async (e) => {
       const files = [...e.target.files];
       const st = body.querySelector('#fr-status');
@@ -602,7 +604,7 @@
     body.querySelector('#final-pay')?.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-del-receipt]');
       if (!b) return;
-      if (!(await confirmBox(t('confirmDeleteReceipt')))) return;
+      if (!(await confirmDelReceipt(b))) return;
       try { await api('DELETE', `/api/receipts/${b.dataset.delReceipt}`); toast(t('saved')); route(); } catch (err) { fail(err); }
     });
   }
@@ -1040,7 +1042,7 @@
     const sourceTag = (it) => (it.source === 'price' ? `<span class="tag red">${t('priceMark')}</span>` : it.source === 'manual' ? `<span class="tag">${t('manualMark')}</span>` : '');
     const num4 = (v) => (v != null ? esc(qtyText(v)) : '');
     // Материалы заказа: посчитан / не посчитан; paid — есть чек, количество уже не сверяется
-    const paid = !!(cfg.orderMats && (cfg.orderMats.receipts || []).length);
+    const paid = !!(cfg.orderMats && (cfg.orderMats.receipts || []).some((r) => !isCash(r)));
     const ownItems = (m) => project.items.filter((i) => i.mat_key === m.key);
     const matState = (m) => {
       const own = ownItems(m), is = (st) => own.some((i) => i.mat_state === st);
@@ -2928,6 +2930,8 @@
     else if (e.kind === 'pay_percent') text = t('ev_pay_percent', { p: `<b>${esc(e.text)}%</b>` });
     else if (e.kind === 'pay_method') text = t('ev_pay_method', { m: `<b>${esc(payName(e.text))}</b>` });
     else if (e.kind === 'receipt') text = t('ev_receipt') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
+    else if (e.kind === 'cash') text = t('ev_cash', { p: fmt(Number(e.text) || 0) });
+    else if (e.kind === 'cash_final' || e.kind === 'cash_final_del') text = t('ev_' + e.kind);
     else if (e.kind === 'receipt_del') text = t('ev_receipt_del') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
     else if (e.kind === 'design_sent') text = t('ev_design_sent');
     else if (e.kind === 'note_design') text = t('ev_note_design') + (e.text ? `<div class="ev-note">${esc(e.text)}</div>` : '');
@@ -2971,11 +2975,11 @@
   }
 
   // ---------- Способ оплаты и чек ----------
-  const PAY_METHODS = ['transfer', 'click', 'payme', 'uzum'];
+  const PAY_METHODS = ['transfer', 'click', 'payme', 'uzum', 'cash'];
   const payLabel = (m) => (m === 'click' ? '<img class="pm-logo" src="/payments/logo-click.png" alt="Click">'
     : m === 'payme' ? '<img class="pm-logo" src="/payments/logo-payme.png" alt="Payme">'
     : m === 'uzum' ? '<img class="pm-logo" src="/payments/logo-uzum.png" alt="Uzum Bank">'
-      : `<span class="pm-text">${t('pay_transfer')}</span>`);
+      : `<span class="pm-text">${t('pay_' + m)}</span>`);
   const payName = (m) => (m ? t('pay_' + m) : '');
   // Сколько процентов оплачено: 100%, если оплачено полностью (второй чек или 100% сразу)
   const paidPercent = (x) => (x.paid_full ? 100 : Number(x.pay_percent) || 0);
@@ -3001,10 +3005,26 @@
     if (ok) toast(t('receiptUploaded'));
     route();
   }
+  // Наличные: запись об оплате без файла
+  const isCash = (r) => r.mime === 'cash';
+  // «Остаток получен наличными» — вместо второго чека
+  const cashRestBtn = (x) => `<button type="button" data-cash-rest="${money((Number(x.total) || 0) * (100 - (Number(x.pay_percent) || 0)) / 100)}">${t('cashRest')}</button>`;
+  function bindCashRest(root, leadId) {
+    root.querySelector('[data-cash-rest]')?.addEventListener('click', async (e) => {
+      if (!(await confirmBox(t('confirmCashRest', { s: e.target.closest('[data-cash-rest]').dataset.cashRest }), t('cashRestYes'), false))) return;
+      try { await api('POST', `/api/leads/${leadId}/final-cash`, {}); toast(t('saved')); route(); } catch (err) { fail(err); }
+    });
+  }
+  const confirmDelReceipt = (b) => confirmBox(t(b.hasAttribute('data-cash') ? 'confirmDeleteCash' : 'confirmDeleteReceipt'));
   function receiptsHtml(list, canDel) {
     if (!list.length) return `<div class="receipt-empty">${t('receiptNone')}</div>`;
     return `<div class="receipts">${list.map((r) => {
       const isPdf = r.mime === 'application/pdf';
+      if (isCash(r)) return `<figure class="receipt" data-id="${r.id}">
+        <div class="receipt-view cash"><span class="receipt-pdf cash">${t('pay_cash')}</span></div>
+        <figcaption><span class="receipt-name">${t('cashNoReceipt')}</span><span class="muted small">${when(r.created_at)}${r.user_name ? ' · ' + esc(r.user_name) : ''}</span></figcaption>
+        ${canDel && r.kind === 'final' ? `<button type="button" class="icon receipt-del" data-cash data-del-receipt="${r.id}" title="${esc(t('delete'))}" aria-label="${esc(t('delete'))}">✕</button>` : ''}
+      </figure>`;
       return `<figure class="receipt" data-id="${r.id}">
         <a href="/api/receipts/${r.id}" target="_blank" rel="noopener" class="receipt-view" title="${esc(t('receiptOpen'))}">
           ${isPdf ? '<span class="receipt-pdf">PDF</span>' : `<img src="/api/receipts/${r.id}" alt="${esc(r.original_name || t('receiptTitle'))}" loading="lazy">`}
@@ -3399,17 +3419,17 @@ ${plotFieldsHtml(lead, dis)}
         </div>
         <div class="pay-step ${lead.pay_method && lead.pay_percent > 0 ? '' : 'locked'}">
           <div class="photos-head">
-            <div class="pay-step-title"><span class="step-no">3</span>${t('receiptTitle')}</div>
-            ${work && lead.status === 'agreed' && lead.pay_method && lead.pay_percent > 0 ? `<label class="upload-btn"><input type="file" id="rc-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptUpload')}</label>` : ''}
+            <div class="pay-step-title"><span class="step-no">3</span>${t(lead.pay_method === 'cash' ? 'cashStep' : 'receiptTitle')}</div>
+            ${work && lead.status === 'agreed' && lead.pay_method && lead.pay_method !== 'cash' && lead.pay_percent > 0 ? `<label class="upload-btn"><input type="file" id="rc-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptUpload')}</label>` : ''}
           </div>
-          ${lead.pay_method && lead.pay_percent > 0 ? '' : `<div class="muted small" style="margin-bottom:8px">${t('payPercentFirst')}</div>`}
+          ${lead.pay_method && lead.pay_percent > 0 ? '' : `<div class="muted small" style="margin-bottom:8px">${t(lead.pay_method === 'cash' ? 'cashPercentFirst' : 'payPercentFirst')}</div>`}
         <div class="muted small" id="rc-status"></div>
-        ${receiptsHtml(lead.receipts.filter((x) => x.kind !== 'final'), work && lead.status === 'agreed')}
+        ${lead.pay_method === 'cash' && !(lead.pay_percent > 0) ? '' : receiptsHtml(lead.receipts.filter((x) => x.kind !== 'final'), work && lead.status === 'agreed')}
         </div>
         ${lead.receipts.some((x) => x.kind !== 'final') ? `<div class="pay-step">
           <div class="photos-head">
             <div class="pay-step-title"><span class="step-no">4</span>${t('receiptSecond', { p: fmt(Math.max(0, 100 - (Number(lead.pay_percent) || 0))) })}</div>
-            ${canFinalReceipt(lead) ? `<label class="upload-btn"><input type="file" id="fr-lead-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptSecondUpload')}</label>` : ''}
+            ${canFinalReceipt(lead) ? `<div class="pay-rest-btns"><label class="upload-btn"><input type="file" id="fr-lead-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptSecondUpload')}</label>${cashRestBtn(lead)}</div>` : ''}
           </div>
           ${paidBadge(lead, lead.total)}
           <div class="muted small" id="fr-status"></div>
@@ -3812,6 +3832,7 @@ ${plotFieldsHtml(lead, dis)}
       if (!(await confirmBox(t('confirmDeleteLead', { n: leadNo(id) })))) return;
       try { await api('DELETE', `/api/leads/${id}`); toast(t('leadDeleted')); location.hash = '#/leads'; } catch (err) { fail(err); }
     });
+    bindCashRest(main, id);
     main.querySelector('#fr-lead-input')?.addEventListener('change', (e) => uploadFinalReceipts(id, [...e.target.files], main.querySelector('#fr-status')));
     main.querySelector('#rc-input')?.addEventListener('change', async (e) => {
       const files = [...e.target.files];
@@ -3849,7 +3870,7 @@ ${plotFieldsHtml(lead, dis)}
       }
       const b = e.target.closest('[data-del-receipt]');
       if (!b) return;
-      if (!(await confirmBox(t('confirmDeleteReceipt')))) return;
+      if (!(await confirmDelReceipt(b))) return;
       try { await api('DELETE', `/api/receipts/${b.dataset.delReceipt}`); toast(t('saved')); route(); } catch (err) { fail(err); }
     });
     const cForm = main.querySelector('#cm-form');
@@ -4167,8 +4188,8 @@ ${plotFieldsHtml(lead, dis)}
     const pct = d.pay_percent == null ? 100 : Number(d.pay_percent);
     // Чеки: первый и (если есть) второй — оба попадают в бланк
     // Чеки по порядку загрузки: сначала первый (предоплата), затем вторые — каждый отдельным блоком под предыдущим
-    const shownReceipts = [...d.receipts.filter((r) => r.kind !== 'final').slice(0, 1), ...d.receipts.filter((r) => r.kind === 'final')];
-    const rcLabel = (i) => `${i + 1}. ${t(i ? 'receiptShort2' : 'receiptShort')}`;
+    const shownReceipts = [...d.receipts.filter((r) => r.kind !== 'final').sort((x, y) => isCash(y) - isCash(x)).slice(0, 1), ...d.receipts.filter((r) => r.kind === 'final')];
+    const rcLabel = (i) => `${i + 1}. ${t(isCash(shownReceipts[i]) ? 'paymentTitle' : i ? 'receiptShort2' : 'receiptShort')}`;
     const paidP = paidPercent(d);
     // Детали заказа: печать, резка и плотерная резка — друг под другом справа от просчёта, в каждом материалы и сколько
     const prod = d.prod || {}, asked = PROD_SECS.some((sec) => prod[sec + '_need'] != null);
@@ -4209,7 +4230,7 @@ ${plotFieldsHtml(lead, dis)}
       </div>
       <div class="os-media ${nR > 1 ? 'rc-many' : ''}" style="--rc-cols:${Math.min(nR, 3)}">
         <div class="os-images" style="grid-template-columns:repeat(${cols}, minmax(0, 1fr));--os-img-h:${imgH}px">${n ? d.images.map((im) => `<figure><img src="/api/lead-photos/${Number(im.id)}" alt=""></figure>`).join('') : `<div class="os-noimg">${t('templateNoImages')}</div>`}</div>
-        <div class="os-receipt ${shownReceipts.length > 1 ? 'list' : ''}" style="--rc-h:${nR > 3 ? 140 : 300}px">${shownReceipts.length ? shownReceipts.map((receipt, i) => `<div class="os-rc">${shownReceipts.length > 1 ? `<div class="os-rc-cap">${rcLabel(i)}</div>` : ''}${receipt.mime === 'application/pdf'
+        <div class="os-receipt ${shownReceipts.length > 1 ? 'list' : ''}" style="--rc-h:${nR > 3 ? 140 : 300}px">${shownReceipts.length ? shownReceipts.map((receipt, i) => `<div class="os-rc">${shownReceipts.length > 1 ? `<div class="os-rc-cap">${rcLabel(i)}</div>` : ''}${isCash(receipt) ? `<div class="os-cash">${t('pay_cash')}</div>` : receipt.mime === 'application/pdf'
           ? `<a class="os-pdf" href="/api/receipts/${Number(receipt.id)}" target="_blank" rel="noopener">PDF<br><span>${t(i ? 'receiptShort2' : 'receiptTitle')}</span></a>`
           : `<img src="/api/receipts/${Number(receipt.id)}" alt="${esc(t(i ? 'receiptShort2' : 'receiptTitle'))}">`}</div>`).join('') : `<div class="os-noimg">${t('receiptNone')}</div>`}</div>
       </div>
@@ -4242,7 +4263,7 @@ ${plotFieldsHtml(lead, dis)}
       <div class="muted small no-print" style="margin-bottom:10px">${t('templateAuto')}</div>
       <div class="card tpl-pay no-print">
         ${paidBadge(d, d.total)}
-        ${canFinalReceipt(d) ? `<label class="upload-btn"><input type="file" id="fr-tpl-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptSecondUpload')}</label>` : ''}
+        ${canFinalReceipt(d) ? `<div class="pay-rest-btns"><label class="upload-btn"><input type="file" id="fr-tpl-input" accept="image/jpeg,image/png,image/webp,application/pdf" multiple hidden>${t('receiptSecondUpload')}</label>${cashRestBtn(d)}</div>` : ''}
         <span class="muted small" id="fr-status"></span>
       </div>
       <div class="order-wrap">${templateSheetHtml(d)}</div>`);
@@ -4268,6 +4289,7 @@ ${plotFieldsHtml(lead, dis)}
       try { await fn(); } catch (err) { console.error(err); toast(t('ofPdfFailed'), true); }
       finally { btn.disabled = false; btn.textContent = label; }
     };
+    bindCashRest(main, d.lead_id);
     main.querySelector('#fr-tpl-input')?.addEventListener('change', (e) => uploadFinalReceipts(d.lead_id, [...e.target.files], main.querySelector('#fr-status')));
     // На узком экране бланк не перестраивается, а уменьшается целиком — структура как на компьютере
     const wrap = main.querySelector('.order-wrap'), sheetEl = wrap.querySelector('.order-sheet');
@@ -4362,7 +4384,7 @@ ${plotFieldsHtml(lead, dis)}
     const orderCard = (o) => {
       const pct = o.pay_percent == null ? null : Number(o.pay_percent);
       const firstR = o.receipts.filter((r) => r.kind !== 'final'), finalR = o.receipts.filter((r) => r.kind === 'final');
-      const rlinks = (list, label) => list.map((r, i) => `<a href="/api/receipts/${Number(r.id)}" target="_blank" rel="noopener">${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(' · ');
+      const rlinks = (list, label) => list.map((r, i) => isCash(r) ? t('pay_cash') : `<a href="/api/receipts/${Number(r.id)}" target="_blank" rel="noopener">${esc(label)}${list.length > 1 ? ' ' + (i + 1) : ''}</a>`).join(' · ');
       const install = o.install === 1 ? t('yes') + (o.install_location ? ' — ' + esc(o.install_location) : '') : o.install === 0 ? t('no') : '';
       return `<details class="co-item" data-debt="${isDebt(o) ? 1 : 0}">
         <summary class="co-row">
