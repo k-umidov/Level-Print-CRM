@@ -3030,7 +3030,7 @@
   }
 
   // Детали заказа на печать и на резку (под карточкой клиента)
-  const PRINT_MATERIALS = ['oracal', 'banner', 'vinyl', 'tumanka', 'mesh'];
+  const PRINT_MATERIALS = ['oracal', 'banner', 'vinyl', 'tumanka', 'mesh', 'a4'];
   const CUT_MATERIALS = ['acrylic', 'abs', 'foamex', 'alucobond'];
   const PRINT_WIDTHS = Array.from({ length: 22 }, (_, i) => Math.round((1.1 + i * 0.1) * 10) / 10);   // 1,1 … 3,2 м
   const ROLL_WIDTHS = [1.07, 1.27, 1.52];   // оракал и туманка
@@ -3045,6 +3045,9 @@
   const ACRYL_THICK = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, ...Array.from({ length: 20 }, (_, i) => i + 1)];
   const mmText = (n) => t('mmN', { n: String(n).replace('.', ',') });
   const PRINT_FEATURES = ['light', 'block'];
+  const PAPER_TYPES = ['matte', 'gloss'];   // бумага A4 — вместо ширины, цвета и задней части
+  const featureOptions = (mat, cur) => `<option value="">${t('printBackChoose')}</option>${(mat === 'a4' ? PAPER_TYPES : PRINT_FEATURES).map((k) => `<option value="${k}" ${cur === k ? 'selected' : ''}>${t((mat === 'a4' ? 'paper_' : 'pfeat_') + k)}</option>`).join('')}`;
+  const featureShown = (mat, color) => mat === 'a4' || (mat === 'oracal' && !printBackShown(mat, color));
   const cutItemText = (d) => ((d.cut_material === 'acrylic' && ACRYL_COLORS.includes(d.cut_item)) || (d.cut_material === 'alucobond' && ALU_COLORS.includes(d.cut_item)) ? t('acol_' + d.cut_item) : d.cut_item);
   const ynHtml = (name, v, dis) => `<div class="segment yes-no" role="radiogroup" data-pyn="${name}">
       <label class="${v === 1 ? 'on' : ''}"><input type="radio" name="${name}" value="1" ${v === 1 ? 'checked' : ''} ${dis}> ${t('yes')}</label>
@@ -3094,7 +3097,7 @@
   }
   const widthText = (v) => t('widthM', { n: String(v).replace('.', ',') });
   // Задняя часть: у всех, кроме туманки; у оракала — только у белого (у цветного вместо неё свойство)
-  const printBackShown = (mat, color) => mat !== 'tumanka' && (mat !== 'oracal' || (color || 'white') === 'white');
+  const printBackShown = (mat, color) => mat !== 'tumanka' && mat !== 'a4' && (mat !== 'oracal' || (color || 'white') === 'white');
   // Количество — у каждого материала
   const qtyText = (v) => String(v).replace('.', ',');
   // Список 1 … 100; прежнее значение не из списка остаётся в нём
@@ -3115,8 +3118,8 @@
   // Поля печати, резки и плотерной резки — в заказе и в форме «Отправить дополнительную информацию»
   const printFieldsHtml = (lead, dis) => `          <label for="p-mat">${t('printMaterial')} *</label>${selectHtml('print_material', 'p-mat', PRINT_MATERIALS, lead.print_material, dis, 'pmat_', 'printMaterialChoose')}
           <div class="print-width" ${lead.print_material ? '' : 'hidden'}>
-            <label for="p-width" id="p-width-label">${t('printWidth', { m: lead.print_material ? t('pmat_' + lead.print_material) : '' })} *</label>
-            <select id="p-width" name="print_width" ${dis}>${widthOptions(printWidthsOf(lead.print_material), lead.print_width)}</select>
+            <label for="p-width" id="p-width-label" ${lead.print_material === 'a4' ? 'hidden' : ''}>${t('printWidth', { m: lead.print_material ? t('pmat_' + lead.print_material) : '' })} *</label>
+            <select id="p-width" name="print_width" ${lead.print_material === 'a4' ? 'hidden' : ''} ${dis}>${widthOptions(printWidthsOf(lead.print_material), lead.print_width)}</select>
             <div class="print-color" ${lead.print_material === 'oracal' ? '' : 'hidden'}>
               <label for="p-color">${t('printColor')} *</label><select id="p-color" name="print_color" data-sel="print_color" ${dis}>
                 ${ACRYL_COLORS.map((c) => `<option value="${c}" ${(lead.print_color || 'white') === c ? 'selected' : ''}>${t('acol_' + c)}</option>`).join('')}</select>
@@ -3124,8 +3127,8 @@
             <div class="print-back" ${printBackShown(lead.print_material, lead.print_color) ? '' : 'hidden'}>
               <label for="p-back">${t('printBack')} *</label>${selectHtml('print_back', 'p-back', PRINT_BACKS, lead.print_back, dis, 'pback_', 'printBackChoose')}
             </div>
-            <div class="print-feature" ${printBackShown(lead.print_material, lead.print_color) || lead.print_material !== 'oracal' ? 'hidden' : ''}>
-              <label for="p-feat">${t('printFeature')} *</label>${selectHtml('print_feature', 'p-feat', PRINT_FEATURES, lead.print_feature, dis, 'pfeat_', 'printBackChoose')}
+            <div class="print-feature" ${featureShown(lead.print_material, lead.print_color) ? '' : 'hidden'}>
+              <label for="p-feat">${t(lead.print_material === 'a4' ? 'paperType' : 'printFeature')} *</label><select id="p-feat" name="print_feature" data-sel="print_feature" ${dis}>${featureOptions(lead.print_material, lead.print_feature)}</select>
             </div>
           </div>
           ${qtyHtml('print', lead, dis)}`;
@@ -3176,9 +3179,10 @@ ${plotFieldsHtml(lead, dis)}
       print_comment: d.print_comment || '', cut_comment: d.cut_comment || '', plot_comment: d.plot_comment || '',
       print_qty: d.print_qty || '', cut_qty: d.cut_qty || '', plot_qty: d.plot_qty || '' };
     for (const sec of PROD_SECS) if (out[sec + '_need'] !== '1') out[sec + '_qty'] = '';
-    if (out.print_material !== 'oracal') { out.print_color = ''; out.print_feature = ''; }
+    if (out.print_material === 'a4') out.print_width = '';
+    if (out.print_material !== 'oracal') out.print_color = '';
+    if (!featureShown(out.print_material, out.print_color)) out.print_feature = '';
     if (!printBackShown(out.print_material, out.print_color)) out.print_back = '';
-    if (out.print_material === 'oracal' && printBackShown(out.print_material, out.print_color)) out.print_feature = '';
     if (out.print_need !== '1') { out.print_material = ''; out.print_width = ''; out.print_back = ''; out.print_color = ''; out.print_feature = ''; }
     if (out.cut_need !== '1') { out.cut_material = ''; out.cut_item = ''; out.cut_thickness = ''; }
     if (out.plot_need !== '1') { out.plot_material = ''; out.plot_item = ''; out.plot_width = ''; }
@@ -3193,7 +3197,8 @@ ${plotFieldsHtml(lead, dis)}
       if (d.print_need === '1') {
         const back = printBackShown(d.print_material, d.print_color);
         if (!d.print_material) return ['err_print_material_required', '[name="print_material"]'];
-        if (!d.print_width) return ['err_print_width_required', '[name="print_width"]'];
+        if (d.print_material === 'a4' && !d.print_feature) return ['err_paper_type_required', '[name="print_feature"]'];
+        if (d.print_material !== 'a4' && !d.print_width) return ['err_print_width_required', '[name="print_width"]'];
         if (d.print_material === 'oracal' && !d.print_color) return ['err_print_color_required', '[name="print_color"]'];
         if (back && !d.print_back) return ['err_print_back_required', '[name="print_back"]'];
         if (d.print_material === 'oracal' && !back && !d.print_feature) return ['err_print_feature_required', '[name="print_feature"]'];
@@ -3228,13 +3233,17 @@ ${plotFieldsHtml(lead, dis)}
       const mat = q('[name="print_material"]').value, color = q('[name="print_color"]').value;
       q('.print-color').hidden = mat !== 'oracal';
       q('.print-back').hidden = !printBackShown(mat, color);
-      q('.print-feature').hidden = mat !== 'oracal' || printBackShown(mat, color);
+      q('.print-feature').hidden = !featureShown(mat, color);
     };
     if (el.dataset.sel === 'print_material') {
       q('.print-width').hidden = !v;
       q('.print-width > label').textContent = `${t('printWidth', { m: v ? t('pmat_' + v) : '' })} *`;
       const ws = q('[name="print_width"]'), keep = printWidthsOf(v).includes(Number(ws.value)) ? ws.value : '';
       ws.innerHTML = widthOptions(printWidthsOf(v), keep);
+      ws.hidden = q('.print-width > label').hidden = v === 'a4';
+      const fs = q('[name="print_feature"]');
+      fs.innerHTML = featureOptions(v, fs.value);
+      q('.print-feature > label').textContent = `${t(v === 'a4' ? 'paperType' : 'printFeature')} *`;
       syncPrintBack();
     } else if (el.dataset.sel === 'print_color') {
       syncPrintBack();
@@ -3307,7 +3316,7 @@ ${plotFieldsHtml(lead, dis)}
     const rows = {
       print: (x) => row('pdMat', t('pmat_' + x.print_material)) + row('pdWidth', x.print_width ? widthText(x.print_width) : '')
         + row('pdColor', x.print_color ? esc(colorText(x.print_color)) : '') + row('pdBack', x.print_back ? t('pback_' + x.print_back) : '')
-        + row('pdFeature', x.print_feature ? t('pfeat_' + x.print_feature) : ''),
+        + row(x.print_material === 'a4' ? 'paperTypeRow' : 'pdFeature', x.print_feature ? t('pfeat_' + x.print_feature) : ''),
       cut: (x) => row('cdMat', t('cmat_' + x.cut_material)) + row(x.cut_material === 'acrylic' ? 'cdColor' : x.cut_material === 'alucobond' ? 'cdAluColor' : 'cdItem', x.cut_item ? esc(cutItemText(x)) : '')
         + row('cdThick', x.cut_thickness ? mmText(x.cut_thickness) : ''),
       plot: (x) => row('plMatRow', t('plmat_' + x.plot_material)) + row('oracalColorRow', x.plot_item ? esc(colorText(x.plot_item)) : '')
@@ -4172,7 +4181,7 @@ ${plotFieldsHtml(lead, dis)}
         ['osRoll', x[sec + '_width'] && widthText(x[sec + '_width'])],
         [sec === 'cut' && !['acrylic', 'alucobond'].includes(x.cut_material) ? 'osName' : 'osColor', color],
         ['osBack', x.print_back && sec === 'print' && t('pback_' + x.print_back)],
-        ['osFeature', x.print_feature && sec === 'print' && t('pfeat_' + x.print_feature)],
+        [x.print_material === 'a4' ? 'paperTypeRow' : 'osFeature', x.print_feature && sec === 'print' && t('pfeat_' + x.print_feature)],
         ['osThick', x[sec + '_thickness'] && mmText(x[sec + '_thickness'])],
         [sec === 'print' ? 'osQtyPrint' : 'osQtyCut', x[sec + '_qty'] && `${qtyText(x[sec + '_qty'])} ${t('sqmPcs')}`],
       ].filter(([, v]) => v).map(([k, v]) => `<div class="os-prod-row"><span>${t(k)}</span><b>${esc(v)}</b></div>`).join('');

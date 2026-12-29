@@ -1940,8 +1940,8 @@ route('DELETE', '/api/leads/:id', (req, p) => {
 
 const sqmFmt = (v) => String(Math.round(v * 100) / 100).replace('.', ',');
 // Детали печати и резки
-const PRINT_MATERIALS = ['oracal', 'banner', 'vinyl', 'tumanka', 'mesh'];
-const PRINT_MAT_RU = { oracal: 'Оракал', banner: 'Баннер', vinyl: 'Винил', tumanka: 'Туманка', mesh: 'Сеточный оракал' };
+const PRINT_MATERIALS = ['oracal', 'banner', 'vinyl', 'tumanka', 'mesh', 'a4'];
+const PRINT_MAT_RU = { oracal: 'Оракал', banner: 'Баннер', vinyl: 'Винил', tumanka: 'Туманка', mesh: 'Сеточный оракал', a4: 'Бумага A4' };
 const CUT_MATERIALS = ['acrylic', 'abs', 'foamex', 'alucobond'];
 const CUT_MAT_RU = { acrylic: 'Акрил', abs: 'ABS', foamex: 'Фомекс', alucobond: 'Алюкабонд' };
 const PRINT_BACKS = ['white', 'black'];
@@ -1955,7 +1955,8 @@ const ACRYL_COLOR_RU = { silver: 'серебристый', gold: 'золотой
 const PLOT_WIDTHS = [1.07, 1.27];   // плотерная резка — ширина рулона у всех материалов
 const ACRYL_THICK = [0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, ...Array.from({ length: 20 }, (_, i) => i + 1)];   // толщина акрила 0,1–0,9 и 1–20 мм
 const PRINT_FEATURES = ['light', 'block'];   // цветной оракал: светопропускающий / светонепропускающий
-const PRINT_FEATURE_RU = { light: 'светопропускающий', block: 'светонепропускающий' };   // туманка — без 1,52
+const PAPER_TYPES = ['matte', 'gloss'];   // бумага A4: матовая / глянцевая (хранится в print_feature)
+const PRINT_FEATURE_RU = { light: 'светопропускающий', block: 'светонепропускающий', matte: 'матовая', gloss: 'глянцевая' };   // туманка — без 1,52
 const PLOT_MATERIALS = ['tumanka', 'mount', 'oracal'];
 const PLOT_MAT_RU = { tumanka: 'Туманка', mount: 'Монтажка', oracal: 'Оракал' };
 // Детали печати, резки и плотерной резки — при изменении значок загорается у производства
@@ -1996,12 +1997,15 @@ function applyProdFields(next, b) {
     next.print_color = b.print_color || '';
   }
   if (has('print_feature')) {
-    if (b.print_feature && !PRINT_FEATURES.includes(b.print_feature)) throw new HttpError(400, 'bad_request');
+    if (b.print_feature && ![...PRINT_FEATURES, ...PAPER_TYPES].includes(b.print_feature)) throw new HttpError(400, 'bad_request');
     next.print_feature = b.print_feature || '';
   }
   if (next.print_need !== 1) { next.print_material = ''; next.print_width = null; next.print_back = ''; next.print_comment = ''; }
   // Цвет — только у оракала; у цветного оракала вместо задней части — свойство (светопропускающий или нет)
-  if (next.print_material !== 'oracal') { next.print_color = ''; next.print_feature = ''; }
+  // У бумаги A4 — только тип (матовая или глянцевая): ширины, цвета и задней части нет
+  if (next.print_feature && !(next.print_material === 'a4' ? PAPER_TYPES : PRINT_FEATURES).includes(next.print_feature)) next.print_feature = '';
+  if (next.print_material === 'a4') { next.print_width = null; next.print_back = ''; next.print_color = ''; }
+  else if (next.print_material !== 'oracal') { next.print_color = ''; next.print_feature = ''; }
   else if (next.print_color && next.print_color !== 'white') next.print_back = '';
   else next.print_feature = '';
   // У туманки задней части (подложки) нет
@@ -2189,10 +2193,11 @@ function extraProdData(section, b) {
   const need = (ok, code) => { if (!ok) throw new HttpError(400, code); };
   if (section === 'print') {
     need(d.print_material, 'print_material_required');
-    need(d.print_width, 'print_width_required');
+    if (d.print_material === 'a4') need(d.print_feature, 'paper_type_required');
+    else need(d.print_width, 'print_width_required');
     if (d.print_material === 'oracal') need(d.print_color, 'print_color_required');
     if (d.print_material === 'oracal' && d.print_color !== 'white') need(d.print_feature, 'print_feature_required');
-    else if (d.print_material !== 'tumanka') need(d.print_back, 'print_back_required');
+    else if (!['tumanka', 'a4'].includes(d.print_material)) need(d.print_back, 'print_back_required');
   } else if (section === 'cut') {
     need(d.cut_material, 'cut_material_required');
     if (d.cut_material !== 'foamex') need(d.cut_item, 'cut_item_required');

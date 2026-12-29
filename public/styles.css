@@ -1527,6 +1527,7 @@ tr.age-day .age-text { color: #a00000; }
 .mat-chips label:has(input:disabled) { cursor: default; opacity: .7; }
 .mat-chips.invalid, .prod-form .segment.invalid { outline: 2px solid var(--red); outline-offset: 3px; }
 #prod-error:empty { display: none; }
+.prod-form .print-width [hidden], .extra-form .print-width [hidden] { display: none; }
 .prod-form .print-width label, .prod-form .print-more > label, .prod-form .cut-more > label { display: block; margin: 12px 0 6px; }
 .prod-form .print-more > label:first-child, .prod-form .cut-more > label:first-child { margin-top: 0; }
 .prod-form select.invalid { outline: 2px solid var(--red); outline-offset: 2px; }
