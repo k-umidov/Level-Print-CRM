@@ -3129,6 +3129,7 @@
             </div>
             <div class="print-feature" ${featureShown(lead.print_material, lead.print_color) ? '' : 'hidden'}>
               <label for="p-feat">${t(lead.print_material === 'a4' ? 'paperType' : 'printFeature')} *</label><select id="p-feat" name="print_feature" data-sel="print_feature" ${dis}>${featureOptions(lead.print_material, lead.print_feature)}</select>
+              <p class="muted small a4-hint" ${lead.print_material === 'a4' ? '' : 'hidden'}>${t('a4Hint')}</p>
             </div>
           </div>
           ${qtyHtml('print', lead, dis)}`;
@@ -3243,6 +3244,7 @@ ${plotFieldsHtml(lead, dis)}
       ws.hidden = q('.print-width > label').hidden = v === 'a4';
       const fs = q('[name="print_feature"]');
       fs.innerHTML = featureOptions(v, fs.value);
+      q('.a4-hint').hidden = v !== 'a4';
       q('.print-feature > label').textContent = `${t(v === 'a4' ? 'paperType' : 'printFeature')} *`;
       syncPrintBack();
     } else if (el.dataset.sel === 'print_color') {
@@ -5378,14 +5380,17 @@ ${plotFieldsHtml(lead, dis)}
     const stepIdx = { new: 0, kp: 1, final: 2, done: 3 }[st];
     // Кнопка внизу этапа: «Готов дизайн к КП» → «Готов финальный дизайн» → «Дизайн готов»
     const next = tab === 'info' && st === 'new' ? ['kp', 'designNextKp']
-      : tab === 'kp' && st === 'kp' ? ['final', 'designNextFinal']
-        : tab === 'final' && st === 'final' ? ['done', 'designSendTo_' + sendKey(d.design_targets)] : null;
+      : tab === 'kp' && st === 'kp' ? ['final', d.a4_only ? 'designNextA4' : 'designNextFinal']
+        : tab === 'final' && st === 'final' ? ['done', d.a4_only ? 'designDoneA4' : 'designSendTo_' + sendKey(d.design_targets)] : null;
     const blockFinal = next && next[0] === 'final' ? (!d.design_confirmed_at ? 'designWaitConfirm' : !(d.paid_pct > 0) ? 'designWaitPay' : '') : '';
     const nextHtml = next ? `<div class="card step-next">
         <div class="muted small" id="step-hint">${t((blockFinal || next[1]) + 'Hint')}</div>
         <button type="button" class="primary step-next-btn" id="step-next" data-stage="${next[0]}" ${blockFinal ? 'disabled' : ''}>${next[0] === 'done' ? '➜ ' : next[0] === 'kp' ? '' : '✓ ' + t('stepDone')}<span id="step-label">${next[0] === 'done' || next[0] === 'kp' ? '' : '→ '}${t(next[1])}</span></button>
       </div>` : '';
+    // Бумага A4 — только у дизайнера: тип и количество (печатнику не отправляется)
+    const a4Card = d.a4 ? `<div class="card"><h2>${t('a4Title')}</h2><p class="muted small">${t('a4DesignerHint')}</p><dl class="kv">${prodDetailsKv(d.a4, false)}</dl></div>` : '';
     const info = `
+      ${a4Card}
       <div class="card">
         <h2>${t('designInfoTitle')}</h2>
         <dl class="kv">
@@ -5441,14 +5446,15 @@ ${plotFieldsHtml(lead, dis)}
     const fin = `
       ${confirmedCard}
       ${st === 'done' ? `<div class="card banner banner-won"><b>✓ ${t(d.design_targets.length ? 'designSentTo_' + sendKey(d.design_targets) : 'designDoneBanner')}</b> <span class="muted small">${when(d.design_done_at)}</span></div>` : ''}
-      <div class="card">
+      ${a4Card}
+      ${d.a4_only ? '' : `<div class="card">
         <h2>${t('designFinalTitle')}</h2>
         <div class="design-target">
           <span class="label">${t('designTarget')} *</span>
           <div class="segment yes-no" role="group" aria-label="${esc(t('designTarget'))}">
             ${['printer', 'cutter'].map((x) => `<label class="${d.design_targets.includes(x) ? 'on' : ''}"><input type="checkbox" name="d-target" value="${x}" ${d.design_targets.includes(x) ? 'checked' : ''} ${canFinal && (svc.includes(x) || d.design_targets.includes(x)) ? '' : 'disabled'}> ${t('target_' + x)}</label>`).join('')}
           </div>
-          ${canFinal ? ['printer', 'cutter'].filter((x) => !svc.includes(x)).map((x) => `<p class="small service-off">${t('err_service_off_' + x)}</p>`).join('') : ''}
+          ${canFinal ? ['printer', 'cutter'].filter((x) => !svc.includes(x)).map((x) => `<p class="small service-off">${t(x === 'printer' && d.a4 ? 'a4NotPrinter' : 'err_service_off_' + x)}</p>`).join('') : ''}
           ${svc.length > 1 ? `<p class="muted small">${t('designTargetBothHint')}</p>` : ''}
         </div>
         ${(() => {
@@ -5474,11 +5480,11 @@ ${plotFieldsHtml(lead, dis)}
               </div>`;
             }).join('') : (common.length ? '' : `<div class="receipt-empty">${t('designTargetPick')}</div>`));
         })()}
-      </div>
+      </div>`}
       ${st === 'done' ? `<div class="card">
         ${d.notes.some((n) => n.kind === 'to_design') ? notesHtml(d.notes.filter((n) => n.kind === 'to_design')) : ''}
         ${notesHtml(d.notes.filter((n) => n.kind === 'to_prod'))}
-        ${d.lead_lost || d.project_done ? '' : noteBoxHtml(true, d.design_target, svc)}
+        ${d.lead_lost || d.project_done || !svc.length ? '' : noteBoxHtml(true, d.design_target, svc)}
       </div>` : ''}`;
     const tabs = [['info', true], ['kp', kpOpen], ['final', finalOpen]];
     const main = shell('design', `

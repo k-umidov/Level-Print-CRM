@@ -1220,7 +1220,7 @@ function currentStage(l) {
     const paid = paidInFull(l.id);
     // Установка не нужна: на монтаж заказ не идёт — остаётся во вкладке печати / резки, пока не оплачен полностью
     // (оплаченный завершается сам — autoFinish; на монтаже он только если руководство вернуло его в работу)
-    if (l.install !== 1 && !paid) return st.length ? { work_stage: stageOfKind(st[0].kind), work_sub: 'payment' } : { work_stage: '', work_sub: '' };
+    if (l.install !== 1 && !paid) return st.length ? { work_stage: stageOfKind(st[0].kind), work_sub: 'payment' } : l.design_status === 'done' ? { work_stage: 'design', work_sub: 'payment' } : { work_stage: '', work_sub: '' };
     return { work_stage: 'install', work_sub: paid ? 'install' : 'payment' };
   }
   return { work_stage: '', work_sub: '' };
@@ -1489,9 +1489,9 @@ route('PUT', '/api/leads/:id', async (req, p) => {
     leadEvent(p.id, u.id, 'assigned', m ? m.name : '');
   } else if (['client_name', 'company', 'client_type', 'phone', 'service', 'source', 'operator_note', 'details', 'sizes', 'budget', 'next_call_at', 'prod_days', 'install', 'install_location', 'design_need', 'design_sample', ...SIZE_KEYS, 'size_more',
     ...PROD_KEYS].some((k) => (next[k] ?? null) !== (cur[k] ?? null))) {
-    // Заказ у дизайнера и поменялись детали для дизайна — у дизайнера загорается значок (печать, резку и плотер он не видит)
-    const designChanged = cur.design_status && ['details', 'sizes', ...SIZE_KEYS, 'size_more', 'prod_days', 'install', 'install_location', 'design_sample']
-      .some((k) => (next[k] ?? null) !== (cur[k] ?? null));
+    // Заказ у дизайнера и поменялись детали для дизайна — у дизайнера загорается значок (из печати, резки и плотера он видит только бумагу A4)
+    const designChanged = cur.design_status && (partChanged(cur, next, true) || ['details', 'sizes', ...SIZE_KEYS, 'size_more', 'prod_days', 'install', 'install_location', 'design_sample']
+      .some((k) => (next[k] ?? null) !== (cur[k] ?? null)));
     const prodTargets = notifyProd(cur, next, u);
     if (designChanged || !prodTargets.length) leadEvent(p.id, u.id, designChanged ? 'details_edited' : 'edited');
   }
@@ -1514,12 +1514,14 @@ route('PUT', '/api/leads/:id/prod', async (req, p) => {
   for (const sec of changed) if (next[sec + '_need'] === 1) for (const x of [next, ...moreOf(next)[sec]]) extraProdData(sec, x);
   const keys = [...new Set([...PROD_KEYS, 'prod_more'])];
   db.prepare(`UPDATE leads SET ${keys.map((k) => k + ' = ?').join(', ')} WHERE id = ?`).run(...keys.map((k) => next[k] ?? null), cur.id);
-  if (!notifyProd(cur, next, u).length) leadEvent(cur.id, u.id, 'edited');
+  const forDesigner = !!cur.design_status && partChanged(cur, next, true);
+  if (!notifyProd(cur, next, u).length || forDesigner) leadEvent(cur.id, u.id, forDesigner ? 'details_edited' : 'edited');
   // Услугу убрали, а второй получатель ещё ничего не получил и не начал — заказ у него пропадает
   for (const tg of DESIGN_TARGETS) {
     if (serviceTargets(next).includes(tg) || targetsOf(cur).includes(tg) || db.prepare("SELECT 1 FROM lead_notes WHERE lead_id = ? AND kind = 'to_prod' AND target = ?").get(cur.id, tg)) continue;
     db.prepare("DELETE FROM lead_prod WHERE lead_id = ? AND kind = ? AND status = 'new'").run(cur.id, tg);
   }
+  dropPrinter(cur.id);
   return { ok: true, finished: autoFinish(cur.id, u.id) };
 });
 // Оплаченный заказ: «Нужна установка?» и локацию можно менять на любом этапе. «Нет» — монтажа не будет (готовый и оплаченный завершается сразу),
@@ -2161,10 +2163,23 @@ function requireServices(l) {
 }
 // Кому дизайнер может отправить файл: печатнику — если выбрана печать или плотерная резка, фрезеровщику / лазерщику — если резка
 // (учитываются и материалы, добавленные менеджером после оплаты). Принятые раньше заказы без этих ответов — обоим.
+// Печать делится на две части: бумага A4 — только дизайнеру, всё остальное — печатнику
+function printPart(l, a4) {
+  const list = l.print_need === 1 ? [l, ...moreOf(l).print].filter((x) => x.print_material && (x.print_material === 'a4') === a4) : [];
+  const m = list[0] || {};
+  return { print_need: list.length ? 1 : l.print_need === 1 ? 0 : l.print_need ?? null, print_material: m.print_material || '', print_width: m.print_width ?? null, print_back: m.print_back || '',
+    print_color: m.print_color || '', print_feature: m.print_feature || '', print_qty: m.print_qty ?? null, print_comment: list.length ? l.print_comment || '' : '', more: list.slice(1) };
+}
+const hasA4 = (l) => printPart(l, true).print_need === 1;
+// Есть ли работа печатнику: печать (кроме бумаги A4) или плотерная резка
+const printerWork = (l) => l.plot_need === 1 || printPart(l, false).print_need === 1 || (l.print_need === 1 && !hasA4(l));
+const partChanged = (cur, next, a4) => JSON.stringify(printPart(cur, a4)) !== JSON.stringify(printPart(next, a4));
+// В заказе только бумага A4: файл никому не отправляется, дизайнер завершает сам
+const a4Only = (l) => hasA4(l) && !serviceTargets(l).length;
 function serviceTargets(l) {
   if (l.status === 'won' && !hasService(l)) return [...DESIGN_TARGETS];
   const added = db.prepare("SELECT DISTINCT target FROM lead_notes WHERE lead_id = ? AND kind = 'to_prod' AND data <> ''").all(l.id).map((x) => x.target);
-  return DESIGN_TARGETS.filter((x) => added.includes(x) || (x === 'printer' ? l.print_need === 1 || l.plot_need === 1 : l.cut_need === 1));
+  return DESIGN_TARGETS.filter((x) => added.includes(x) || (x === 'printer' ? printerWork(l) : l.cut_need === 1));
 }
 function requireService(l, target) {
   if (!serviceTargets(l).includes(target)) throw new HttpError(409, 'service_off_' + target);
@@ -2174,12 +2189,22 @@ const prodSectionChanged = (cur, next, sec) => EXTRA_SECTIONS[sec].keys.some((k)
 // Заказ уже на производстве — изменения видит получатель: значок, а если он закончил — заказ снова «Новый»
 function notifyProd(cur, next, u) {
   const targets = !cur.prod_status ? [] : DESIGN_TARGETS.filter((tg) => Object.entries(EXTRA_SECTIONS)
-    .some(([sec, x]) => x.target === tg && prodSectionChanged(cur, next, sec)));
+    .some(([sec, x]) => x.target === tg && (sec === 'print' ? partChanged(cur, next, false) : prodSectionChanged(cur, next, sec))));
   for (const tg of targets) {
-    if (Object.entries(EXTRA_SECTIONS).some(([sec, x]) => x.target === tg && next[sec + '_need'] === 1)) renewProd(cur, tg);
+    if (tg === 'printer' ? printerWork(next) : next.cut_need === 1) renewProd(cur, tg);
     leadEvent(cur.id, u.id, 'prod_edited', tg);
   }
   return targets;
+}
+// Печать заменили на бумагу A4, а печатник ещё не начал — заказ у него пропадает (остаётся фрезеровщик, если он есть)
+function dropPrinter(id) {
+  const l = getLead(id);
+  if (!hasA4(l) || printerWork(l) || l.design_target !== 'printer' || l.prod_status !== 'new') return;
+  if (db.prepare("SELECT 1 FROM lead_notes WHERE lead_id = ? AND kind = 'to_prod' AND target = 'printer'").get(id)) return;
+  const r = db.prepare("SELECT * FROM lead_prod WHERE lead_id = ? AND kind = 'cutter' AND status <> ''").get(id);
+  db.prepare('UPDATE leads SET design_target = ?, design_targets = ?, prod_status = ?, prod_sent_at = ?, prod_done_at = ?, prod_user_id = ? WHERE id = ?')
+    .run(r ? 'cutter' : '', r ? 'cutter' : '', r ? r.status : '', r ? r.sent_at : '', r ? r.done_at : '', r ? r.user_id : null, id);
+  if (r) db.prepare("DELETE FROM lead_prod WHERE lead_id = ? AND kind = 'cutter'").run(id);
 }
 // Дополнительная информация менеджера: section → поля формы и получатель (печать и плотерная резка — печатнику, резка — фрезеровщику / лазерщику)
 const EXTRA_SECTIONS = {
@@ -2355,7 +2380,7 @@ function designFilesOf(leadId) {
 }
 const canDesign = (u) => canSection(u, 'design');
 const DESIGN_SQL = `SELECT l.id, l.service, l.details, l.sizes, l.prod_days, l.install, l.design_sample, l.design_status, l.design_sent_at,
-    l.design_done_at, l.status, l.size_name, l.size_more, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.print_color, l.print_feature, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.plot_width, l.print_comment, l.cut_comment, l.plot_comment, l.design_target, l.design_targets, l.design_comment, l.design_comment_cut, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
+    l.design_done_at, l.status, l.size_name, l.size_more, l.size_w, l.size_h, l.size_extra, l.size2_w, l.size2_h, l.print_need, l.print_material, l.print_width, l.print_back, l.print_color, l.print_feature, l.cut_need, l.cut_material, l.cut_item, l.cut_thickness, l.plot_need, l.plot_material, l.plot_item, l.plot_meters, l.plot_width, l.print_comment, l.cut_comment, l.plot_comment, l.print_qty, l.prod_more, l.design_target, l.design_targets, l.design_comment, l.design_comment_cut, m.first_name AS manager_first, m.last_name AS manager_last, m.name AS manager_name, d.name AS designer_name,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_design') AS note_in_at,
     (SELECT COUNT(*) FROM lead_photos ph WHERE ph.lead_id = l.id AND ph.purpose = 'design_kp' AND ph.kp_sent = 1) AS kp_sent_n, l.design_confirmed_at AS confirmed_at,
     (SELECT MAX(created_at) FROM lead_notes n WHERE n.lead_id = l.id AND n.kind = 'to_prod' AND n.data = '') AS note_out_at
@@ -2366,12 +2391,14 @@ const prodDetails = (l) => ({ print_need: l.print_need, print_material: l.print_
   plot_need: l.plot_need, plot_material: l.plot_material, plot_item: l.plot_item, plot_meters: l.plot_meters, plot_width: l.plot_width,
   print_comment: l.print_comment || '', cut_comment: l.cut_comment || '', plot_comment: l.plot_comment || '',
   print_qty: l.print_qty, cut_qty: l.cut_qty, plot_qty: l.plot_qty, prod_more: moreOf(l) });
+// Бумага A4 из раздела печати — её видит только дизайнер
+const a4View = (l) => { const { more, ...d } = printPart(l, true); return d.print_need === 1 ? { ...d, prod_more: { print: more } } : null; };
 // Данные для дизайнера: без имени, телефона, компании и адреса клиента
 const designView = (l) => ({
   id: l.id, service: l.service, details: l.details, sizes: l.sizes, prod_days: l.prod_days, install: l.install, design_sample: l.design_sample,
   design_status: l.design_status, design_sent_at: l.design_sent_at, design_done_at: l.design_done_at, lead_lost: l.status === 'lost', size_name: l.size_name, size_more: sizeMoreOf(l), size_w: l.size_w, size_h: l.size_h, size_extra: l.size_extra, size2_w: l.size2_w, size2_h: l.size2_h, design_target: l.design_target, design_targets: targetsOf(l), design_comment: l.design_comment, design_comment_cut: l.design_comment_cut || '',
   manager_name: fullName(l.manager_first, l.manager_last) || l.manager_name || '', designer_name: l.designer_name || '',
-  kp_sent: Number(l.kp_sent_n) > 0, kp_confirmed: !!l.confirmed_at,
+  kp_sent: Number(l.kp_sent_n) > 0, kp_confirmed: !!l.confirmed_at, a4: a4View(l),
   new_info: !!l.note_in_at && (l.design_status === 'done' || l.design_status === 'final') && l.note_in_at > (l.design_status === 'done' ? l.design_done_at : '') && l.note_in_at > (l.note_out_at || ''),
 });
 // Сколько процентов заказа оплачено (без чека — 0) и когда менеджер подтвердил дизайн клиента
@@ -2402,7 +2429,7 @@ route('GET', '/api/design', (req) => {
 route('GET', '/api/design/:id', (req, p) => {
   const { u, lead } = designLead(req, p.id);
   markSeenLeads(u, 'design', [lead.id]);
-  return { ...designView(lead), service_targets: serviceTargets(getLead(lead.id)), project_done: projectDone(lead.id), ...designFilesOf(lead.id), ...payInfo(lead.id), confirmed: confirmedPhotos(lead.id), notes: notesOf(lead.id, ['to_design', 'to_prod']).filter((n) => !n.data) };
+  return { ...designView(lead), service_targets: serviceTargets(getLead(lead.id)), a4_only: a4Only(getLead(lead.id)), project_done: projectDone(lead.id), ...designFilesOf(lead.id), ...payInfo(lead.id), confirmed: confirmedPhotos(lead.id), notes: notesOf(lead.id, ['to_design', 'to_prod']).filter((n) => !n.data) };
 });
 // Переход по этапам: «Готов дизайн к КП» и «Готов финальный дизайн» требуют загруженных файлов
 route('POST', '/api/design/:id/stage', async (req, p) => {
@@ -2413,15 +2440,17 @@ route('POST', '/api/design/:id/stage', async (req, p) => {
   // К отправке файла на печать/резку — только после подтверждения дизайна менеджером и оплаты заказа
   if (stage === 'final' && !payInfo(lead.id).design_confirmed_at) throw new HttpError(409, 'design_confirm_required');
   if (stage === 'final' && !(payInfo(lead.id).paid_pct > 0)) throw new HttpError(409, 'design_payment_required');
-  const targets = targetsOf(lead);
-  if (stage === 'done' && !targets.length) throw new HttpError(409, 'design_target_required');
+  // Только бумага A4 — отправлять некому: печатник заказ не получает
+  const own = stage === 'done' && a4Only(getLead(lead.id)), targets = own ? [] : targetsOf(lead);
+  if (own) db.prepare("UPDATE leads SET design_target = '', design_targets = '' WHERE id = ?").run(lead.id);
+  if (stage === 'done' && !own && !targets.length) throw new HttpError(409, 'design_target_required');
   if (stage === 'done') for (const tg of targets) {
     requireService(getLead(lead.id), tg);
     if (!db.prepare("SELECT 1 FROM lead_design_files WHERE lead_id = ? AND kind = 'final' AND target IN (?, '')").get(lead.id, tg)) throw new HttpError(409, 'design_final_required_' + tg);
   }
   db.prepare(`UPDATE leads SET design_status = ?, designer_id = COALESCE(designer_id, ?), design_done_at = ${stage === 'done' ? "datetime('now')" : "''"} WHERE id = ?`).run(stage, u.id, lead.id);
   // Дизайн готов — заказ поступает печатнику или фрезеровщику/лазерщику; вернули на доработку, а его ещё не взяли — убираем
-  if (stage === 'done') {
+  if (stage === 'done' && !own) {
     db.prepare("UPDATE leads SET design_target = ?, prod_status = 'new', prod_sent_at = datetime('now') WHERE id = ? AND prod_status = ''").run(targets[0], lead.id);
     // Второй получатель (фрезеровщик / лазерщик) — своё состояние производства
     for (const tg of targets.slice(1)) {
@@ -2430,6 +2459,7 @@ route('POST', '/api/design/:id/stage', async (req, p) => {
     }
   } else db.prepare("UPDATE leads SET prod_status = '', prod_sent_at = '' WHERE id = ? AND prod_status = 'new'").run(lead.id);
   leadEvent(lead.id, u.id, 'design', stage);
+  if (own) autoFinish(lead.id, u.id);
   return { ok: true };
 });
 // Дизайн для КП: картинка сразу добавляется в изображения КП заказа (пока заказ не принят)
@@ -2579,11 +2609,12 @@ function prodFor(l, kind) {
 }
 // Производству — без информации заказа на дизайн (что договорились, размеры, срок, установка):
 // печатнику — «Детали заказа на печать» и «на плотерную резку», фрезеровщику / лазерщику — только «Детали заказа на резку»
+const printerView = (l) => { const { more, ...d } = printPart(l, false); return { ...d, prod_more: { ...moreFor(l, ['plot']), print: more } }; };   // бумага A4 печатнику не отдаётся
 const workDetails = (l, kind) => (kind === 'cutter'
   ? { cut_need: l.cut_need, cut_material: l.cut_material, cut_item: l.cut_item, cut_thickness: l.cut_thickness, cut_comment: l.cut_comment || '', cut_qty: l.cut_qty, prod_more: moreFor(l, ['cut']) }
-  : { print_need: l.print_need, print_material: l.print_material, print_width: l.print_width, print_back: l.print_back, print_color: l.print_color, print_feature: l.print_feature, print_comment: l.print_comment || '',
+  : { ...printerView(l),
     plot_need: l.plot_need, plot_material: l.plot_material, plot_item: l.plot_item, plot_meters: l.plot_meters, plot_width: l.plot_width, plot_comment: l.plot_comment || '',
-    print_qty: l.print_qty, plot_qty: l.plot_qty, prod_more: moreFor(l, ['print', 'plot']) });
+    plot_qty: l.plot_qty });
 const workView = (l) => ({
   id: l.id, service: l.service,
   design_target: l.design_target, design_comment: l.design_comment, prod_status: l.prod_status, prod_sent_at: l.prod_sent_at, prod_done_at: l.prod_done_at,
@@ -2775,6 +2806,11 @@ route('POST', '/api/leads/:id/design-notes', async (req, p) => {
 // Получатель дополнения снова получает заказ как новый, если уже закончил; у другого получателя состояние не меняется.
 // Дизайн ещё не готов (prod_status пустой) — получатель запоминается и увидит заказ, когда дизайнер отправит файл
 function renewProd(lead, target) {
+  // Был только A4 (никому не отправлялось), а теперь появилась работа производству — это основной получатель
+  if (lead.design_status === 'done' && !lead.prod_status) {
+    db.prepare("UPDATE leads SET design_target = ?, design_targets = ?, prod_status = 'new', prod_sent_at = datetime('now') WHERE id = ?").run(target, target, lead.id);
+    return;
+  }
   if (lead.prod_status && target === lead.design_target) {
     db.prepare("UPDATE leads SET prod_status = 'new', prod_sent_at = datetime('now'), prod_done_at = '' WHERE id = ? AND prod_status = 'done'").run(lead.id);
   } else {
@@ -2793,6 +2829,7 @@ route('POST', '/api/leads/:id/prod-notes', async (req, p) => {
   if (projectDone(lead.id)) throw new HttpError(409, 'project_done');
   if (!Object.hasOwn(EXTRA_SECTIONS, b.section)) throw new HttpError(400, 'bad_request');
   const { target } = EXTRA_SECTIONS[b.section];
+  if (b.section === 'print' && b.print_material === 'a4') throw new HttpError(400, 'bad_request');   // бумага A4 — не печатнику
   const id = addNote(lead.id, 'to_prod', target, '', u, JSON.stringify(extraProdData(b.section, b)));
   renewProd(lead, target);
   leadEvent(lead.id, u.id, 'note_prod_m', target);
@@ -2809,7 +2846,7 @@ route('POST', '/api/design/:id/notes', async (req, p) => {
   const text = str(b.text, 3000);
   if (!text && !(Number(b.files) > 0)) throw new HttpError(400, 'note_empty');
   const id = addNote(lead.id, 'to_prod', b.target, text, u);
-  renewProd(lead, b.target);
+  renewProd(getLead(lead.id), b.target);
   leadEvent(lead.id, u.id, 'note_prod', b.target);
   return { id };
 });
