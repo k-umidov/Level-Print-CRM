@@ -4188,7 +4188,9 @@ ${plotFieldsHtml(lead, dis)}
     const pct = d.pay_percent == null ? 100 : Number(d.pay_percent);
     // Чеки: первый и (если есть) второй — оба попадают в бланк
     // Чеки по порядку загрузки: сначала первый (предоплата), затем вторые — каждый отдельным блоком под предыдущим
-    const shownReceipts = [...d.receipts.filter((r) => r.kind !== 'final').sort((x, y) => isCash(y) - isCash(x)).slice(0, 1), ...d.receipts.filter((r) => r.kind === 'final')];
+    const shownReceipts = [...d.receipts.filter((r) => r.kind !== 'final').sort((x, y) => isCash(y) - isCash(x)).slice(0, 1), ...d.receipts.filter((r) => r.kind === 'final')]
+      // Обе оплаты наличными — одно общее слово «Наличные», без деления на 1-ю и 2-ю
+      .filter((r, i, all) => !isCash(r) || all.findIndex(isCash) === i);
     const rcLabel = (i) => `${i + 1}. ${t(isCash(shownReceipts[i]) ? 'paymentTitle' : i ? 'receiptShort2' : 'receiptShort')}`;
     const paidP = paidPercent(d);
     // Детали заказа: печать, резка и плотерная резка — друг под другом справа от просчёта, в каждом материалы и сколько
